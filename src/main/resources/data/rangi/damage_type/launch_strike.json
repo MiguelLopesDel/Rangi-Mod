@@ -1,0 +1,6 @@
+{
+  "message_id": "rangi.launch_strike",
+  "exhaustion": 0.1,
+  "scaling": "never",
+  "effects": "hurt"
+}

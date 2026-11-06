@@ -1,0 +1,28 @@
+{
+  "variants": {
+    "lit=false,passage=false,scar=false": {
+      "model": "rangi:block/ancestral_wood"
+    },
+    "lit=false,passage=false,scar=true": {
+      "model": "rangi:block/ancestral_scarred_wood"
+    },
+    "lit=false,passage=true,scar=false": {
+      "model": "rangi:block/ancestral_wood"
+    },
+    "lit=false,passage=true,scar=true": {
+      "model": "rangi:block/ancestral_scarred_wood"
+    },
+    "lit=true,passage=false,scar=false": {
+      "model": "rangi:block/ancestral_wood"
+    },
+    "lit=true,passage=false,scar=true": {
+      "model": "rangi:block/ancestral_scarred_wood"
+    },
+    "lit=true,passage=true,scar=false": {
+      "model": "rangi:block/ancestral_wood"
+    },
+    "lit=true,passage=true,scar=true": {
+      "model": "rangi:block/ancestral_scarred_wood"
+    }
+  }
+}

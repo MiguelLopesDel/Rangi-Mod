@@ -1,0 +1,51 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.miguellopesdel.rangi.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "rangi.refmap.json",
+  "mixins": [
+    "EntityMixin",
+    "LevelMixin",
+    "LivingEntityInvoker",
+    "MobMixin",
+    "DivisionMovementMixin",
+    "DivisionArrowMixin",
+    "LimboGameModeMixin",
+    "LimboChunkMixin",
+    "PlayerPhaseMixin",
+    "LivingEntityHealthMixin",
+    "PlayerHurtMixin",
+    "LawFluidMixin",
+    "LawTeleportMixin",
+    "LawPlayerTeleportMixin",
+    "PlayerStrikeMixin",
+    "PathBodyMixin",
+    "MobEffectInstanceAccessor",
+    "BodyLockEffectsMixin",
+    "KeepFlightMixin",
+    "MinecraftServerAccessor",
+    "BeyondSeedMixin"
+  ],
+  "client": [
+    "FlightIntentMixin",
+    "ClientLevelDataMixin",
+    "ClientLevelMixin",
+    "EntityRenderDispatcherMixin",
+    "HumanoidModelMixin",
+    "MinecraftMixin",
+    "PlayerTravelMixin",
+    "PathCameraMixin",
+    "PathTurnMixin",
+    "MouseHandlerMixin",
+    "AgeableModelAccessor",
+    "DivisionLivingRendererMixin",
+    "DivisionAgeableRendererMixin",
+    "SeamlessRespawnMixin",
+    "SeamlessLevelMixin"
+  ],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

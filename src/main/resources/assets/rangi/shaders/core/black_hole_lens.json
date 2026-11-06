@@ -1,0 +1,14 @@
+{
+    "blend": { "func": "add", "srcrgb": "1", "dstrgb": "0" },
+    "vertex": "rangi:black_hole_lens",
+    "fragment": "rangi:black_hole_lens",
+    "attributes": [ "Position", "UV0" ],
+    "samplers": [ { "name": "Sampler0" } ],
+    "uniforms": [
+        { "name": "Center", "type": "float", "count": 2, "values": [ 0.5, 0.5 ] },
+        { "name": "Radius", "type": "float", "count": 1, "values": [ 0.05 ] },
+        { "name": "Aspect", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "Strength", "type": "float", "count": 1, "values": [ 2.0 ] },
+        { "name": "Core", "type": "float", "count": 1, "values": [ 0.0 ] }
+    ]
+}

@@ -1,0 +1,7 @@
+{
+  "type": "rangi:black_heart_shrine",
+  "biomes": "#rangi:has_black_heart_shrine",
+  "step": "surface_structures",
+  "terrain_adaptation": "beard_thin",
+  "spawn_overrides": {}
+}

@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "lit=false": {
+      "model": "rangi:block/ancestral_leaves"
+    },
+    "lit=true": {
+      "model": "rangi:block/ancestral_leaves"
+    }
+  }
+}

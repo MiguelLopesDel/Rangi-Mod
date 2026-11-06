@@ -1,0 +1,43 @@
+.gradle/
+build/
+out/
+bin/
+logs/
+run/
+runs/
+run-*/
+docs/
+libs/
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+__pycache__/
+
+# Notes and docs stay local
+*.md
+
+# This machine's dev-only mods and paths (see build.gradle)
+dev-mods.gradle
+
+# Local agent state and credentials
+.agents/
+.claude/
+.codex/
+.aws/
+.ai-memory/
+.ai-memory.toml
+.env
+.env.*
+!.env.example
+
+# Runtime diagnostics and packaged dependencies
+crash-reports/
+*.jfr
+*.hprof
+*.jar
+!gradle/wrapper/gradle-wrapper.jar

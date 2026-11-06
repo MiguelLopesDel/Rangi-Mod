@@ -1,0 +1,57 @@
+package io.github.miguellopesdel.rangi;
+
+import com.mojang.logging.LogUtils;
+import io.github.miguellopesdel.rangi.command.RangiCommand;
+import io.github.miguellopesdel.rangi.network.RangiNetwork;
+import io.github.miguellopesdel.rangi.registry.ModEntities;
+import io.github.miguellopesdel.rangi.registry.ModParticles;
+import io.github.miguellopesdel.rangi.registry.ModSounds;
+import io.github.miguellopesdel.rangi.registry.ModWorldgen;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+import org.slf4j.Logger;
+
+@Mod(Rangi.MOD_ID)
+public final class Rangi {
+    public static final String MOD_ID = "rangi";
+    public static final Logger LOGGER = LogUtils.getLogger();
+
+    public Rangi(FMLJavaModLoadingContext context) {
+        IEventBus modBus = context.getModEventBus();
+        ModEntities.ENTITIES.register(modBus);
+        io.github.miguellopesdel.rangi.registry.ModFlora.BLOCKS.register(modBus);
+        io.github.miguellopesdel.rangi.registry.ModFlora.ITEMS.register(modBus);
+        ModSounds.SOUNDS.register(modBus);
+        ModParticles.PARTICLES.register(modBus);
+        ModWorldgen.CHUNK_GENERATORS.register(modBus);
+        io.github.miguellopesdel.rangi.registry.ModShrine.BLOCKS.register(modBus);
+        io.github.miguellopesdel.rangi.registry.ModShrine.ITEMS.register(modBus);
+        io.github.miguellopesdel.rangi.registry.ModShrine.BLOCK_ENTITIES.register(modBus);
+        io.github.miguellopesdel.rangi.registry.ModShrine.STRUCTURE_TYPES.register(modBus);
+        io.github.miguellopesdel.rangi.registry.ModShrine.PIECES.register(modBus);
+        modBus.addListener(Rangi::creativeTabs);
+        io.github.miguellopesdel.rangi.registry.ModMenus.MENUS.register(modBus);
+        modBus.addListener(this::commonSetup);
+        MinecraftForge.EVENT_BUS.addListener(RangiCommand::register);
+    }
+
+    private void commonSetup(FMLCommonSetupEvent event) {
+        event.enqueueWork(RangiNetwork::register);
+    }
+
+    private static void creativeTabs(net.minecraftforge.event.BuildCreativeModeTabContentsEvent event) {
+        if (event.getTabKey() == net.minecraft.world.item.CreativeModeTabs.INGREDIENTS) {
+            event.accept(io.github.miguellopesdel.rangi.registry.ModShrine.BLACK_SOUL_FRAGMENT);
+            event.accept(io.github.miguellopesdel.rangi.registry.ModFlora.PRIMORDIAL_FRUIT);
+            event.accept(io.github.miguellopesdel.rangi.registry.ModFlora.WORLD_NECTAR);
+        }
+    }
+
+    public static ResourceLocation id(String path) {
+        return ResourceLocation.fromNamespaceAndPath(MOD_ID, path);
+    }
+}

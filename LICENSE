@@ -1,0 +1,56 @@
+Rangi
+Copyright (c) 2026 MiguelLopesDel. All rights reserved.
+
+This repository and everything in it (source code, assets, textures, models,
+sounds, data files, tools and documentation; together, "the Software") are the
+exclusive property of the copyright holder. The source code is published for
+viewing only. Making it publicly visible does not grant any license, except as
+written below.
+
+1. What you may do
+
+   a. Download the official, unmodified releases of the mod (the compiled .jar)
+      from the places where the copyright holder publishes them, and use them to
+      play, alone or on a server.
+
+   b. Include an official, unmodified release in a modpack, public or private,
+      free or paid, provided that:
+        - the .jar is not changed in any way, nor repackaged inside another file;
+        - the mod itself is not sold, nor put behind a paywall on its own.
+
+   c. View the source code, fork this repository on GitHub, and modify and
+      build your fork for your own personal use or to propose changes back to
+      this repository (for example, through a pull request).
+
+2. What you may not do without prior written permission
+
+   a. Redistribute, publish, sublicense, sell or rent the Software, any part
+      of it, or any modified version of it, in source or compiled form, other
+      than as allowed in section 1. This includes releasing builds made from a
+      fork, or putting a modified version in a modpack.
+
+   b. Copy the Software, or any part of it, into another project.
+
+   c. Reupload releases to other websites or present the Software, or any part
+      of it, as your own work.
+
+   d. Use the Software, or any part of it, to train, fine-tune or evaluate
+      machine learning or artificial intelligence models, or include it in
+      datasets for that purpose.
+
+3. Disclaimer
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+4. Other
+
+   Minecraft is a trademark of Mojang Synergies AB. This project is not
+   affiliated with or endorsed by Mojang or Microsoft.
+
+   For any permission not covered above, contact the copyright holder through
+   their GitHub profile: https://github.com/MiguelLopesDel

@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "kind=0": {
+      "model": "rangi:block/ancestral_fruit_apple"
+    },
+    "kind=1": {
+      "model": "rangi:block/ancestral_fruit_primordial"
+    },
+    "kind=2": {
+      "model": "rangi:block/ancestral_fruit_nectar"
+    }
+  }
+}

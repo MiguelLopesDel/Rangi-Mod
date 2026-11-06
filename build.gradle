@@ -1,0 +1,332 @@
+plugins {
+    id 'java-library'
+    id 'idea'
+    id 'maven-publish'
+    id 'net.neoforged.moddev.legacyforge' version '2.0.148'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = mod_id
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+        // JetBrains Runtime ships DCEVM (enhanced class redefinition) required for full hotswap.
+        // Gradle picks it from ~/.jdks or downloads it through foojay.
+        vendor = JvmVendorSpec.JETBRAINS
+    }
+    withSourcesJar()
+}
+
+configurations {
+    hotswapAgent {
+        canBeConsumed = false
+        transitive = false
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    hotswapAgent "org.hotswapagent:hotswap-agent:${hotswap_agent_version}"
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+}
+
+def hotswapEnabled = providers.gradleProperty('hotswap_enabled').map { it.toBoolean() }.getOrElse(true)
+def hotswapAgentEnabled = hotswapEnabled && providers.gradleProperty('hotswap_agent_enabled').map { it.toBoolean() }.getOrElse(true)
+// Runtime checks live outside the distributable mod, and run against a disposable world.
+sourceSets {
+    gametest {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
+}
+
+legacyForge {
+    version = "${minecraft_version}-${forge_version}"
+
+    parchment {
+        minecraftVersion = parchment_minecraft_version
+        mappingsVersion = parchment_mappings_version
+    }
+
+    // accessTransformers = files('src/main/resources/META-INF/accesstransformer.cfg')
+
+    runs {
+        client {
+            client()
+        }
+        // Second player for multiplayer tests: own game folder, logs in as Dev2.
+        // Start runServer (or open the first client to LAN) and connect both clients.
+        client2 {
+            client()
+            gameDirectory = project.file('run-client2')
+            programArguments.addAll '--username', 'Dev2'
+        }
+        // Own folder: a server running next to runClient must never write the client's files
+        server {
+            server()
+            gameDirectory = project.file('run-server')
+            programArgument '--nogui'
+        }
+        // Headless GameTest server: runs src/gametest against a throwaway world, then exits.
+        // ./gradlew runGameTestServer
+        gameTestServer {
+            type = 'gameTestServer'
+            gameDirectory = project.file('run-gametest')
+            sourceSet = sourceSets.gametest
+            systemProperty 'forge.enabledGameTestNamespaces', mod_id
+        }
+        data {
+            data()
+            programArguments.addAll '--mod', mod_id, '--all',
+                    '--output', file('src/generated/resources/').absolutePath,
+                    '--existing', file('src/main/resources/').absolutePath
+        }
+
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            systemProperty 'forge.logging.console.level', 'debug'
+            logLevel = org.slf4j.event.Level.DEBUG
+
+            if (hotswapEnabled) {
+                jvmArgument '-XX:+AllowEnhancedClassRedefinition'
+            }
+            if (hotswapAgentEnabled) {
+                jvmArgument '-XX:HotswapAgent=external'
+                def agentProps = file('hotswap-agent.properties').absolutePath
+                jvmArguments.add(configurations.hotswapAgent.elements.map {
+                    "-javaagent:${it.first().asFile.absolutePath}=propertiesFilePath=${agentProps}" as String
+                })
+                [
+                        'java.base/java.lang',
+                        'java.base/java.lang.reflect',
+                        'java.base/java.io',
+                        'java.base/java.net',
+                        'java.base/jdk.internal.loader',
+                        'java.base/sun.security.action',
+                        'java.desktop/java.beans',
+                        'java.desktop/com.sun.beans',
+                        'java.desktop/com.sun.beans.introspect',
+                        'java.desktop/com.sun.beans.util',
+                ].each { jvmArgument "--add-opens=${it}=ALL-UNNAMED" }
+            }
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+            // Dev-only: GameTest classes join the mod in dev runs, never the built jar.
+            sourceSet(sourceSets.gametest)
+        }
+    }
+}
+
+mixin {
+    add sourceSets.main, "${mod_id}.refmap.json"
+    config "${mod_id}.mixins.json"
+}
+
+sourceSets.main.resources { srcDir 'src/generated/resources' }
+
+def replaceProperties = [
+        minecraft_version      : minecraft_version,
+        minecraft_version_range: minecraft_version_range,
+        forge_version          : forge_version,
+        forge_version_range    : forge_version_range,
+        loader_version_range   : loader_version_range,
+        mod_id                 : mod_id,
+        mod_name               : mod_name,
+        mod_license            : mod_license,
+        mod_version            : mod_version,
+        mod_authors            : mod_authors,
+        mod_description        : mod_description,
+]
+
+tasks.named('processResources', ProcessResources) {
+    inputs.properties replaceProperties
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties
+    }
+}
+
+tasks.named('jar', Jar) {
+    manifest {
+        attributes([
+                'Specification-Title'     : mod_id,
+                'Specification-Vendor'    : mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : project.name,
+                'Implementation-Version'  : project.version,
+                'Implementation-Vendor'   : mod_authors,
+                'MixinConfigs'            : "${mod_id}.mixins.json",
+        ])
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    // Keep parameter names and full debug info: better stack traces and hotswap
+    options.compilerArgs.addAll(['-parameters', '-g'])
+}
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}
+
+// Game runs must use the JBR toolchain too, otherwise -XX:+AllowEnhancedClassRedefinition is rejected
+tasks.withType(JavaExec).configureEach {
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+}
+
+// ---------------------------------------------------------------------------------------
+// Command-line hotswap (no IDE needed)
+//
+//   ./gradlew runClient          game listens for the debugger on 127.0.0.1:5005
+//   ./gradlew hotswap            compile and reload changed classes into the running client
+//   ./gradlew hotswap -t         same, every time a source file is saved
+//   ./gradlew hotswapServer      same for runServer (port 5006)
+// ---------------------------------------------------------------------------------------
+sourceSets {
+    hotswapTool
+}
+
+def hotswapPorts = [client: 5005, server: 5006, client2: 5007]
+
+/** First free localhost port starting at {@code from}, so a game already open never blocks a new run. */
+static int freePort(int from) {
+    for (int port = from; port < from + 50; port++) {
+        try (def socket = new ServerSocket()) {
+            socket.reuseAddress = false
+            socket.bind(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), port))
+            return port
+        } catch (IOException ignored) {
+            // taken: try the next one
+        }
+    }
+    throw new GradleException("No free debug port near ${from}")
+}
+
+if (hotswapEnabled) {
+    hotswapPorts.each { runName, port ->
+        tasks.matching { it.name == "run${runName.capitalize()}" }.configureEach { JavaExec task ->
+            def portFile = layout.buildDirectory.file("hotswap/port-${runName}.txt").get().asFile
+            Integer chosen = null
+            // Evaluated when the game process is started: picks the first free port (another
+            // game may still hold the default one) and records it for the hotswap task.
+            task.jvmArgumentProviders.add({
+                if (chosen == null) {
+                    chosen = freePort(port)
+                    portFile.parentFile.mkdirs()
+                    portFile.text = chosen.toString()
+                    if (chosen != port) {
+                        task.logger.lifecycle("[hotswap] port ${port} is busy (another game open?), using ${chosen}")
+                    }
+                }
+                ["-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:${chosen}".toString()]
+            } as CommandLineArgumentProvider)
+        }
+    }
+}
+
+hotswapPorts.each { runName, port ->
+    def taskName = runName == 'client' ? 'hotswap' : "hotswap${runName.capitalize()}"
+    def portFile = layout.buildDirectory.file("hotswap/port-${runName}.txt")
+    tasks.register(taskName, JavaExec) {
+        group = 'hotswap'
+        description = "Compiles and reloads changed classes into the running ${runName} (port ${port} or the one it picked)"
+        dependsOn tasks.named('classes')
+        inputs.files(sourceSets.main.output)
+        outputs.upToDateWhen { false }
+        classpath = sourceSets.hotswapTool.runtimeClasspath
+        mainClass = 'io.github.miguellopesdel.rangi.devtools.HotswapClient'
+        doFirst {
+            def f = portFile.get().asFile
+            def actual = f.exists() ? f.text.trim() : port.toString()
+            args actual,
+                    sourceSets.main.java.destinationDirectory.get().asFile.absolutePath,
+                    sourceSets.main.output.resourcesDir.absolutePath,
+                    layout.buildDirectory.file("hotswap/state-${runName}.properties").get().asFile.absolutePath
+        }
+    }
+}
+
+// Render the dev client on the discrete GPU (same as prime-run) on hybrid laptops
+def gpuOffload = providers.gradleProperty('gpu_offload').getOrElse('none')
+tasks.matching { it.name in ['runClient', 'runClient2'] }.configureEach { JavaExec task ->
+    if (gpuOffload == 'nvidia') {
+        task.environment('__NV_PRIME_RENDER_OFFLOAD', '1')
+        task.environment('__VK_LAYER_NV_optimus', 'NVIDIA_only')
+        task.environment('__GLX_VENDOR_LIBRARY_NAME', 'nvidia')
+    } else if (gpuOffload == 'amd') {
+        task.environment('DRI_PRIME', '1')
+    }
+}
+
+// Reads the running client's FPS counter over the hotswap debug port: ./gradlew fps
+tasks.register('fps', JavaExec) {
+    group = 'hotswap'
+    description = 'Prints the running client FPS once per second for 10 seconds'
+    classpath = sourceSets.hotswapTool.runtimeClasspath
+    mainClass = 'io.github.miguellopesdel.rangi.devtools.FpsProbe'
+    doFirst {
+        def f = layout.buildDirectory.file('hotswap/port-client.txt').get().asFile
+        args(f.exists() ? f.text.trim() : '5005', (project.findProperty('samples') ?: '10'))
+    }
+    outputs.upToDateWhen { false }
+}
+
+
+// Headless policy and snapshot-format regression tests; no second game process is needed.
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.3'
+}
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+sourceSets.test.runtimeClasspath += sourceSets.main.runtimeClasspath
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    maxHeapSize = '512m'
+    maxParallelForks = 1
+}
+
+// Other mods loaded only in this machine's dev runs (integration testing) live in dev-mods.gradle,
+// which is kept out of version control; the mod itself builds without it.
+if (file('dev-mods.gradle').exists()) {
+    apply from: 'dev-mods.gradle'
+}
+
+// Exports dependencies for the standalone shadow geometry and OpenGL checks; never starts a run.
+tasks.register('shadowRenderClasspath') {
+    group = 'verification'
+    description = 'Writes the classpath used by tools/shadow-render/benchmark.py'
+    def destination = layout.buildDirectory.file('shadow-render/classpath.txt')
+    doLast {
+        def output = destination.get().asFile
+        output.parentFile.mkdirs()
+        output.text = sourceSets.main.runtimeClasspath.asPath
+        logger.lifecycle("Shadow benchmark classpath: ${output}")
+    }
+}
+
+// A disposable JVM proves the structural capabilities rather than just checking a flag.
+tasks.register('verifyStructuralHotswap', JavaExec) {
+    group = 'verification'
+    description = 'Checks methods, fields, interfaces and superclass replacement in a disposable JBR'
+    dependsOn tasks.named('hotswapToolClasses')
+    classpath = sourceSets.hotswapTool.runtimeClasspath
+    mainClass = 'io.github.miguellopesdel.rangi.devtools.StructuralHotswapCheck'
+    doFirst {
+        args configurations.hotswapAgent.singleFile.absolutePath, file('hotswap-agent.properties').absolutePath
+    }
+}

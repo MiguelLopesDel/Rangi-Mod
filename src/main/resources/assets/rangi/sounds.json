@@ -1,0 +1,14 @@
+{
+  "cosmic_eye.fire": {
+    "subtitle": "subtitles.rangi.cosmic_eye.fire",
+    "sounds": [
+      { "name": "rangi:cosmic_eye_fire", "attenuation_distance": 96 }
+    ]
+  },
+  "cosmic_eye.impact": {
+    "subtitle": "subtitles.rangi.cosmic_eye.impact",
+    "sounds": [
+      { "name": "rangi:cosmic_eye_impact", "attenuation_distance": 48 }
+    ]
+  }
+}

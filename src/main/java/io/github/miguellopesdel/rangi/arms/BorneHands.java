@@ -1,0 +1,370 @@
+package io.github.miguellopesdel.rangi.arms;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.ChatFormatting;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.pathfinder.BlockPathTypes;
+import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Two giant hands, palms up, that their owner stands on and rides through the air: the hands fly,
+ * not the one on them (who never gains flight of their own). Their rider steers them as one steers
+ * a mount, and the game moves them on the rider's own side as it does a boat, so the hands are
+ * always just where their feet are, rising, falling or speeding. They are solid: the rider stands
+ * on them.
+ *
+ * <p>Asked to land, they take over: they find safe ground near (where one can stand: not lava,
+ * magma, fire, cactus or the like, with room above), carry their rider down to it, slowing as they
+ * near it, set them down on it gently, and go.
+ */
+public class BorneHands extends Entity {
+    // (hands, not wings: the one on them never flies)
+    /** How high above the hands' own feet their palms are: where their rider stands. */
+    public static final double PALMS = 0.35;
+    /** How fast they carry their rider (blocks a tick), and faster still when sprinting; how fast they rise. */
+    private static final double SPEED = 0.65, SPRINT = 1.15, RISE = 0.55;
+    /** How far about they look for safe ground to land on. */
+    private static final int SEARCH = 14;
+
+    private static final EntityDataAccessor<Boolean> LANDING = SynchedEntityData.defineId(BorneHands.class, EntityDataSerializers.BOOLEAN);
+    /** Where they are landing, and the height they cross at to get over it (chosen by the server, flown by the rider's side). */
+    private static final EntityDataAccessor<java.util.Optional<BlockPos>> SPOT = SynchedEntityData.defineId(BorneHands.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
+    private static final EntityDataAccessor<Float> CROSS = SynchedEntityData.defineId(BorneHands.class, EntityDataSerializers.FLOAT);
+
+    /** The rider's bidding, set on the rider's own side every tick. */
+    public float forward, strafe;
+    public boolean rising, sprinting;
+    /** Where they are landing (on the server), and whether they are letting their rider off now. */
+    private BlockPos spot;
+    private boolean letting;
+    private int searched;
+    /** Smoothing of where others see them go. */
+    private int lerpSteps;
+    private double lerpX, lerpY, lerpZ;
+    private float lerpYaw;
+
+    public BorneHands(EntityType<?> type, Level level) {
+        super(type, level);
+        this.noCulling = true;
+        // they hold themselves up (and a server lets one ride a floating thing only if it has no weight to fall by)
+        setNoGravity(true);
+    }
+
+    @Override
+    protected void defineSynchedData() {
+        entityData.define(LANDING, false);
+        entityData.define(SPOT, java.util.Optional.empty());
+        entityData.define(CROSS, 0F);
+    }
+
+    @Override
+    protected void readAdditionalSaveData(CompoundTag tag) {
+    }
+
+    @Override
+    protected void addAdditionalSaveData(CompoundTag tag) {
+    }
+
+    public boolean landing() {
+        return entityData.get(LANDING);
+    }
+
+    boolean letting() {
+        return letting;
+    }
+
+    /** Down to safe ground, at once: the hands take over from their rider. */
+    public void land() {
+        if (level().isClientSide || landing()) return;
+        entityData.set(LANDING, true);
+        entityData.set(SPOT, java.util.Optional.empty());
+        spot = null;
+        searched = 0;
+        landingSince = tickCount;
+    }
+
+    // ------------------------------------------------------------------ as a thing in the world
+
+    @Override
+    public boolean hurt(DamageSource source, float amount) {
+        return false;
+    }
+
+    @Override
+    public boolean isPickable() {
+        return false;
+    }
+
+    @Override
+    public boolean canBeCollidedWith() {
+        return true;
+    }
+
+    @Override
+    public boolean isPushable() {
+        return false;
+    }
+
+    @Override
+    public boolean shouldRiderSit() {
+        return false;
+    }
+
+    @Override
+    public LivingEntity getControllingPassenger() {
+        // always flown on their rider's side, landing too (then by themselves, to where the server chose):
+        // so they move smoothly, and never through anything
+        return getFirstPassenger() instanceof Player p ? p : null;
+    }
+
+    @Override
+    protected void positionRider(Entity passenger, Entity.MoveFunction move) {
+        // standing on the palms, wherever they are
+        move.accept(passenger, getX(), getY() + PALMS, getZ());
+    }
+
+    /** Let off, the rider stays just where their feet were (not up on top of the hands' tall box, to drop from there). */
+    @Override
+    public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
+        return new Vec3(getX(), getY() + PALMS, getZ());
+    }
+
+    @Override
+    public double getPassengersRidingOffset() {
+        return PALMS;
+    }
+
+    @Override
+    public void lerpTo(double x, double y, double z, float yaw, float pitch, int steps, boolean teleport) {
+        lerpX = x;
+        lerpY = y;
+        lerpZ = z;
+        lerpYaw = yaw;
+        lerpSteps = 3;
+    }
+
+    // ------------------------------------------------------------------ the life of them
+
+    @Override
+    public void tick() {
+        super.tick();
+        Entity rider = getFirstPassenger();
+        if (!level().isClientSide && rider == null) {
+            discard();
+            return;
+        }
+        // steered only on the side of the rider steering them: not on the server, which counts as
+        // "controlling locally" anything with no one steering it (as when landing, when it is the server that carries them down)
+        if (getControllingPassenger() instanceof Player player && isControlledByLocalInstance()) {
+            // on the rider's own side: they fly as they are bid, or, landing, take themselves down
+            if (landing()) {
+                autopilot();
+            } else {
+                if (level().isClientSide) net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
+                        () -> () -> io.github.miguellopesdel.rangi.client.ClientLift.steer(this));
+                steer(player);
+            }
+            noPhysics = false;
+            move(MoverType.SELF, getDeltaMovement());
+        } else if (lerpSteps > 0) {
+            // as others see them: on their way to where they were last told
+            setPos(getX() + (lerpX - getX()) / lerpSteps, getY() + (lerpY - getY()) / lerpSteps, getZ() + (lerpZ - getZ()) / lerpSteps);
+            setYRot(getYRot() + Mth.wrapDegrees(lerpYaw - getYRot()) / lerpSteps);
+            lerpSteps--;
+        }
+        if (!level().isClientSide && landing() && rider != null) plan(rider);
+        if (rider != null) rider.fallDistance = 0;
+    }
+
+    /**
+     * Where they go as bid: ahead and to the sides as their rider moves (up or down as the rider
+     * looks, going ahead), up while jumping; easing into it and out of it, and hanging still in the
+     * air when nothing is bid.
+     */
+    private void steer(Player player) {
+        float yaw = player.getYRot();
+        setYRot(yaw);
+        Vec3 look = Vec3.directionFromRotation(player.getXRot(), yaw);
+        Vec3 left = new Vec3(Math.cos(Math.toRadians(yaw)), 0, Math.sin(Math.toRadians(yaw)));
+        double speed = sprinting ? SPRINT : SPEED;
+        Vec3 want = look.scale(forward * speed).add(left.scale(strafe * speed * 0.8)).add(0, rising ? RISE : 0, 0);
+        setDeltaMovement(getDeltaMovement().lerp(want, want.lengthSqr() > 1.0E-4 ? 0.16 : 0.22));
+    }
+
+    /**
+     * Landing, on the server: safe ground chosen (and chosen again if it stops being safe), with the
+     * height to cross at to get over it without passing through anything; told to the rider's side,
+     * which flies them there; and once they are resting on it, the rider is let off onto it.
+     */
+    private void plan(Entity rider) {
+        if (spot == null || (tickCount % 20 == 0 && !safe(level(), spot))) {
+            spot = searched++ < 3 ? safeGround(level(), position().add(0, PALMS, 0), SEARCH) : null;
+            if (spot == null) {
+                entityData.set(SPOT, java.util.Optional.empty());
+                if (searched >= 3) {
+                    // nowhere safe to set them down here: back to their rider's bidding
+                    entityData.set(LANDING, false);
+                    if (rider instanceof ServerPlayer p) {
+                        p.displayClientMessage(Component.translatable("rangi.lift.unsafe").withStyle(ChatFormatting.GRAY), true);
+                    }
+                }
+                return;
+            }
+            entityData.set(SPOT, java.util.Optional.of(spot));
+            entityData.set(CROSS, (float) crossing(spot));
+        }
+        double across = Math.hypot(spot.getX() + 0.5 - getX(), spot.getZ() + 0.5 - getZ());
+        boolean resting = across < 0.35 && getY() - spot.getY() < 0.15;
+        // there (or, whatever kept them, long enough): set down
+        if (resting || tickCount - landingSince > 600) letDown(rider);
+    }
+
+    /**
+     * Landing, on the rider's side: up first if anything stands between (to the height the server
+     * chose), across until right over the spot, then down onto it, easing into each and slowing as
+     * the ground comes (the hands flown as always, so they go through nothing and never jump).
+     */
+    private void autopilot() {
+        var chosen = entityData.get(SPOT);
+        if (chosen.isEmpty()) {
+            setDeltaMovement(getDeltaMovement().scale(0.85)); // hanging there while the server looks
+            return;
+        }
+        BlockPos s = chosen.get();
+        double sx = s.getX() + 0.5, sz = s.getZ() + 0.5, floor = s.getY(), cross = entityData.get(CROSS);
+        double dx = sx - getX(), dz = sz - getZ(), across = Math.hypot(dx, dz);
+        Vec3 want;
+        if (across > 0.3 && getY() < cross - 0.1) {
+            want = new Vec3(0, Mth.clamp((cross - getY()) * 0.2, 0.08, 0.45), 0);
+        } else if (across > 0.2) {
+            double v = Mth.clamp(across * 0.12, 0.06, 0.55);
+            want = new Vec3(dx / across * v, Mth.clamp((cross - getY()) * 0.15, -0.1, 0.1), dz / across * v);
+        } else {
+            double down = Math.max(0, getY() - floor);
+            want = new Vec3(dx * 0.3, -Mth.clamp(down * 0.1, 0.04, 0.42), dz * 0.3);
+        }
+        setDeltaMovement(getDeltaMovement().lerp(want, 0.12));
+    }
+
+    private int landingSince;
+
+    /** The height to cross at toward a spot: the lowest from here up at which nothing is in the way across (the hands and their rider both). */
+    private double crossing(BlockPos spot) {
+        Vec3 over = new Vec3(spot.getX() + 0.5, 0, spot.getZ() + 0.5);
+        for (int up = 0; up <= 32; up++) {
+            double y = Math.max(getY(), spot.getY() - PALMS) + up;
+            if (clear(new Vec3(getX(), y, getZ()), new Vec3(over.x, y, over.z))) return y;
+        }
+        return getY() + 32;
+    }
+
+    /** Whether the hands (with their rider on them) pass through nothing from one place to another in a straight line. */
+    private boolean clear(Vec3 from, Vec3 to) {
+        double d = from.distanceTo(to);
+        int n = Math.max(1, (int) Math.ceil(d / 0.5));
+        for (int k = 0; k <= n; k++) {
+            Vec3 at = from.lerp(to, k / (double) n);
+            if (!level().noCollision(getType().getDimensions().makeBoundingBox(at).deflate(0.05))) return false;
+        }
+        return true;
+    }
+
+    /** Set down at once on the nearest safe ground (leaving the game, say), or just let off where they are if there is none. */
+    public void setDownNow() {
+        Entity rider = getFirstPassenger();
+        if (rider == null) {
+            discard();
+            return;
+        }
+        spot = safeGround(level(), position().add(0, PALMS, 0), SEARCH * 2);
+        if (spot != null) {
+            letDown(rider);
+            return;
+        }
+        letting = true;
+        try {
+            rider.stopRiding();
+        } finally {
+            letting = false;
+        }
+        discard();
+    }
+
+    private void letDown(Entity rider) {
+        letting = true;
+        try {
+            rider.stopRiding();
+        } finally {
+            letting = false;
+        }
+        rider.teleportTo(spot.getX() + 0.5, spot.getY(), spot.getZ() + 0.5);
+        rider.setDeltaMovement(Vec3.ZERO);
+        rider.fallDistance = 0;
+        if (rider instanceof ServerPlayer p) p.connection.resetPosition();
+        discard();
+    }
+
+    // ------------------------------------------------------------------ safe ground
+
+    /**
+     * Whether one may stand at a place: on something solid, with nothing dangerous under, in or
+     * beside the feet (lava, magma, fire, cactus, berry bushes, powder snow and the like, as the
+     * game's own walking creatures judge it), not in water, and with room for the head.
+     */
+    static boolean safe(Level level, BlockPos feet) {
+        if (!level.isLoaded(feet)) return false;
+        BlockPathTypes type = WalkNodeEvaluator.getBlockPathTypeStatic(level, feet.mutable());
+        if (type != BlockPathTypes.WALKABLE) return false;
+        if (!level.getFluidState(feet).isEmpty() || !level.getFluidState(feet.below()).isEmpty()) return false;
+        return level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty()
+                && level.getFluidState(feet.above()).isEmpty();
+    }
+
+    /** The nearest safe place to stand under and about a point (lower ones a little less near), or null. */
+    static BlockPos safeGround(Level level, Vec3 from, int radius) {
+        BlockPos best = null;
+        double bestD = Double.MAX_VALUE;
+        int fx = Mth.floor(from.x), fz = Mth.floor(from.z), fy = Mth.floor(from.y);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                double across = dx * dx + dz * dz;
+                if (across > radius * radius || across >= bestD) continue;
+                int x = fx + dx, z = fz + dz;
+                if (!level.isLoaded(pos.set(x, fy, z))) continue;
+                // the first floor below (under any roof: within reach down from the hands)
+                int top = Math.min(fy + 1, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z));
+                for (int y = top; y > Math.max(level.getMinBuildHeight(), fy - 96); y--) {
+                    pos.set(x, y - 1, z);
+                    var below = level.getBlockState(pos);
+                    if (below.isAir()) continue;
+                    pos.set(x, y, z);
+                    if (safe(level, pos)) {
+                        double d = across + (fy - y) * 0.15;
+                        if (d < bestD) {
+                            bestD = d;
+                            best = pos.immutable();
+                        }
+                    }
+                    break; // only the first floor down this column
+                }
+            }
+        }
+        return best;
+    }
+}

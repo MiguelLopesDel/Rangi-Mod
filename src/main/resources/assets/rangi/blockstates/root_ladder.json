@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "rangi:block/root_ladder"
+    },
+    "facing=south": {
+      "model": "rangi:block/root_ladder",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "rangi:block/root_ladder",
+      "y": 270
+    },
+    "facing=east": {
+      "model": "rangi:block/root_ladder",
+      "y": 90
+    }
+  }
+}

@@ -182,6 +182,20 @@ public final class ClientUproot {
                 a.roll() + (b.roll() - a.roll()) * t, a.scale() + (b.scale() - a.scale()) * t);
     }
 
+    /** Identity stays stable as the same piece is extracted and lifted. */
+    public static Object voiceContext() {
+        var player = Minecraft.getInstance().player;
+        return player == null ? null : PIECES.get(player.getId());
+    }
+    public static boolean voiceSelectable() {
+        Object value = voiceContext();
+        if (!(value instanceof Piece p)) return false;
+        return p.last == null || Uproot.canChooseFate(p.last.stage(), p.last.released());
+    }
+
+    /** Acknowledged scope chosen through the voice input. */
+    public static void voiceScope(int value) { if (value >= 0 && value < Uproot.Scope.values().length) scope = value; }
+
     /** Whether one's own arms hold a piece and wait to be told what to do with it. */
     public static boolean ownHolding() {
         var mc = Minecraft.getInstance();

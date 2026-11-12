@@ -6,7 +6,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class RangiNetwork {
-    private static final String VERSION = "36";
+    private static final String VERSION = "37";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             Rangi.id("main"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -33,6 +33,12 @@ public final class RangiNetwork {
 
     public static void register() {
         registerManagement();
+        CHANNEL.messageBuilder(VoiceCommandPacket.class, 56, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(VoiceCommandPacket::encode).decoder(VoiceCommandPacket::decode)
+                .consumerMainThread(guard(VoiceCommandPacket::handle)).add();
+        CHANNEL.messageBuilder(VoiceResultPacket.class, 57, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(VoiceResultPacket::encode).decoder(VoiceResultPacket::decode)
+                .consumerMainThread(guard(VoiceResultPacket::handle)).add();
         CHANNEL.messageBuilder(ArmsPacket.class, 48, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(ArmsPacket::encode).decoder(ArmsPacket::decode).consumerMainThread(guard(ArmsPacket::handle)).add();
         CHANNEL.messageBuilder(AbilityPacket.class, 0, NetworkDirection.PLAY_TO_SERVER)

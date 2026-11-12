@@ -1,0 +1,244 @@
+package io.github.miguellopesdel.rangi.client.voice;
+
+import io.github.miguellopesdel.rangi.Rangi;
+import io.github.miguellopesdel.rangi.client.*;
+import io.github.miguellopesdel.rangi.network.*;
+import io.github.miguellopesdel.rangi.voice.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.network.chat.Component;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.event.TickEvent;
+import org.lwjgl.glfw.GLFW;
+import com.mojang.blaze3d.platform.InputConstants;
+import java.util.concurrent.*;
+
+/** Audio and inference never run on the render or server tick thread. */
+public final class ClientVoice {
+    public static final KeyMapping TALK = new KeyMapping("key.rangi.voice", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_J, "key.categories.rangi");
+    public static final KeyMapping SETTINGS = new KeyMapping("key.rangi.voice_settings", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, "key.categories.rangi");
+    public static final KeyMapping CONFIRM = new KeyMapping("key.rangi.voice_confirm", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Y, "key.categories.rangi");
+    private static Pending pending;
+    private record Pending(long id, String text, Context context, long deadline) { }
+    private static final ExecutorService WORKER = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> { Thread t = new Thread(r, "rangi-voice"); t.setDaemon(true); return t; });
+    private static final MicrophoneCapture MICROPHONE = new MicrophoneCapture();
+    private static VoiceSettings settings;
+    private static Future<?> task;
+    private static volatile boolean held;
+    private static boolean busy, wasDown, testing;
+    private static volatile long generation;
+    private static long started, noticeUntil;
+    private static Context context;
+    private static Component notice = Component.empty();
+    private static String lastTranscript = "";
+    public static String lastTranscript() { return lastTranscript; }
+    private static Component pendingOrder = Component.empty();
+    private static boolean orderSelected;
+    private record Context(Object player, Object level, int selected, int mode, int grants, Object piece, boolean uproot, boolean grasp) { }
+    public static VoiceSettings settings() { if (settings == null) settings = VoiceSettings.load(); return settings; }
+    public static Component status() {
+        return busy && held ? Component.translatable("rangi.voice.input_level", notice, Math.min(100, (int)(MICROPHONE.level() * 1000))) : notice;
+    }
+    public static boolean busy() { return busy; }
+    private static Context context(Minecraft mc) {
+        return new Context(mc.player, mc.level, ClientAbilityState.selected().ordinal(), ClientAbilityState.mode(ClientAbilityState.selected()),
+                ClientAbilityState.grantedMask(), ClientUproot.voiceContext(), ClientUproot.voiceSelectable(), ClientGrasp.ownHolding());
+    }
+    private static void show(String key, Object... args) { notice = Component.translatable(key, args); noticeUntil = System.nanoTime() + 6_000_000_000L; }
+    public static void cancel() {
+        if (pending != null) {
+            sendCancel(pending.id()); pending = null; show("rangi.voice.cancelled");
+        }
+        if (!busy) return;
+        long old = generation++; held = false; MICROPHONE.stop();
+        if (task != null) task.cancel(true);
+        busy = false; context = null;
+        if (!testing && Minecraft.getInstance().getConnection() != null)
+            RangiNetwork.CHANNEL.sendToServer(new VoiceCommandPacket(VoiceCommandPacket.CANCEL, old, "", false));
+        show("rangi.voice.cancelled");
+    }
+    public static void test() { if (busy) held = false; else start(true); }
+    private static void start(boolean demo) {
+        Minecraft mc = Minecraft.getInstance();
+        if (busy || !settings().enabled) return;
+        if (pending != null) cancel();
+        try { LocalTranscriber.endpoint(settings().endpoint); }
+        catch (RuntimeException e) { show("rangi.voice.endpoint_error"); return; }
+        busy = true; held = true; testing = demo; lastTranscript = ""; long id = ++generation;
+        started = System.nanoTime(); context = context(mc); Context captured = context;
+        boolean execute = settings().allowExecution; String address = settings().endpoint, device = settings().microphone;
+        boolean legion = ClientLegion.ownActive();
+        boolean ready = ClientUproot.ownHolding();
+        VoiceSettings capturedSettings = settings();
+        double silence = Math.max(0.001, Math.min(0.2, settings().silenceRms));
+        if (!demo) RangiNetwork.CHANNEL.sendToServer(new VoiceCommandPacket(VoiceCommandPacket.BEGIN, id, "", execute));
+        show("rangi.voice.preparing");
+        try { task = WORKER.submit(() -> {
+            boolean capturedAudio = false;
+            try {
+                byte[] pcm = MICROPHONE.record(device, () -> held && generation == id,
+                        () -> mc.execute(() -> { if (generation == id) show("rangi.voice.listening"); }));
+                if (generation != id) return;
+                capturedAudio = true;
+                if (pcm.length < 6400) {
+                    mc.execute(() -> finishError(id, "rangi.voice.too_short")); return;
+                }
+                if (!MicrophoneCapture.hasSignal(pcm, silence)) {
+                    Rangi.LOGGER.info("Voice input below threshold: durationMs={}, rms={}, threshold={}", pcm.length / 32, MicrophoneCapture.rms(pcm), silence);
+                    mc.execute(() -> finishError(id, "rangi.voice.input_silent")); return;
+                }
+                mc.execute(() -> { if (generation == id) show("rangi.voice.processing"); });
+                long inferenceAt = System.nanoTime();
+                var options = VoiceOptions.catalog(captured.grants, captured.uproot, ready, captured.grasp, legion);
+                String vocabulary = VoiceOptions.vocabulary(options, captured.selected);
+                var grammar = VoiceOptions.grammar(options, capturedSettings.aliases.keySet());
+                var transcript = LocalTranscriber.recognize(pcm, address, vocabulary, grammar, null);
+                if (transcript.blocked()) {
+                    String reason = transcript.blockedReason();
+                    Rangi.LOGGER.info("Voice recognition rejected audio: reason={}, durationMs={}", reason, pcm.length / 32);
+                    String key = switch (reason) {
+                        case "no-speech" -> "rangi.voice.input_silent";
+                        case "uncovered-prefix" -> "rangi.voice.incomplete";
+                        case "uncovered-speech" -> "rangi.voice.uncovered";
+                        default -> "rangi.voice.unrecognized_audio";
+                    };
+                    mc.execute(() -> finishError(id, key)); return;
+                }
+                var preview = VoiceInterpreter.resolve(capturedSettings.expand(transcript.text()), options, execute);
+                if (generation == id && transcript.fallback() && !preview.accepted() &&
+                        (preview.error().equals("rangi.voice.unknown") || preview.error().equals("rangi.voice.silence"))) {
+                    transcript = LocalTranscriber.recognize(pcm, address, vocabulary, grammar, "whisper");
+                }
+                if (transcript.blocked()) {
+                    String reason = transcript.blockedReason();
+                    Rangi.LOGGER.info("Voice recognition rejected audio: reason={}, durationMs={}", reason, pcm.length / 32);
+                    String key = switch (reason) {
+                        case "no-speech" -> "rangi.voice.input_silent";
+                        case "uncovered-prefix" -> "rangi.voice.incomplete";
+                        case "uncovered-speech" -> "rangi.voice.uncovered";
+                        default -> "rangi.voice.unrecognized_audio";
+                    };
+                    mc.execute(() -> finishError(id, key)); return;
+                }
+                String raw = transcript.text();
+                if (raw.isBlank()) {
+                    Rangi.LOGGER.info("Voice recognition returned no words; engine={}, durationMs={}, rms={}", transcript.engine(), pcm.length / 32, MicrophoneCapture.rms(pcm));
+                    mc.execute(() -> finishError(id, "rangi.voice.unrecognized_audio")); return;
+                }
+                var finalIntent = VoiceInterpreter.resolve(capturedSettings.expand(raw), options, execute);
+                var review = VoiceInterpreter.review(finalIntent, !transcript.coverageWarning().isEmpty());
+                long elapsed = (System.nanoTime() - inferenceAt) / 1_000_000;
+                mc.execute(() -> {
+                    if (generation != id) return;
+                    busy = false; held = false; context = null; lastTranscript = raw;
+                    if (review == VoiceInterpreter.Review.REJECT && !demo) {
+                        show("rangi.voice.execution_unclear", raw); sendCancel(id); return;
+                    }
+                    if (!demo && (!captured.equals(context(mc)) || mc.screen != null || System.nanoTime() - started > 12_000_000_000L)) {
+                        show("rangi.voice.stale"); sendCancel(id); return;
+                    }
+                    String text = settings().expand(raw);
+                    if (text.length() > 256) { show("rangi.voice.unknown"); sendCancel(id); return; }
+                    if (review == VoiceInterpreter.Review.CONFIRM && !demo) {
+                        pending = new Pending(id, text, captured, started + 12_000_000_000L);
+                        show("rangi.voice.confirm", raw, finalIntent.intent().option().label(), CONFIRM.getTranslatedKeyMessage());
+                        return;
+                    }
+                    if (demo) {
+                        var parsed = VoiceInterpreter.resolve(text, VoiceOptions.catalog(ClientAbilityState.grantedMask(),
+                                captured.uproot, ClientUproot.ownHolding(), captured.grasp, ClientLegion.ownActive()), execute);
+                        String understood = parsed.accepted() ? parsed.intent().option().label() : Component.translatable(parsed.error()).getString();
+                        show("rangi.voice.test_result", raw, understood, elapsed);
+                    } else {
+                        show("rangi.voice.heard", raw);
+                        RangiNetwork.CHANNEL.sendToServer(new VoiceCommandPacket(VoiceCommandPacket.FINISH, id, text, execute));
+                    }
+                });
+            } catch (MicrophoneCapture.RecordingLimitException e) { mc.execute(() -> finishError(id, "rangi.voice.too_long")); }
+            catch (Exception e) {
+                if (generation != id || Thread.currentThread().isInterrupted()) return;
+                String key;
+                if (!capturedAudio) key = "rangi.voice.microphone_error";
+                else if (e instanceof java.net.ConnectException) key = "rangi.voice.service_offline";
+                else if (e instanceof java.net.http.HttpTimeoutException) key = "rangi.voice.service_timeout";
+                else key = "rangi.voice.recognizer_error";
+                Rangi.LOGGER.warn("Voice operation failed during {}", capturedAudio ? "recognition" : "microphone capture", e);
+                mc.execute(() -> finishError(id, key));
+            }
+        }); } catch (RejectedExecutionException e) { finishError(id, "rangi.voice.processing"); }
+    }
+    private static void sendCancel(long id) {
+        if (!testing && Minecraft.getInstance().getConnection() != null)
+            RangiNetwork.CHANNEL.sendToServer(new VoiceCommandPacket(VoiceCommandPacket.CANCEL, id, "", false));
+    }
+    private static void finishError(long id, String key) {
+        if (generation != id) return;
+        busy = false; held = false; context = null; show(key); sendCancel(id);
+    }
+    public static void result(VoiceResultPacket packet) {
+        if (packet.recording() != generation) return;
+        if (packet.scope() >= 0 && packet.scope() < io.github.miguellopesdel.rangi.arms.Uproot.Scope.values().length) ClientUproot.voiceScope(packet.scope());
+        show(packet.key(), packet.detail(), RangiKeys.USE_ABILITY.getTranslatedKeyMessage());
+        orderSelected = packet.key().equals("rangi.voice.order_selected") || packet.key().equals("rangi.voice.order_prepared");
+        if (orderSelected) pendingOrder = notice;
+        if (packet.key().equals("rangi.voice.help") && Minecraft.getInstance().player != null)
+            Minecraft.getInstance().player.displayClientMessage(notice, false);
+    }
+    @Mod.EventBusSubscriber(modid = Rangi.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+    public static final class ModBus {
+        @SubscribeEvent public static void setup(net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent e) {
+            VoiceSettings initial = settings();
+            Thread startup = new Thread(() -> VoiceService.start(initial), "rangi-voice-startup");
+            startup.setDaemon(true);
+            startup.start();
+        }
+        @SubscribeEvent public static void keys(net.minecraftforge.client.event.RegisterKeyMappingsEvent e) { e.register(TALK); e.register(SETTINGS); e.register(CONFIRM); }
+        @SubscribeEvent public static void overlay(net.minecraftforge.client.event.RegisterGuiOverlaysEvent e) {
+            e.registerAboveAll("rangi_voice", (gui, g, partial, w, h) -> {
+                if (busy || pending != null || orderSelected || System.nanoTime() < noticeUntil)
+                    g.drawCenteredString(Minecraft.getInstance().font, !busy && pending == null && orderSelected ? pendingOrder : status(), w / 2, h - 76, 0xD9BAFF);
+            });
+        }
+    }
+    @Mod.EventBusSubscriber(modid = Rangi.MOD_ID, value = Dist.CLIENT)
+    public static final class ForgeBus {
+        @SubscribeEvent public static void key(net.minecraftforge.client.event.InputEvent.Key e) {
+            if (e.getAction() != GLFW.GLFW_PRESS) return;
+            if (RangiKeys.USE_ABILITY.matches(e.getKey(), e.getScanCode()) || RangiKeys.CYCLE_MODE.matches(e.getKey(), e.getScanCode()) || RangiKeys.ABILITY_WHEEL.matches(e.getKey(), e.getScanCode())) orderSelected = false;
+            if ((!busy && pending == null) || testing) return;
+            for (KeyMapping key : new KeyMapping[]{RangiKeys.ABILITY_WHEEL, RangiKeys.CYCLE_MODE, RangiKeys.USE_ABILITY, RangiKeys.FIRE_COSMIC_EYE})
+                if (key.matches(e.getKey(), e.getScanCode())) { cancel(); break; }
+        }
+        @SubscribeEvent public static void scroll(net.minecraftforge.client.event.InputEvent.MouseScrollingEvent e) {
+            if ((busy || pending != null) && !testing && e.getScrollDelta() != 0) cancel();
+        }
+        @SubscribeEvent public static void tick(TickEvent.ClientTickEvent e) {
+            if (e.phase != TickEvent.Phase.END) return;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null || mc.level == null) { cancel(); context = null; orderSelected = false; }
+            if (orderSelected && (mc.player == null || ClientAbilityState.selected() != io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS
+                    || ClientAbilityState.mode(io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS) != io.github.miguellopesdel.rangi.arms.ManifestArms.LEGION)) orderSelected = false;
+            if (pending != null && (mc.player == null || mc.level == null || mc.screen != null
+                    || !pending.context().equals(context(mc)) || System.nanoTime() >= pending.deadline())) cancel();
+            while (CONFIRM.consumeClick()) {
+                if (pending != null && !busy && mc.screen == null) {
+                    Pending confirmed = pending; pending = null;
+                    show("rangi.voice.heard", confirmed.text());
+                    RangiNetwork.CHANNEL.sendToServer(new VoiceCommandPacket(VoiceCommandPacket.FINISH, confirmed.id(), confirmed.text(), false));
+                }
+            }
+            while (SETTINGS.consumeClick()) if (mc.screen == null && mc.player != null) { cancel(); mc.setScreen(new VoiceScreen()); }
+            boolean down = TALK.isDown();
+            while (TALK.consumeClick()) { }
+            if (busy && !testing && (mc.player == null || mc.level == null || mc.screen != null || !context.equals(context(mc))
+                    || RangiKeys.ABILITY_WHEEL.isDown() || RangiKeys.CYCLE_MODE.isDown() || RangiKeys.USE_ABILITY.isDown() || RangiKeys.FIRE_COSMIC_EYE.isDown())) cancel();
+            if (busy && System.nanoTime() - started > 12_000_000_000L) cancel();
+            if (!down && wasDown && !testing) held = false;
+            if (down && !wasDown && mc.player != null && mc.player.isAlive() && mc.screen == null && ClientAbilityState.hasPower()) start(false);
+            wasDown = down;
+        }
+    }
+    private ClientVoice() { }
+}

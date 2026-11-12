@@ -40,7 +40,7 @@ public final class ManifestArms {
         if (player.isSpectator() || !player.isAlive()) return;
         if (player.isShiftKeyDown()) { dismiss(player); return; }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == LEGION) {
-            Legion.toggle(player);
+            if (!Legion.executeVoiceOrder(player)) Legion.toggle(player);
             return;
         }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == 4) {

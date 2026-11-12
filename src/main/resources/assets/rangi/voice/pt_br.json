@@ -1,0 +1,323 @@
+{
+  "rangi.ability.launch": [
+    "parar o tempo",
+    "pare o tempo",
+    "congelar o tempo",
+    "controle do tempo"
+  ],
+  "rangi.ability.arms": [
+    "braços",
+    "sombras",
+    "mãos de sombra"
+  ],
+  "rangi.ability.black_hole": [
+    "buraco negro",
+    "gravidade"
+  ],
+  "rangi.ability.petrify": [
+    "poder de pedra",
+    "transformar em pedra",
+    "poder da pedra"
+  ],
+  "rangi.ability.pocket": [
+    "inventário dimensional",
+    "bolso dimensional"
+  ],
+  "rangi.arms.0": [
+    "soco",
+    "dar um soco",
+    "socar",
+    "punho"
+  ],
+  "rangi.arms.1": [
+    "varrer",
+    "varrer os inimigos"
+  ],
+  "rangi.arms.2": [
+    "cortar o mundo",
+    "cortar o terreno"
+  ],
+  "rangi.arms.3": [
+    "invocar a legião",
+    "exército de braços"
+  ],
+  "rangi.arms.4": [
+    "agarrar a criatura",
+    "agarrar um mob",
+    "segurar uma criatura",
+    "agarrar o inimigo"
+  ],
+  "rangi.arms.5": [
+    "me levantar",
+    "me carregar",
+    "me erguer",
+    "voar nas mãos"
+  ],
+  "rangi.arms.6": [
+    "garimpar",
+    "procurar minérios",
+    "minerar com as mãos",
+    "garimpo",
+    "buscar minérios",
+    "buscar minério",
+    "modo mineração",
+    "mãos para minerar"
+  ],
+  "rangi.arms.7": [
+    "arrancar os blocos",
+    "arranque os blocos",
+    "arranca os blocos",
+    "arrancar o terreno",
+    "arranque",
+    "arranca"
+  ],
+  "rangi.launch_mode.self": [
+    "voo",
+    "voar",
+    "voar com o tempo parado"
+  ],
+  "rangi.launch_mode.frozen_air": [
+    "congelar o ar",
+    "cortar com ar congelado"
+  ],
+  "rangi.launch_mode.body_lock": [
+    "travar meu corpo",
+    "congelar meu corpo"
+  ],
+  "rangi.heart_variant.0": [
+    "dividir o coração",
+    "plantar vários corações"
+  ],
+  "rangi.heart_variant.1": [
+    "plantar um coração",
+    "plantar coração único"
+  ],
+  "rangi.heart_variant.2": [
+    "arrancar os corações",
+    "retirar os corações"
+  ],
+  "rangi.heart_variant.3": [
+    "renascer pelo coração",
+    "renasça"
+  ],
+  "rangi.supremacy.0": [
+    "ficar mais rápido",
+    "aumentar minha velocidade"
+  ],
+  "rangi.supremacy.1": [
+    "ficar mais forte",
+    "aumentar minha força"
+  ],
+  "rangi.supremacy.2": [
+    "ficar mais resistente",
+    "aumentar minha defesa"
+  ],
+  "rangi.petrify_mode.petrify": [
+    "petrificar pelo raio"
+  ],
+  "rangi.petrify_mode.restore": [
+    "desfazer a petrificação",
+    "restaurar a carne"
+  ],
+  "rangi.petrify_mode.skin": [
+    "transformar minha pele em pedra"
+  ],
+  "rangi.petrify_mode.statue": [
+    "transformar a criatura em estátua"
+  ],
+  "rangi.law.no_teleport": [
+    "impedir teleporte",
+    "bloquear teleporte",
+    "bloquear viagem instantânea",
+    "sem viagens instantâneas"
+  ],
+  "rangi.law.no_fall": [
+    "impedir dano de queda"
+  ],
+  "rangi.law.no_explosions": [
+    "impedir explosões",
+    "bloquear explosões"
+  ],
+  "rangi.approach.1": [
+    "trazer o alvo para perto",
+    "aproximar a criatura"
+  ],
+  "rangi.germination.2": [
+    "prender com raízes"
+  ],
+  "rangi.germination.3": [
+    "plantar semente parasita"
+  ],
+  "rangi.firmament.2": [
+    "chuva de meteoros",
+    "invocar meteoros"
+  ],
+  "rangi.firmament.4": [
+    "aurora boreal",
+    "luzes no céu"
+  ],
+  "rangi.limbo_mode.portal": [
+    "abrir portal do limbo",
+    "portal do limbo"
+  ],
+  "rangi.uproot.hurl": [
+    "arremessa",
+    "arremesse",
+    "joga longe",
+    "jogue longe",
+    "lançar",
+    "lança",
+    "lance",
+    "jogar",
+    "jogue a peça",
+    "jogar a peça",
+    "lançar a peça",
+    "arremessar a estrutura"
+  ],
+  "rangi.uproot.return": [
+    "devolve",
+    "devolva",
+    "devolver no lugar",
+    "voltar para o lugar",
+    "devolver a peça",
+    "devolva a peça",
+    "devolver ao lugar original",
+    "voltar ao lugar original",
+    "devolver a estrutura",
+    "recolocar no lugar"
+  ],
+  "rangi.uproot.slam": [
+    "crava no chão",
+    "crave no chão",
+    "bater no chão",
+    "cravar no chão",
+    "crave a peça no chão",
+    "bater a peça no chão"
+  ],
+  "rangi.uproot.crush": [
+    "esmaga",
+    "esmague",
+    "triturar",
+    "esmagar a peça",
+    "triturar a estrutura"
+  ],
+  "rangi.uproot.place": [
+    "coloca",
+    "coloque",
+    "pousar",
+    "pousa",
+    "soltar",
+    "colocar aqui",
+    "pousar a peça",
+    "colocar a estrutura",
+    "soltar a peça"
+  ],
+  "rangi.grasp.hurl": [
+    "arremessa",
+    "arremesse",
+    "joga longe",
+    "jogue longe",
+    "lançar",
+    "lança",
+    "lance",
+    "jogar",
+    "jogar o inimigo",
+    "lançar o inimigo",
+    "arremessar o inimigo"
+  ],
+  "rangi.grasp.slam": [
+    "crava no chão",
+    "crave no chão",
+    "bater no chão"
+  ],
+  "rangi.grasp.beat": [
+    "bater várias vezes",
+    "surrar contra o chão",
+    "surrar o inimigo",
+    "bater no inimigo"
+  ],
+  "rangi.grasp.place": [
+    "solta",
+    "solte",
+    "pousar",
+    "pousa",
+    "soltar o inimigo",
+    "liberar o inimigo",
+    "soltar a criatura"
+  ],
+  "rangi.legion.attack": [
+    "caça",
+    "cace",
+    "atacar",
+    "ataque",
+    "atacar inimigos",
+    "caçar os inimigos",
+    "ataquem os inimigos",
+    "cassar",
+    "cassa",
+    "modo de caça",
+    "caçar criaturas",
+    "caçar toda criatura"
+  ],
+  "rangi.legion.guard": [
+    "vigie",
+    "vigia",
+    "proteger",
+    "proteja",
+    "me proteger",
+    "defender",
+    "defenda",
+    "me defender",
+    "protejam meu corpo",
+    "defender o jogador"
+  ],
+  "rangi.legion.barrier": [
+    "fechar a cúpula",
+    "criar uma barreira"
+  ],
+  "rangi.legion.ravage": [
+    "destrua o mundo",
+    "destruir o terreno"
+  ],
+  "rangi.legion.still": [
+    "parar os braços",
+    "ficar parado",
+    "aguardar",
+    "esperar",
+    "fiquem parados"
+  ],
+  "rangi.voice.turn": [
+    "gira",
+    "gire",
+    "virar",
+    "vira",
+    "vire",
+    "gire a peça",
+    "gira a peça",
+    "vire a peça"
+  ],
+  "rangi.voice.nearer": [
+    "aproxima",
+    "aproxime",
+    "trazer mais perto",
+    "aproximar a peça",
+    "trazer a peça para perto"
+  ],
+  "rangi.voice.farther": [
+    "afasta",
+    "afaste",
+    "levar mais longe",
+    "afastar a peça",
+    "levar a peça para longe"
+  ],
+  "rangi.revelation.5": [
+    "origem do item",
+    "onde conseguir o item",
+    "buscar a origem do item"
+  ],
+  "rangi.germination.0": [
+    "crescer plantas",
+    "fazer crescer a vegetação",
+    "crescer árvores"
+  ]
+}

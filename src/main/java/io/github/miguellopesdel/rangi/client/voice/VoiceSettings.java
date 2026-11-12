@@ -1,0 +1,54 @@
+package io.github.miguellopesdel.rangi.client.voice;
+
+import com.google.gson.*;
+import net.minecraftforge.fml.loading.FMLPaths;
+import java.nio.file.*;
+import java.io.*;
+import java.util.*;
+
+/** Optional client-only settings; no model or audio is packaged in the mod jar. */
+public final class VoiceSettings {
+    public boolean enabled = true;
+    public boolean autoStartService = true;
+    public String serviceDirectory = "";
+    public boolean allowExecution = false;
+    public String engine = "vosk";
+    public String model = "small";
+    public String device = "auto";
+    public String endpoint = "http://127.0.0.1:17863/transcribe";
+    public String microphone = "";
+    public double silenceRms = 0.008;
+    public Map<String, String> aliases = new LinkedHashMap<>();
+    private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
+    public static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("rangi-voice.json");
+    public static VoiceSettings load() {
+        if (Files.exists(FILE)) {
+            try {
+                VoiceSettings s = JSON.fromJson(Files.readString(FILE), VoiceSettings.class);
+                if (s != null && s.endpoint != null && s.microphone != null && s.aliases != null) {
+                    if (!Set.of("vosk", "whisper", "hybrid").contains(s.engine == null ? "" : s.engine)) s.engine = "vosk";
+                    if (!Set.of("tiny", "base", "small", "medium", "large-v3", "turbo").contains(s.model == null ? "" : s.model)) s.model = "small";
+                    if (!Set.of("auto", "cpu", "cuda").contains(s.device == null ? "" : s.device)) s.device = "auto";
+                    if (!Double.isFinite(s.silenceRms)) s.silenceRms = 0.008;
+                    s.aliases.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null || e.getKey().length() > 256 || e.getValue().length() > 256);
+                    return s;
+                }
+            } catch (IOException | RuntimeException e) {
+                io.github.miguellopesdel.rangi.Rangi.LOGGER.warn("Voice settings could not be read; using defaults");
+            }
+            return new VoiceSettings();
+        }
+        VoiceSettings s = new VoiceSettings(); s.save(); return s;
+    }
+    public void save() {
+        try { Files.createDirectories(FILE.getParent()); Files.writeString(FILE, JSON.toJson(this)); }
+        catch (IOException e) { io.github.miguellopesdel.rangi.Rangi.LOGGER.warn("Voice settings could not be saved"); }
+    }
+    public String expand(String text) {
+        if (text.isBlank()) return text;
+        String normalized = io.github.miguellopesdel.rangi.voice.VoiceInterpreter.normalize(text);
+        for (var e : aliases.entrySet()) if (normalized.equals(io.github.miguellopesdel.rangi.voice.VoiceInterpreter.normalize(e.getKey())))
+            return e.getValue();
+        return text;
+    }
+}

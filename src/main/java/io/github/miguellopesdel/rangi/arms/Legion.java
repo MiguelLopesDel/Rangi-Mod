@@ -271,6 +271,7 @@ public final class Legion {
 
         /** A new bidding waits for the bidding to stop before it is obeyed (passing through on the way does nothing). */
         Behavior pending;
+        int voiceOrder = -1;
         long pendingAt;
         /** Forced closed over its owner until then (0: not); whether it rose for that alone; what it was doing before. */
         long guardUntil;
@@ -300,6 +301,7 @@ public final class Legion {
     private static void ensureArms(Host host) { host.arms = expandArms(host.arms, host.anchor); }
 
     private static final Map<UUID, Host> HOSTS = new HashMap<>();
+    private static final Map<UUID, Behavior> PREPARED_ORDERS = new HashMap<>();
 
     private Legion() {
     }
@@ -317,6 +319,7 @@ public final class Legion {
             return;
         }
         Host host = new Host(player);
+        host.behavior = takePreparedOrder(player.getUUID(), host.behavior);
         HOSTS.put(player.getUUID(), host);
         player.serverLevel().playSound(null, player.blockPosition(), SoundEvents.WARDEN_EMERGE, SoundSource.PLAYERS, 2.0F, 0.6F);
         player.displayClientMessage(Component.translatable("rangi.legion.risen", COUNT,
@@ -365,10 +368,39 @@ public final class Legion {
     public static void cycle(ServerPlayer player) {
         Host host = HOSTS.get(player.getUUID());
         if (host == null || host.guardUntil > 0) return;
+        host.voiceOrder = -1;
         Behavior from = host.pending != null ? host.pending : host.behavior;
         host.pending = Behavior.values()[(from.ordinal() + 1) % Behavior.values().length];
         host.pendingAt = player.level().getGameTime();
         player.displayClientMessage(Component.translatable("rangi.legion.bidding", name(host.pending)).withStyle(ChatFormatting.DARK_PURPLE), true);
+    }
+
+    /** A voice selection waits for V instead of using the ordinary automatic settling timer. */
+    public static boolean selectVoiceOrder(ServerPlayer player, int order) {
+        if (order < 0 || order >= Behavior.values().length || !RangiPowers.can(player, RangiAbility.ARMS)) return false;
+        Host h = HOSTS.get(player.getUUID());
+        if (h == null) { prepareVoiceOrder(player.getUUID(), order); return true; }
+        if (h.guardUntil > 0) return false;
+        h.pending = null;
+        h.voiceOrder = order;
+        return true;
+    }
+
+    static void prepareVoiceOrder(UUID owner, int order) {
+        if (order >= 0 && order < Behavior.values().length) PREPARED_ORDERS.put(owner, Behavior.values()[order]);
+    }
+
+    static Behavior takePreparedOrder(UUID owner, Behavior fallback) {
+        Behavior prepared = PREPARED_ORDERS.remove(owner);
+        return prepared == null ? fallback : prepared;
+    }
+
+    public static boolean executeVoiceOrder(ServerPlayer player) {
+        Host h = HOSTS.get(player.getUUID());
+        if (h == null || h.voiceOrder < 0) return false;
+        int order = h.voiceOrder; h.voiceOrder = -1;
+        bid(player, order);
+        return true;
     }
 
     /** From the wheel: that, at once. */
@@ -376,6 +408,7 @@ public final class Legion {
         Host host = HOSTS.get(player.getUUID());
         if (host == null || host.guardUntil > 0 || order < 0 || order >= Behavior.values().length) return;
         host.pending = null;
+        host.voiceOrder = -1;
         obey(player, host, Behavior.values()[order]);
     }
 
@@ -399,6 +432,7 @@ public final class Legion {
     }
 
     public static void dismiss(ServerPlayer player) {
+        PREPARED_ORDERS.remove(player.getUUID());
         DOMES.remove(player.getUUID());
         BLOCKED.remove(player.getUUID());
         Host host = HOSTS.remove(player.getUUID());
@@ -546,9 +580,12 @@ public final class Legion {
     @SubscribeEvent
     public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
+        boolean selected = RangiPowers.selected(player) == RangiAbility.ARMS && RangiPowers.mode(player, RangiAbility.ARMS) == ManifestArms.LEGION;
+        if (!selected || !player.isAlive() || player.isSpectator() || !RangiPowers.can(player, RangiAbility.ARMS)) PREPARED_ORDERS.remove(player.getUUID());
         Host host = HOSTS.get(player.getUUID());
         if (host == null) return;
         ensureArms(host);
+        if (RangiPowers.selected(player) != RangiAbility.ARMS || RangiPowers.mode(player, RangiAbility.ARMS) != ManifestArms.LEGION) host.voiceOrder = -1;
         if (!player.isAlive() || player.isSpectator() || !RangiPowers.can(player, RangiAbility.ARMS)) {
             dismiss(player);
             return;
@@ -2386,6 +2423,7 @@ public final class Legion {
 
     @SubscribeEvent
     public static void stop(ServerStoppingEvent event) {
+        PREPARED_ORDERS.clear();
         HOSTS.clear();
         DOMES.clear();
         BLOCKED.clear();

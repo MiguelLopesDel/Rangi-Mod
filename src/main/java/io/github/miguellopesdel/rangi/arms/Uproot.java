@@ -123,7 +123,7 @@ public final class Uproot {
 
     public static boolean holding(ServerPlayer player) {
         Piece p = PIECES.get(player.getUUID());
-        return p != null && p.stage == Stage.HOLD;
+        return p != null && canExecuteFate(p.stage.ordinal(), p.released);
     }
 
     /** How much each owner's arms take next (as their client last said; a block until it says). */
@@ -278,6 +278,29 @@ public final class Uproot {
         if (p == null || p.stage != Stage.HOLD) return;
         p.fate = Fate.values()[(p.fate.ordinal() + 1) % Fate.values().length];
         player.displayClientMessage(Component.translatable("rangi.uproot.chosen", name(p.fate)).withStyle(ChatFormatting.DARK_PURPLE), true);
+    }
+
+    /** A fate may be prepared during extraction, but execution still requires HOLD. */
+    public static boolean canChooseFate(int stage, boolean released) {
+        return !released && stage >= Stage.REACH.ordinal() && stage <= Stage.HOLD.ordinal();
+    }
+    public static boolean canExecuteFate(int stage, boolean released) {
+        return !released && stage == Stage.HOLD.ordinal();
+    }
+    public static boolean selectable(ServerPlayer player) {
+        Piece p = PIECES.get(player.getUUID());
+        return p != null && canChooseFate(p.stage.ordinal(), p.released);
+    }
+
+    /** Stable identity for rejecting commands recorded for a different piece. */
+    public static Object voiceContext(ServerPlayer player) { return PIECES.get(player.getUUID()); }
+
+    /** Select without executing, unlike the wheel's immediate action. */
+    public static boolean selectFate(ServerPlayer player, int fate) {
+        Piece p = PIECES.get(player.getUUID());
+        if (p == null || !canChooseFate(p.stage.ordinal(), p.released) || fate < 0 || fate >= Fate.values().length) return false;
+        p.fate = Fate.values()[fate];
+        return true;
     }
 
     /** From the wheel: that fate, at once. */

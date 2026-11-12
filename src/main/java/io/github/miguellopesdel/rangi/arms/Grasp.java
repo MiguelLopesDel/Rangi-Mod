@@ -167,6 +167,20 @@ public final class Grasp {
         sync(player, hand);
     }
 
+    /** The held entity is part of the recording's context, not a fresh target at execution time. */
+    public static Object voiceContext(ServerPlayer player) {
+        Hand h = HANDS.get(player.getUUID());
+        return h == null ? null : h.held;
+    }
+
+    public static boolean selectFate(ServerPlayer player, int fate) {
+        Hand h = HANDS.get(player.getUUID());
+        if (h == null || h.task != Task.HOLD || fate < 0 || fate >= Fate.values().length) return false;
+        h.fate = Fate.values()[fate];
+        sync(player, h);
+        return true;
+    }
+
     /** From the wheel: that fate, at once. */
     public static void choose(ServerPlayer player, int fate) {
         Hand hand = HANDS.get(player.getUUID());

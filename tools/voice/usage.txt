@@ -1,0 +1,82 @@
+Controle por voz — executar a partir da raiz deste checkout
+
+Preparar o motor rápido uma vez (requer internet para instalar e baixar o modelo):
+  tools/voice/setup.sh
+
+O Minecraft inicia o serviço local automaticamente na abertura e encerra
+o processo que iniciou ao sair. Um serviço já aberto é reutilizado.
+Para iniciar manualmente, sem internet (opcional):
+  tools/voice/start.sh
+
+No jogo com esta versão do mod:
+  J: segurar, aguardar "Ouvindo", falar e soltar para reconhecer a frase completa.
+     A captura mantém 180 ms após soltar para preservar o final da palavra.
+  K: configurações do microfone e teste sem usar poderes.
+  As teclas podem ser remapeadas nos controles do Minecraft.
+
+Exemplos:
+  usar sombras modo arrancar
+  usar braços para arrancar os blocos
+  modo arremessar
+  ficar mais forte
+  restaurar a carne
+  legião defender
+
+A voz seleciona a habilidade/variante; a tecla de uso continua funcionando.
+A execução explícita por voz começa desligada. Pode ser habilitada em K;
+nesse modo, uma frase como "arremessar agora" pode executar a ação.
+Aproximar, afastar e girar são ajustes diretos da peça segurada.
+
+O padrão usa Vosk, português, em um processo local. O modelo permanece
+carregado, mas o microfone só é aberto ao falar/testar. Áudio não é salvo
+nem enviado à internet. No modo manual, Ctrl+C encerra o serviço.
+
+Whisper opcional, mais pesado:
+  tools/voice/setup.sh --engine whisper --model small
+  tools/voice/start.sh --engine whisper --model small
+
+Híbrido opcional (Vosk primeiro, Whisper quando a frase não é resolvida):
+  tools/voice/setup.sh --engine hybrid --model small
+  tools/voice/start.sh --engine hybrid --model small
+
+O híbrido não é o padrão: no corpus testado, o fallback aumentou a latência
+sem recuperar os casos que restavam. A precisão depende de voz, ruído e
+vocabulário. Use o teste K para conferir o que foi ouvido e entendido.
+
+Preferências e atalhos de frases completas: config/rangi-voice.json.
+Exemplo dentro de "aliases": "modo construtor": "usar sombras modo arrancar".
+Mudanças manuais nesse arquivo são lidas ao reiniciar o cliente.
+
+Runtime, dependências e modelos: tools/voice/.runtime/ (fora do git).
+Cliente e servidor devem usar o mesmo protocolo do mod (37 nesta versão).
+Nenhum script deste diretório inicia Minecraft ou executa Gradle.
+
+Inicialização automática: autoStartService em config/rangi-voice.json.
+O checkout é localizado a partir da pasta do jogo; instalações fora dele
+podem definir serviceDirectory apontando para a pasta tools/voice preparada.
+Diagnóstico do processo automático: logs/rangi-voice-service.log.
+
+Se o alinhamento acústico ficar incerto, o jogo mostra a transcrição e a
+seleção proposta. Y confirma; J permite falar novamente. Trocar a seleção,
+abrir uma tela ou deixar expirar o pedido cancela a proposta. A tecla de
+confirmação pode ser remapeada. Nenhuma seleção incerta é aplicada sozinha.
+A tela K também mostra a última transcrição recebida.
+
+Modelos na tela K → Modelo:
+  Escolha Vosk ou Whisper Tiny, Base, Small, Medium, Large v3 ou Turbo.
+  Baixar e usar: baixa dos repositórios publicados e prepara o motor local.
+  Usar já instalado: aplica sem baixar os pesos.
+  Site: abre a página da versão compatível com o motor local.
+  As mudanças só são salvas ao aplicar ou baixar; navegar não troca o modelo.
+  CPU funciona com qualquer placa. GPU neste motor usa NVIDIA/CUDA; no modo
+  automático, o motor tenta a GPU disponível e recorre à CPU se a carga falhar.
+  Dependências CUDA são baixadas se a opção escolhida precisar delas.
+  Os tamanhos do catálogo são dos pesos, não da RAM/VRAM nem das dependências.
+  Durante o download, o reconhecedor anterior continua disponível.
+  Progresso e falhas: logs/rangi-voice-download.log.
+  Áudio nunca é enviado aos sites; só os arquivos dos modelos são baixados.
+
+Ordens como caçar, modo caçar e legião caçar podem ser preparadas antes de
+invocar. A tecla de uso invoca com a ordem escolhida. A tela mostra o modelo
+em uso; escolher Whisper não significa que a preparação dele terminou.
+Automático não exige baixar CUDA; GPU NVIDIA explícita prepara as bibliotecas.

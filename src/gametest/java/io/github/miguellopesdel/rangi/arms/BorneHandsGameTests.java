@@ -16,6 +16,31 @@ public final class BorneHandsGameTests {
     }
 
     @GameTest(template = "limbo_test_empty", batch = "borne_hands", timeoutTicks = 40)
+    public static void aRiderIsNeverHurtByTheHandsComingDown(GameTestHelper h) {
+        var level = h.getLevel();
+        var rider = new net.minecraft.world.entity.animal.Pig(net.minecraft.world.entity.EntityType.PIG, level);
+        BorneHands hands = io.github.miguellopesdel.rangi.registry.ModEntities.BORNE_HANDS.get().create(level);
+        check(hands != null, "No hands");
+        var at = h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5));
+        hands.moveTo(at.x, at.y, at.z);
+        rider.moveTo(at.x, at.y, at.z);
+        level.addFreshEntity(hands);
+        level.addFreshEntity(rider);
+        rider.startRiding(hands, true);
+        float health = rider.getHealth();
+        // a long way down, as a mount would pass it on to its rider
+        hands.fallDistance = 30;
+        hands.causeFallDamage(30, 1, level.damageSources().fall());
+        check(rider.getHealth() == health, "The rider was hurt by the hands coming down: " + (health - rider.getHealth()));
+        // and coming down never counts as falling for them
+        hands.move(net.minecraft.world.entity.MoverType.SELF, new net.minecraft.world.phys.Vec3(0, -0.5, 0));
+        check(hands.fallDistance == 0, "The hands counted a fall of " + hands.fallDistance);
+        rider.discard();
+        hands.discard();
+        h.succeed();
+    }
+
+    @GameTest(template = "limbo_test_empty", batch = "borne_hands", timeoutTicks = 40)
     public static void theHandsSetOneDownOnlyWhereItIsSafeToStand(GameTestHelper h) {
         // a floor of lava and magma, but for one stone block off to the side
         for (int x = 0; x < 8; x++) {

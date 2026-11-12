@@ -9,13 +9,17 @@ import org.lwjgl.BufferUtils;
 final class GripVisualBody {
     private int program, vao, count;
     Matrix4f model = new Matrix4f();
-    GripVisualBody() {
+    GripVisualBody() { this(false); }
+    GripVisualBody(boolean loot) {
         int vs = shader(GL20.GL_VERTEX_SHADER, "#version 150\nin vec3 Position;in vec3 Color;uniform mat4 Transform;out vec3 tint;void main(){gl_Position=Transform*vec4(Position,1);tint=Color;}");
         int fs = shader(GL20.GL_FRAGMENT_SHADER, "#version 150\nin vec3 tint;out vec4 fragColor;void main(){fragColor=vec4(tint,1);}");
         program=GL20.glCreateProgram();GL20.glAttachShader(program,vs);GL20.glAttachShader(program,fs);
         GL20.glBindAttribLocation(program,0,"Position");GL20.glBindAttribLocation(program,1,"Color");GL20.glLinkProgram(program);
         if(GL20.glGetProgrami(program,GL20.GL_LINK_STATUS)==0)throw new IllegalStateException(GL20.glGetProgramInfoLog(program));
         FloatBuffer data=BufferUtils.createFloatBuffer(36*6*8);
+        if (loot) {
+            box(data,-.09f,.18f,-.09f,.09f,.36f,.09f,.95f,.68f,.16f);
+        } else {
         box(data,-.22f,-.42f,-.16f,.22f,.4f,.16f,.52f,.61f,.66f);
         box(data,-.21f,.4f,-.21f,.21f,.82f,.21f,.77f,.66f,.53f);
         box(data,-.3f,-.42f,-.16f,-.22f,.37f,.16f,.38f,.45f,.48f);
@@ -25,6 +29,7 @@ final class GripVisualBody {
         // Eyes identify the front of the body.
         box(data,-.14f,.6f,-.222f,-.06f,.66f,-.211f,.12f,.16f,.19f);
         box(data,.06f,.6f,-.222f,.14f,.66f,-.211f,.12f,.16f,.19f);
+        }
         count=data.position()/6;data.flip();vao=GL30.glGenVertexArrays();GL30.glBindVertexArray(vao);
         int vbo=GL15.glGenBuffers();GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER,vbo);GL15.glBufferData(GL15.GL_ARRAY_BUFFER,data,GL15.GL_STATIC_DRAW);
         GL20.glEnableVertexAttribArray(0);GL20.glVertexAttribPointer(0,3,GL11.GL_FLOAT,false,24,0);

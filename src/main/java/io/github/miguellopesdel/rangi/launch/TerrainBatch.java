@@ -164,6 +164,8 @@ public final class TerrainBatch implements AutoCloseable {
                 for (Heightmap.Types type : HEIGHTMAPS) {
                     chunk.getOrCreateHeightmapUnprimed(type).update(pos.getX() & 15, pos.getY(), pos.getZ() & 15, state);
                 }
+                // Direct section writes bypass the chunk update that maintains skylight entry columns.
+                chunk.getSkyLightSources().update(chunk, pos.getX() & 15, pos.getY(), pos.getZ() & 15);
                 light.checkBlock(pos);
                 // water or lava beside the cut flows into it
                 for (Direction d : Direction.values()) {

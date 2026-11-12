@@ -62,7 +62,7 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class Grasp {
     /** What the hand does with what it holds, in the order the choosing goes round. */
-    public enum Fate { HURL, SLAM, BEAT }
+    public enum Fate { HURL, SLAM, BEAT, PLACE }
 
     /** How far it reaches for what its owner looks at; ticks to grow and to fade; how long it waits holding. */
     private static final double REACH = 48;
@@ -77,7 +77,7 @@ public final class Grasp {
     /** Blocks thrown into the air at once, all told (each is a thing to move and draw). */
     private static final int DEBRIS_MAX = 96;
 
-    private enum Task { REACH, HOLD, WIND, HURL, RAISE, SLAM, DRIVE, BEAT, GONE }
+    private enum Task { REACH, HOLD, WIND, HURL, RAISE, SLAM, DRIVE, BEAT, CARRY, LOWER, GONE }
 
     private static final class Hand {
         Vec3 root, tip, goal;
@@ -85,7 +85,7 @@ public final class Grasp {
         int timer, blows, phase;
         Entity held;
         int targetId = -1;
-        Fate fate = Fate.HURL;
+        Fate fate = Fate.PLACE; // what is taken is set down unless something else is chosen
         Legion.Grip grip = Legion.Grip.REACH;
         final long born;
         long fading = -1;
@@ -198,6 +198,7 @@ public final class Grasp {
             case HURL -> { hand.task = Task.WIND; hand.timer = 7; }
             case SLAM -> { hand.task = Task.RAISE; hand.timer = 9; }
             case BEAT -> { hand.task = Task.BEAT; hand.blows = 0; hand.phase = 0; }
+            case PLACE -> { hand.task = Task.CARRY; hand.timer = 200; hand.spot = aimed(player, hand.held); }
         }
         hand.grip = Legion.Grip.FIST;
         sync(player, hand);
@@ -302,6 +303,8 @@ public final class Grasp {
             double speed = switch (hand.task) {
                 case SLAM, BEAT -> 4.8;
                 case DRIVE -> 1.8;
+                case CARRY -> 2.6;
+                case LOWER -> 0.3; // set down gently
                 case HURL -> 5.0;
                 default -> hand.grip == Legion.Grip.REACH ? 2.6 : hand.grip == Legion.Grip.FIST ? 3.4 : 1.4;
             };
@@ -366,6 +369,37 @@ public final class Grasp {
                     level.playSound(null, BlockPos.containing(hand.tip), SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 3.0F, 0.4F);
                     level.playSound(null, BlockPos.containing(hand.tip), SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.2F, 1.4F);
                     level.sendParticles(ParticleTypes.SONIC_BOOM, hand.tip.x, hand.tip.y, hand.tip.z, 1, 0, 0, 0, 0);
+                    fade(hand, now);
+                }
+            }
+            case CARRY -> { // carried over where its owner looks (followed until it is let down)
+                hand.grip = Legion.Grip.HOLD;
+                if (hand.held == null) {
+                    fade(hand, now);
+                    return;
+                }
+                hand.spot = aimed(player, hand.held);
+                hand.goal = hand.spot.add(0, hand.held.getBbHeight() * 0.5 + 3, 0);
+                if (hand.tip.distanceTo(hand.goal) < 1.0 || --hand.timer <= 0) {
+                    hand.task = Task.LOWER;
+                    hand.timer = 80;
+                }
+            }
+            case LOWER -> { // let down there, slowly, until it stands, and let go of unhurt
+                Entity e = hand.held;
+                if (e == null) {
+                    fade(hand, now);
+                    return;
+                }
+                hand.goal = hand.spot.add(0, e.getBbHeight() * 0.5 + 0.02, 0);
+                if (hand.tip.distanceTo(hand.goal) < 0.05 || --hand.timer <= 0) {
+                    hand.held = null;
+                    e.teleportTo(hand.spot.x, hand.spot.y, hand.spot.z);
+                    e.setDeltaMovement(Vec3.ZERO);
+                    e.fallDistance = 0;
+                    e.hurtMarked = true;
+                    hand.grip = Legion.Grip.OPEN;
+                    level.playSound(null, BlockPos.containing(hand.spot), SoundEvents.WOOL_PLACE, SoundSource.PLAYERS, 1.0F, 0.6F);
                     fade(hand, now);
                 }
             }
@@ -521,10 +555,45 @@ public final class Grasp {
 
     private static void hurt(ServerPlayer player, LivingEntity victim, float amount) {
         victim.invulnerableTime = 0;
-        victim.hurt(player.damageSources().playerAttack(player), amount);
+        ArmLoot.hurt(player, victim, amount);
     }
 
     /** The ground under a point. */
+    /**
+     * Where a creature would be set down at what its owner looks at: on the block looked at (or, if
+     * that is a wall or a ceiling, on the ground under the place before it), or far off on the ground
+     * if nothing is looked at; raised until it has room to stand.
+     */
+    private static Vec3 aimed(ServerPlayer player, Entity held) {
+        ServerLevel level = player.serverLevel();
+        Vec3 eye = player.getEyePosition(), look = player.getLookAngle();
+        var hit = level.clip(new net.minecraft.world.level.ClipContext(eye, eye.add(look.scale(128)),
+                net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, player));
+        Vec3 at = hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS ? eye.add(look.scale(32))
+                : hit.getLocation().add(Vec3.atLowerCornerOf(hit.getDirection().getNormal()).scale(0.5));
+        // down to the ground under it
+        double y = at.y;
+        for (int i = 0; i < 64 && y > level.getMinBuildHeight(); i++) {
+            BlockPos below = BlockPos.containing(at.x, y - 1, at.z);
+            if (!level.isLoaded(below)) break;
+            if (!level.getBlockState(below).getCollisionShape(level, below).isEmpty()) {
+                y = Math.floor(y);
+                break;
+            }
+            y -= 1;
+        }
+        Vec3 spot = new Vec3(at.x, y, at.z);
+        // with room to stand
+        if (held != null) {
+            for (int i = 0; i < 6; i++) {
+                AABB box = held.getType().getDimensions().makeBoundingBox(spot);
+                if (level.noCollision(held, box)) break;
+                spot = spot.add(0, 1, 0);
+            }
+        }
+        return spot;
+    }
+
     private static Vec3 ground(ServerLevel level, Vec3 at) {
         int x = Mth.floor(at.x), z = Mth.floor(at.z);
         if (!level.isLoaded(new BlockPos(x, 0, z))) return new Vec3(at.x, at.y - 8, at.z);

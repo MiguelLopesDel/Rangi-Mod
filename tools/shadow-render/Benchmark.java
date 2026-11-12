@@ -19,14 +19,14 @@ public final class Benchmark {
 
     private static ClientArms.Frame scene(int count, double clock) throws Exception {
         ClientArms.Frame frame = REUSED_FRAME; frame.reset();
-        Method arm = ClientLegion.class.getDeclaredMethod("arm", ClientArms.Frame.class, Vec3.class, Vec3.class,
-                Legion.Grip.class, double.class, double.class, int.class, Vec3.class, net.minecraft.world.entity.Entity.class);
+        Method arm = ClientLegion.class.getDeclaredMethod("buildArm", ClientArms.Frame.class, Vec3.class, Vec3.class,
+                Legion.Grip.class, double.class, double.class, int.class, Vec3.class, net.minecraft.world.entity.Entity.class, Vec3.class, io.github.miguellopesdel.rangi.arms.Contact.Solid.class);
         arm.setAccessible(true);
         for (int i = 0; i < count; i++) {
             double angle = i * Math.PI * 2 / count;
             Vec3 root = new Vec3(Math.cos(angle) * 8, 8 + i % 4, Math.sin(angle) * 8);
             Vec3 tip = new Vec3(Math.cos(angle + .3) * (24 + i % 6), 12 + i % 7, Math.sin(angle + .3) * 32);
-            arm.invoke(null, frame, root, tip, Legion.Grip.values()[i % 4], 1.0, clock, i, Vec3.ZERO, null);
+            arm.invoke(null, frame, root, tip, Legion.Grip.values()[i % 4], 1.0, clock, i, Vec3.ZERO, null, null, null);
         }
         return frame;
     }

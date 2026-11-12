@@ -7,6 +7,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LegionTest {
     @Test
+    void liveExpansionKeepsExistingArmsAndTheirWork() {
+        Legion.Arm[] old=new Legion.Arm[32];
+        for(int i=0;i<old.length;i++)old[i]=new Legion.Arm(i,Vec3.ZERO,20,Legion.temperOf(i));
+        old[0].timer=17;
+        Legion.Arm[] expanded=Legion.expandArms(old,new Vec3(10,64,-20));
+        org.junit.jupiter.api.Assertions.assertEquals(120,expanded.length);
+        for(int i=0;i<old.length;i++)org.junit.jupiter.api.Assertions.assertSame(old[i],expanded[i]);
+        org.junit.jupiter.api.Assertions.assertEquals(17,expanded[0].timer);
+        for(int i=32;i<120;i++)org.junit.jupiter.api.Assertions.assertEquals(i,expanded[i].index);
+        org.junit.jupiter.api.Assertions.assertSame(expanded,Legion.expandArms(expanded,Vec3.ZERO));
+    }
+
+    @Test
     void mostArmsDestroyAndTheRestPlayEachTheSameAlways() {
         int destroyers = 0, players = 0;
         for (int i = 0; i < Legion.COUNT; i++) {
@@ -72,16 +85,61 @@ class LegionTest {
     }
 
     @Test
+    void theArmsAreSharedAmongTheFightsNotAllToOne() {
+        // two strong foes, plenty of arms: each what it deserves, and the rest shared out, not all to the first
+        int[] two = Legion.share(new int[]{24, 24}, 120);
+        org.junit.jupiter.api.Assertions.assertEquals(120, two[0] + two[1]);
+        assertTrue(Math.abs(two[0] - two[1]) <= 1, "unevenly shared: " + two[0] + " and " + two[1]);
+        // a huge one and three strong ones, not enough for all: everyone a part by its measure
+        int[] many = Legion.share(new int[]{120, 24, 24, 24}, 120);
+        int sum = 0;
+        for (int k : many) sum += k;
+        org.junit.jupiter.api.Assertions.assertEquals(120, sum);
+        for (int k = 1; k < 4; k++) assertTrue(many[k] >= 10, "a strong foe got only " + many[k] + " arms beside a huge one");
+        assertTrue(many[0] > many[1], "the huge one got no more than the others");
+        // more fights than arms: one each while there are, none taken twice
+        int[] crowd = Legion.share(new int[]{3, 3, 3, 3, 3}, 3);
+        int total = 0;
+        for (int k : crowd) {
+            assertTrue(k >= 0 && k <= 1, "a fight got " + k + " of three arms among five");
+            total += k;
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(3, total);
+        // a small thing gets what it deserves and no fight goes short while arms are left
+        int[] mixed = Legion.share(new int[]{24, 1, 3}, 120);
+        assertTrue(mixed[0] >= 24 && mixed[1] >= 1 && mixed[2] >= 3);
+        org.junit.jupiter.api.Assertions.assertEquals(120, mixed[0] + mixed[1] + mixed[2]);
+    }
+
+    @Test
+    void aFoeDeservesArmsByItsStrengthAndMoreTheLongerItLasts() {
+        // (the counting is pure: a creature only for its health, made without a world)
+        int[] small = new int[5], middling = new int[5], strong = new int[5];
+        for (int level = 0; level < 5; level++) {
+            small[level] = Legion.deserves(20, level);
+            middling[level] = Legion.deserves(60, level);
+            strong[level] = Legion.deserves(500, level);
+        }
+        for (int level = 0; level < 5; level++) {
+            assertTrue(small[level] >= 1 && small[level] < middling[level] && middling[level] < strong[level],
+                    "not by strength at level " + level + ": " + small[level] + " " + middling[level] + " " + strong[level]);
+            if (level > 0) assertTrue(strong[level] > strong[level - 1], "a long fight does not draw more arms");
+        }
+        assertTrue(strong[0] >= 10, "a strong foe begins with only " + strong[0] + " arms");
+        assertTrue(Legion.deserves(1_000_000, 4) <= Legion.COUNT, "more arms than there are");
+    }
+
+    @Test
     void theArmsComeOutOfTheAirBehindTheirOwnerNoTwoTogether() {
         for (int i = 0; i < Legion.COUNT; i++) {
             Vec3 a = Legion.behind(i);
             double r = Math.hypot(a.x, a.z);
-            assertTrue(r >= 4.4 && r <= 10, "arm " + i + " comes out " + r + " away");
+            assertTrue(r >= .38 && r <= .6, "arm " + i + " comes out " + r + " away");
             // behind, or at most beside the shoulders (never out in front)
-            assertTrue(a.z <= r * 0.45, "arm " + i + " comes out in front: " + a);
-            assertTrue(a.y >= 1.5 && a.y <= 8.5, "arm " + i + " comes out at height " + a.y);
+            assertTrue(a.z <= -.38, "arm " + i + " comes out in front: " + a);
+            assertTrue(a.y >= .5 && a.y <= 1.6, "arm " + i + " comes out at height " + a.y);
             for (int j = 0; j < i; j++) {
-                assertTrue(a.distanceTo(Legion.behind(j)) > 1.0, "arms " + i + " and " + j + " come out of the same place");
+                assertTrue(a.distanceTo(Legion.behind(j)) > .001, "arms " + i + " and " + j + " come out of the same place");
             }
         }
     }

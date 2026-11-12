@@ -96,8 +96,24 @@ public final class RevelationScreen extends Screen {
     // layout
     private int px, py, pw, ph, listX, listY, listW, listH, sideX, sideW;
 
+    /** Whether this is the screen for choosing what the prospecting hands go after: blocks only, and one thing to do. */
+    private final boolean prospect;
+    /** For the prospecting hands: the blocks picked with Ctrl, in the order picked; and whether that order is their priority. */
+    private final List<ResourceLocation> picked = new ArrayList<>();
+    private boolean byPriority;
+
     public RevelationScreen(int kind) {
-        super(Component.translatable("rangi.ability.revelation"));
+        this(kind, false);
+    }
+
+    /** The same screen, for the prospecting hands: what blocks to go after. */
+    public static RevelationScreen prospecting() {
+        return new RevelationScreen(Revelation.Kind.BLOCK.ordinal(), true);
+    }
+
+    private RevelationScreen(int kind, boolean prospect) {
+        super(Component.translatable(prospect ? "rangi.arms.6" : "rangi.ability.revelation"));
+        this.prospect = prospect;
         this.tab = switch (Revelation.Kind.values()[Mth.clamp(kind, 0, Revelation.Kind.values().length - 1)]) {
             case MOB -> Tab.MOBS;
             case ITEM -> Tab.DROPS;
@@ -253,6 +269,11 @@ public final class RevelationScreen extends Screen {
         scrollTarget = Mth.clamp(scrollTarget, 0, Math.max(0, view.size() * ROW_H - listH));
     }
 
+    /** The tabs there are: for the prospecting hands, only blocks. */
+    private Tab[] tabs() {
+        return prospect ? new Tab[]{Tab.BLOCKS} : Tab.values();
+    }
+
     private void switchTab(Tab next) {
         if (next == tab) return;
         tab = next;
@@ -270,6 +291,14 @@ public final class RevelationScreen extends Screen {
     private void act(boolean alternate) {
         Entry e = current();
         if (e == null) return;
+        // for the prospecting hands, there is one thing to do: go after what was picked (or, nothing picked, this)
+        if (prospect) {
+            List<ResourceLocation> chosen = picked.isEmpty() ? List.of(e.id()) : List.copyOf(picked);
+            RangiNetwork.CHANNEL.sendToServer(new io.github.miguellopesdel.rangi.network.ProspectChoicePacket(chosen, byPriority));
+            Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.AMETHYST_BLOCK_CHIME, 1.2F, 0.8F));
+            onClose();
+            return;
+        }
         Revelation.Action action = switch (tab) {
             case BLOCKS -> alternate ? Revelation.Action.PULL : Revelation.Action.REVEAL;
             case DROPS -> alternate ? Revelation.Action.CONTAINERS : Revelation.Action.LOCATE;
@@ -278,6 +307,13 @@ public final class RevelationScreen extends Screen {
         RangiNetwork.CHANNEL.sendToServer(new RevelationQueryPacket(tab.kind, e.id(), action));
         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.AMETHYST_BLOCK_CHIME, 1.2F, 0.8F));
         onClose();
+    }
+
+    /** Ctrl on a block (prospecting): picked, or, picked already, let go of. */
+    private void pick(Entry e) {
+        if (e == null) return;
+        if (!picked.remove(e.id())) picked.add(e.id());
+        Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK.value(), picked.contains(e.id()) ? 1.4F : 0.9F));
     }
 
     @Override
@@ -342,7 +378,7 @@ public final class RevelationScreen extends Screen {
         g.drawString(font, found, px + pw - PAD - font.width(found), py + 9, 0xFF9F8FC8, false);
 
         int tx = px + PAD, ty = py + 30;
-        for (Tab t : Tab.values()) {
+        for (Tab t : tabs()) {
             int w = tabWidth(t);
             boolean active = t == tab, hover = inside(mouseX, mouseY, tx, ty, w, TAB_H);
             if (active) {
@@ -376,7 +412,7 @@ public final class RevelationScreen extends Screen {
     /** Tabs show their names while they fit beside the chip; otherwise only the open one does. */
     private int tabWidth(Tab t) {
         int needed = PAD * 2 + 90;
-        for (Tab each : Tab.values()) needed += fullTabWidth(each) + 4;
+        for (Tab each : tabs()) needed += fullTabWidth(each) + 4;
         return needed <= pw || t == tab ? fullTabWidth(t) : 22;
     }
 
@@ -415,6 +451,16 @@ public final class RevelationScreen extends Screen {
             }
             drawIcon(g, e, listX + 5, y + 3);
             int textX = listX + 26, textW = listW - 30;
+            int order = prospect ? picked.indexOf(e.id()) : -1;
+            if (order >= 0) {
+                // picked: its place in the order, at the row's end
+                String n = String.valueOf(order + 1);
+                int bx = listX + listW - 10 - Math.max(12, font.width(n) + 6);
+                g.fill(bx, y + 5, listX + listW - 10, y + ROW_H - 5, alpha(ACCENT, 0.9F));
+                g.drawString(font, n, bx + (listX + listW - 10 - bx - font.width(n)) / 2, y + 7, 0xFFFFFFFF, false);
+                g.fill(listX, y, listX + 2, y + ROW_H, alpha(ACCENT, 0.9F));
+                textW -= 22;
+            }
             int nameColor = e.known() ? 0xFFFFFFFF : 0xFF8A8098;
             g.drawString(font, ellipsize(e.name().getString(), textW), textX, y + 3, nameColor, false);
             g.pose().pushPose();
@@ -495,14 +541,27 @@ public final class RevelationScreen extends Screen {
         } else {
             for (Component line : lines) {
                 for (FormattedCharSequence part : font.split(line, w - 12)) {
-                    if (ty > buttonsY) break;
+                    if (ty > buttonsY - (prospect ? 26 : 0)) break;
                     g.drawString(font, part, x + 6, ty, 0xFFFFFFFF, false);
                     ty += 10;
                 }
             }
         }
         g.disableScissor();
-        if (tab == Tab.BLOCKS || tab == Tab.DROPS) {
+        if (prospect) {
+            // what was picked, and how the arms are shared among it
+            if (!picked.isEmpty()) {
+                Component share = Component.translatable(byPriority ? "rangi.prospect.share.priority" : "rangi.prospect.share.alike");
+                g.drawString(font, ellipsize(Component.translatable("rangi.prospect.picked", picked.size()).getString() + "  ·  " + share.getString(), w - 12),
+                        x + 6, buttonsY - 22, 0xFFE0D6F0, false);
+                g.drawString(font, ellipsize(Component.translatable("rangi.prospect.keys").getString(), w - 12), x + 6, buttonsY - 11, 0xFF7F7398, false);
+            } else {
+                g.drawString(font, ellipsize(Component.translatable("rangi.prospect.keys").getString(), w - 12), x + 6, buttonsY - 11, 0xFF7F7398, false);
+            }
+            Component go = picked.isEmpty() ? Component.translatable("rangi.prospect.go")
+                    : Component.translatable("rangi.prospect.go_many", picked.size());
+            button(g, x + 5, buttonsY, w - 10, go, "⏎", mouseX, mouseY, true);
+        } else if (tab == Tab.BLOCKS || tab == Tab.DROPS) {
             int bw = (w - 15) / 2;
             boolean blocks = tab == Tab.BLOCKS;
             button(g, x + 5, buttonsY, bw, Component.translatable(blocks ? "rangi.revelation.action.reveal" : "rangi.revelation.action.origin"), "⏎", mouseX, mouseY, true);
@@ -602,7 +661,7 @@ public final class RevelationScreen extends Screen {
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
         int tx = px + PAD, ty = py + 30;
-        for (Tab t : Tab.values()) {
+        for (Tab t : tabs()) {
             int w = tabWidth(t);
             if (inside(mx, my, tx, ty, w, TAB_H)) {
                 switchTab(t);
@@ -621,6 +680,11 @@ public final class RevelationScreen extends Screen {
             }
         }
         int row = rowAt(mx, my);
+        if (row >= 0 && prospect && hasControlDown()) {
+            select(row);
+            pick(current());
+            return true;
+        }
         if (row >= 0) {
             long now = Util.getMillis();
             boolean twice = row == lastClickIndex && now - lastClickAt < 350;
@@ -632,7 +696,7 @@ public final class RevelationScreen extends Screen {
         }
         int y = py + 30 + TAB_H + 8, h = py + ph - 22 - y, buttonsY = y + h - 20;
         if (current() != null && inside(mx, my, sideX + 5, buttonsY, sideW - 10, 16)) {
-            if (tab == Tab.BLOCKS || tab == Tab.DROPS) act(mx >= sideX + 10 + (sideW - 15) / 2.0);
+            if (!prospect && (tab == Tab.BLOCKS || tab == Tab.DROPS)) act(mx >= sideX + 10 + (sideW - 15) / 2.0);
             else act(false);
             return true;
         }
@@ -661,17 +725,23 @@ public final class RevelationScreen extends Screen {
             case GLFW.GLFW_KEY_PAGE_DOWN -> { select(selected + Math.max(1, listH / ROW_H - 1)); return true; }
             case GLFW.GLFW_KEY_PAGE_UP -> { select(selected - Math.max(1, listH / ROW_H - 1)); return true; }
             case GLFW.GLFW_KEY_TAB -> {
-                int n = Tab.values().length;
-                switchTab(Tab.values()[Math.floorMod(tab.ordinal() + (hasShiftDown() ? -1 : 1), n)]);
+                Tab[] all = tabs();
+                int at = java.util.Arrays.asList(all).indexOf(tab);
+                switchTab(all[Math.floorMod(at + (hasShiftDown() ? -1 : 1), all.length)]);
                 return true;
             }
-            case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER -> { act(hasShiftDown()); return true; }
+            case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER -> {
+                if (prospect && hasControlDown()) pick(current());
+                else act(hasShiftDown());
+                return true;
+            }
             default -> { }
         }
-        if (hasControlDown() && key >= GLFW.GLFW_KEY_1 && key <= GLFW.GLFW_KEY_4) {
-            switchTab(Tab.values()[key - GLFW.GLFW_KEY_1]);
+        if (hasControlDown() && key >= GLFW.GLFW_KEY_1 && key - GLFW.GLFW_KEY_1 < tabs().length) {
+            switchTab(tabs()[key - GLFW.GLFW_KEY_1]);
             return true;
         }
+        if (prospect && key == GLFW.GLFW_KEY_P && hasControlDown()) { byPriority = !byPriority; return true; }
         if (key == GLFW.GLFW_KEY_HOME && hasControlDown()) { select(0); return true; }
         if (key == GLFW.GLFW_KEY_END && hasControlDown()) { select(view.size() - 1); return true; }
         // everything else (letters included, even the inventory key) types into the search

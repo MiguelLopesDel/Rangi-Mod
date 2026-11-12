@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.ArrayDeque;
 import org.joml.Matrix4f;
@@ -50,6 +51,14 @@ public abstract class EntityRenderDispatcherMixin {
     @Unique
     private static final Object[] RANGI$NOTHING = new Object[0];
 
+    /** Courier positions update independently of the ordinary item tracking interval. */
+    @Inject(method = "shouldRender", at = @At("HEAD"), cancellable = true)
+    private void rangi$courierVisible(Entity entity, net.minecraft.client.renderer.culling.Frustum frustum,
+                                       double x, double y, double z, CallbackInfoReturnable<Boolean> cir) {
+        Boolean visible = io.github.miguellopesdel.rangi.client.ClientArmLoot.visible(entity, frustum, x, y, z);
+        if (visible != null) cir.setReturnValue(visible);
+    }
+
     @Inject(method = RENDER, at = @At("HEAD"))
     private void rangi$begin(Entity entity, double x, double y, double z, float yaw, float partialTick,
                              PoseStack poseStack, MultiBufferSource buffers, int light, CallbackInfo ci) {
@@ -85,6 +94,7 @@ public abstract class EntityRenderDispatcherMixin {
                                PoseStack poseStack, MultiBufferSource buffers, int light, CallbackInfo ci) {
         Matrix4f m = RANGI$STRETCH.peek();
         poseStack.pushPose();
+        io.github.miguellopesdel.rangi.client.ClientArmLoot.pose(entity, partialTick, poseStack);
         io.github.miguellopesdel.rangi.client.ClientLegion.captivePose(entity, partialTick, poseStack);
         if (m != null && m != RANGI$IDENTITY) {
             poseStack.mulPoseMatrix(m);

@@ -67,4 +67,27 @@ class FistGripTest {
             assertEquals(tip, g.wrist);
         }
     }
+
+    @Test
+    void aCreatureOnAllFoursIsTakenFromAboveRoundItsMiddle() {
+        // a pig, a cow, a sheep and a spider lie; a zombie, a creeper and a chicken stand
+        for (double[] size : new double[][]{{0.9, 0.9}, {0.9, 1.4}, {0.9, 1.3}, {1.4, 0.9}}) assertTrue(FistGrip.lies(size[0], size[1]));
+        for (double[] size : new double[][]{{0.6, 1.95}, {0.6, 1.7}, {0.4, 0.7}}) assertTrue(!FistGrip.lies(size[0], size[1]));
+        Vec3 along = new Vec3(1, 0, 0), down = new Vec3(0, -1, 0), length = new Vec3(0, 0, 1);
+        FistGrip g = new FistGrip(new Vec3(4, 70, -2), along, down, length, new FistGrip.Section(-0.31, 0.31, -0.25, 0.25), 0.9, true);
+        // the palm on its back: the wrist above the body's middle
+        assertTrue(g.wrist.y > g.centre.y + 0.25, "the hand is not on its back");
+        for (int f = 0; f < 5; f++) {
+            assertTrue(nearest(g, f) >= -1.0E-9, "finger " + f + " goes into the body");
+            // and every finger reaches down past the middle of its side, round it
+            double deepest = -Double.MAX_VALUE;
+            for (int k = 0; k < FistGrip.POINTS; k++) deepest = Math.max(deepest, g.v[f][k]);
+            assertTrue(deepest > 0, "finger " + f + " stays on its back");
+        }
+        // the fingers lie one after another along its length, their knuckles level on its back
+        for (int f = 1; f < 4; f++) {
+            assertEquals(g.point(0, 0).y, g.point(f, 0).y, 1.0E-9);
+            assertTrue(Math.abs(g.point(f, 0).z - g.point(f - 1, 0).z) > 0.05, "fingers " + (f - 1) + " and " + f + " in one place");
+        }
+    }
 }

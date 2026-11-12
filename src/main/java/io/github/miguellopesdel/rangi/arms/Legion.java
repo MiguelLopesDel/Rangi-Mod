@@ -115,6 +115,8 @@ public final class Legion {
         long lastStrike;
         /** Where it is driven down to. */
         Vec3 pit = Vec3.ZERO;
+        /** Where its holder holds it up (null: before the owner): for all but the first few fights, over where it was seized. */
+        Vec3 arena;
         final List<Arm> crew = new ArrayList<>();
 
         Fight(int target, long since) {
@@ -132,7 +134,7 @@ public final class Legion {
     /** How an arm's hand is: open, reaching, holding something, or clenched. */
     public enum Grip { OPEN, REACH, HOLD, FIST }
 
-    public static final int COUNT = 32;
+    public static final int COUNT = 120;
     /** Floats per arm in a snapshot: its root, its hand, its grip, and where what it holds is drawn. */
     public static final int STRIDE = 10;
     /** How far from their owner they hunt, and how close a hostile may come before they strike in guarding. */
@@ -246,8 +248,8 @@ public final class Legion {
 
     static final class Host {
         final UUID owner;
-        final Arm[] arms = new Arm[COUNT];
-        Behavior behavior = Behavior.ATTACK;
+        Arm[] arms = new Arm[COUNT];
+        Behavior behavior = Behavior.STILL; // risen, it waits to be bidden
         Vec3 anchor;
         long born;
         int clusters;
@@ -284,6 +286,18 @@ public final class Legion {
             }
         }
     }
+
+    /** Preserve ongoing fights when a live reload increases the number of arms. */
+    static Arm[] expandArms(Arm[] previous, Vec3 anchor) {
+        if (previous.length >= COUNT) return previous;
+        Arm[] expanded = Arrays.copyOf(previous, COUNT);
+        for (int i=previous.length;i<COUNT;i++) {
+            expanded[i] = new Arm(i, anchor.add(behind(i)), 14 + 10 * frac(i * .618), temperOf(i));
+        }
+        return expanded;
+    }
+
+    private static void ensureArms(Host host) { host.arms = expandArms(host.arms, host.anchor); }
 
     private static final Map<UUID, Host> HOSTS = new HashMap<>();
 
@@ -412,18 +426,8 @@ public final class Legion {
 
     // ------------------------------------------------------------------ the shape of it
 
-    /**
-     * Where an arm comes out of the air, in its owner's own frame (x to the right hand, y up from
-     * the feet, z ahead): a fan over the back, from straight behind round to beside the shoulders,
-     * in rows from shoulder height to well above the head, four to nine blocks out.
-     */
-    static Vec3 behind(int i) {
-        double across = ((i * 0.6180339887) % 1.0) * 2 - 1;
-        double row = (i % 4) / 3.0;
-        double angle = Math.PI + across * Math.toRadians(115);
-        double r = 4.5 + (i % 3) * 1.8 + row * 1.5;
-        return new Vec3(Math.sin(angle) * r, 1.6 + row * 6.5, Math.cos(angle) * r);
-    }
+    /** Compact, evenly distributed emergence points directly behind the owner's back. */
+    public static Vec3 behind(int i) { return ArmGeometry.origin(i); }
 
     /** That place in the world, as its owner stands and faces now. */
     private static Vec3 place(ServerPlayer player, int i) {
@@ -456,12 +460,12 @@ public final class Legion {
         int n = 0;
         double px = 0, py = 0, pz = 0, pr = 0;
         for (int k = 0; k <= BODY; k++) {
-            double s = 0.12 + 0.88 * k / BODY, u = 1 - s;
-            double w0 = u * u * u, w1 = 3 * u * u * s, w2 = 3 * u * s * s, w3 = s * s * s;
+            double[] weights = ArmGeometry.collision()[k];
+            double w0=weights[0],w1=weights[1],w2=weights[2],w3=weights[3];
             double x = root.x * w0 + rise.x * w1 + c.x * w2 + tip.x * w3;
             double y = root.y * w0 + rise.y * w1 + c.y * w2 + tip.y * w3;
             double z = root.z * w0 + rise.z * w1 + c.z * w2 + tip.z * w3;
-            double r = drawnRadius(s, scale, grown);
+            double r = weights[9]*(1+(scale-1)*weights[10])*Math.max(.2,grown)*1.15;
             if (k > 0) n = capsule(out, n, px, py, pz, x, y, z, Math.max(pr, r));
             px = x;
             py = y;
@@ -475,26 +479,17 @@ public final class Legion {
             back = fallback.subtract(dir.scale(fallback.dot(dir)));
         }
         back = back.normalize();
-        double curl = grip == Grip.HOLD || grip == Grip.FIST ? 1.25 : grip == Grip.REACH ? 0.1 : 0.3;
-        double spread = grip == Grip.HOLD || grip == Grip.FIST ? 0 : grip == Grip.REACH ? 0.2 : 0.12;
-        double g = Math.max(0.2, grown);
-        HandShape.Pose hand = HandShape.pose(tip, dir, back, index % 2 == 0 ? 1 : -1, 0.3 * scale, curl, spread);
-        HandShape.Palm palm = HandShape.palm(hand);
-        for (int o = -1; o <= 1; o++) {
-            // across the palm in three, each as thick as the palm and wide enough to meet the next
-            Vec3 off = palm.across().scale(o * 0.62);
-            Vec3 a = palm.centre().add(off).subtract(palm.along().scale(0.9)), b = palm.centre().add(off).add(palm.along().scale(0.9));
-            n = capsule(out, n, a.x, a.y, a.z, b.x, b.y, b.z, Math.max(palm.thick().length(), palm.across().length() * 0.38) * g);
-        }
-        int points = HandShape.FINGER_POINTS;
-        double[] pts = new double[points * 3], r = new double[points];
-        for (int f = 0; f < 5; f++) {
-            HandShape.finger(hand, f, pts, r);
-            // a capsule to each of the finger's three parts
-            for (int j = 0; j < 3; j++) {
-                int a = j * 4, b = j * 4 + 4;
-                n = capsule(out, n, pts[a * 3], pts[a * 3 + 1], pts[a * 3 + 2], pts[b * 3], pts[b * 3 + 1], pts[b * 3 + 2], Math.max(r[a], r[b]) * g);
-            }
+        double len=.3*scale,g=Math.max(.2,grown);
+        Vec3 x=back.cross(dir).normalize();
+        double[][] local=ArmGeometry.hand(grip,index%2==0?1:-1);
+        for(double[] q:local) {
+            n=capsule(out,n,
+                tip.x+len*(x.x*q[0]+back.x*q[1]+dir.x*q[2]),
+                tip.y+len*(x.y*q[0]+back.y*q[1]+dir.y*q[2]),
+                tip.z+len*(x.z*q[0]+back.z*q[1]+dir.z*q[2]),
+                tip.x+len*(x.x*q[3]+back.x*q[4]+dir.x*q[5]),
+                tip.y+len*(x.y*q[3]+back.y*q[4]+dir.y*q[5]),
+                tip.z+len*(x.z*q[3]+back.z*q[4]+dir.z*q[5]),q[6]*len*g);
         }
         return n;
     }
@@ -553,6 +548,7 @@ public final class Legion {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
         Host host = HOSTS.get(player.getUUID());
         if (host == null) return;
+        ensureArms(host);
         if (!player.isAlive() || player.isSpectator() || !RangiPowers.can(player, RangiAbility.ARMS)) {
             dismiss(player);
             return;
@@ -586,7 +582,7 @@ public final class Legion {
             Contact.Solid[] world = new Contact.Solid[1];
             for (Arm arm : host.arms) {
                 // the tears in the air keep behind their owner, turning with the body
-                arm.root = arm.root.lerp(place(player, arm.index), 0.3);
+                arm.root = place(player, arm.index);
                 arm.lastTip = arm.tip;
                 switch (host.behavior) {
                     case ATTACK -> attack(level, player, host, arm, now);
@@ -627,12 +623,15 @@ public final class Legion {
      */
     private static Vec3 rest(ServerPlayer player, Arm arm, long now, double height) {
         Vec3 fwd = Vec3.directionFromRotation(0, player.yBodyRot);
-        Vec3 out = arm.root.subtract(player.position()).multiply(1, 0, 1);
-        out = out.lengthSqr() < 1.0E-4 ? fwd.scale(-1) : out.normalize();
-        Vec3 way = out.scale(0.45).add(0, 0.55 * height + 0.2, 0).add(fwd.scale(0.55)).normalize();
-        double sway = Math.sin(now * 0.03 + arm.index * 1.7) * 1.8, nod = Math.cos(now * 0.021 + arm.index) * 1.2;
-        Vec3 side = new Vec3(-out.z, 0, out.x);
-        return arm.root.add(way.scale(arm.length * 0.6)).add(side.scale(sway)).add(0, nod, 0);
+        Vec3 right=fwd.cross(new Vec3(0,1,0));
+        // round behind and beside their owner, never before them (where they would stand in their way of seeing)
+        double angle=Math.PI+frac(arm.index*0.381966011250105)*Math.PI;
+        double elevation=.12+.76*frac(arm.index*.618033988749895);
+        double radial=Math.sqrt(1-elevation*elevation);
+        Vec3 way=right.scale(Math.cos(angle)*radial).add(fwd.scale(Math.sin(angle)*radial)).add(0,elevation*height,0).normalize();
+        double distance=5.5+7*frac(arm.index*.754877666246693);
+        double sway=Math.sin(now*.03+arm.index*1.7)*.35,nod=Math.cos(now*.021+arm.index)*.3;
+        return player.position().add(0,1,0).add(way.scale(distance)).add(right.scale(sway)).add(0,nod,0);
     }
 
     /** The hand goes toward its goal: quickly when reaching or striking, slower otherwise. */
@@ -777,7 +776,7 @@ public final class Legion {
             out = out.lengthSqr() < 1.0E-4 ? new Vec3(0, 1, 0) : out.normalize();
             boolean hard = arm.temper == Temper.DESTROYER;
             e.invulnerableTime = 0;
-            e.hurt(player.damageSources().playerAttack(player), hard ? Math.max(10.0F, e.getMaxHealth() * 0.06F) : 2.0F);
+            ArmLoot.hurt(player, e, hard ? Math.max(10.0F, e.getMaxHealth() * 0.06F) : 2.0F);
             Vec3 push = out.scale(hard ? 1.6 : 1.0).add(motion.scale(0.5)).add(0, hard ? 0.5 : 0.8, 0);
             e.setDeltaMovement(push);
             e.hurtMarked = true;
@@ -829,57 +828,112 @@ public final class Legion {
         }
     }
 
-    /** Who fights what: a crew on the foe that matters most, or, against a swarm of small things, all scattered among them. */
+    /**
+     * Who fights what. Every foe near is a fight of its own, with a crew as big as it deserves (a
+     * small thing one or two arms, a strong one many, and more the longer it lasts); and no arm
+     * stands by while there is fighting: whatever arms are left over go to the fights as well, the
+     * toughest first (those that would rather be about on their own to the fights with fewest).
+     */
     private static void assign(ServerLevel level, ServerPlayer player, Host host, long now) {
         List<LivingEntity> foes = level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(HUNT), e -> isPrey(player, e));
-        if (foes.isEmpty()) return;
-        foes.sort(java.util.Comparator.comparingDouble(e -> e.distanceToSqr(player)));
-        boolean swarm = foes.size() >= 3 && foes.stream().allMatch(e -> e.getMaxHealth() <= 60);
-        if (!swarm) {
-            Fight main = null;
-            for (Fight f : host.fights.values()) if (main == null || f.level > main.level) main = f;
-            if (main == null) {
-                // the strongest near, or else the nearest
-                LivingEntity pick = foes.get(0);
-                for (LivingEntity e : foes) if (e.distanceTo(player) < 32 && e.getMaxHealth() > pick.getMaxHealth()) pick = e;
-                main = new Fight(pick.getId(), now);
-                host.fights.put(pick.getId(), main);
-            }
-            int want = Math.min(COUNT - 6, 2 + main.level * 3);
-            for (Trait trait : new Trait[]{Trait.GRAPPLER, Trait.BRAWLER, Trait.SWEEPER}) {
-                for (Arm a : host.arms) {
-                    if (main.crew.size() >= want) break;
-                    // the ones that would rather be on their own join in only once it has gone on a while
-                    if (a.duty == Duty.NONE && a.trait == trait && (trait != Trait.SWEEPER || main.level >= 2)) join(main, a, level);
-                }
+        for (LivingEntity e : foes) {
+            if (!host.fights.containsKey(e.getId())) host.fights.put(e.getId(), new Fight(e.getId(), now));
+        }
+        if (host.fights.isEmpty()) return;
+        List<Fight> fights = new ArrayList<>(host.fights.values());
+        java.util.Map<Fight, LivingEntity> foeOf = new java.util.HashMap<>();
+        for (Fight f : fights) if (level.getEntity(f.target) instanceof LivingEntity l) foeOf.put(f, l);
+        fights.removeIf(f -> !foeOf.containsKey(f));
+        if (fights.isEmpty()) return;
+        // the toughest fights first: the strongest foes, and those that have lasted
+        fights.sort(java.util.Comparator.comparingDouble((Fight f) -> -(foeOf.get(f).getMaxHealth() * (1 + f.level))));
+        // the arms there are to fight with: those free, and those already in crews (an arm on its own goes on)
+        int free = 0;
+        for (Arm a : host.arms) if (a.duty == Duty.NONE && a.cooldown <= 0) free++;
+        int fighting = free;
+        for (Fight f : fights) fighting += f.crew.size();
+        int[] target = share(fights.stream().mapToInt(f -> deserves(foeOf.get(f), f.level)).toArray(), fighting);
+        // crews over their share let go of whoever of them is idle just now (never the one holding it, nor one mid-blow)
+        List<Arm> pool = new ArrayList<>();
+        for (int k = 0; k < fights.size(); k++) {
+            Fight f = fights.get(k);
+            for (int n = f.crew.size() - 1; n >= 0 && f.crew.size() > target[k]; n--) {
+                Arm a = f.crew.get(n);
+                if (a.duty != Duty.STRIKE || a.task != 0) continue;
+                f.crew.remove(n);
+                a.duty = Duty.NONE;
+                a.targetId = -1;
+                pool.add(a);
             }
         }
-        // the rest (all of them, against a swarm) each take on one no crew is on, two at most to one
-        for (Arm a : host.arms) {
-            if (a.duty != Duty.NONE || a.cooldown > 0 || (!swarm && a.trait != Trait.SWEEPER)) continue;
-            LivingEntity pick = null;
-            int fewest = 2;
-            for (LivingEntity e : foes) {
-                if (host.fights.containsKey(e.getId()) || taken(host, e)) continue;
-                int on = 0;
-                for (Arm b : host.arms) if (b.duty == Duty.SOLO && b.targetId == e.getId()) on++;
-                if (on < fewest) {
-                    fewest = on;
-                    pick = e;
-                }
-            }
-            if (pick == null) break;
-            a.duty = Duty.SOLO;
-            setTarget(a, pick);
-            a.task = 1;
-            a.timer = 80;
-            a.grip = Grip.REACH;
+        for (Arm a : host.arms) if (a.duty == Duty.NONE && a.cooldown <= 0 && !pool.contains(a)) pool.add(a);
+        // and those under their share take them, the toughest first, each the nearest to its foe
+        for (int k = 0; k < fights.size() && !pool.isEmpty(); k++) {
+            Fight f = fights.get(k);
+            Vec3 at = foeOf.get(f).position();
+            pool.sort(java.util.Comparator.comparingDouble(a -> a.tip.distanceToSqr(at)));
+            int take = 0;
+            while (f.crew.size() + take < target[k] && take < pool.size()) take++;
+            for (int n = 0; n < take; n++) join(f, pool.get(n), level);
+            pool.subList(0, take).clear();
         }
+    }
+
+    /**
+     * How many arms each fight gets of so many: first what each deserves, the toughest first (the
+     * last go short if there are not enough); then whatever is left shared out by the same measure
+     * (so a strong foe that came later is not left with nothing while an earlier one has them all).
+     */
+    static int[] share(int[] deserved, int arms) {
+        // (shared, never all to one)
+        int n = deserved.length;
+        int[] out = new int[n];
+        long sum = 0;
+        for (int d : deserved) sum += d;
+        if (n == 0 || arms <= 0 || sum == 0) return out;
+        if (sum > arms) {
+            // not enough for all: each its part by the same measure (one at least, while there are), the rest to the toughest
+            int given = 0;
+            for (int k = 0; k < n; k++) {
+                out[k] = (int) (arms * (long) deserved[k] / sum);
+                if (out[k] == 0 && given < arms) out[k] = 1;
+                given += out[k];
+            }
+            for (int k = 0; given > arms; k = (k + 1) % n) if (out[n - 1 - k] > 1) { out[n - 1 - k]--; given--; }
+            for (int k = 0; given < arms; k = (k + 1) % n, given++) out[k]++;
+            return out;
+        }
+        int left = arms;
+        for (int k = 0; k < n; k++) {
+            out[k] = deserved[k];
+            left -= out[k];
+        }
+        if (left <= 0) return out;
+        int given = 0;
+        for (int k = 0; k < n; k++) {
+            int more = (int) ((long) left * deserved[k] / sum);
+            out[k] += more;
+            given += more;
+        }
+        for (int k = 0; given < left; k = (k + 1) % n, given++) out[k]++;
+        return out;
+    }
+
+    /** How many arms a foe deserves: a few for a small thing, many for a strong one, and more the longer it lasts. */
+    static int deserves(LivingEntity foe, int level) {
+        return deserves(foe.getMaxHealth(), level);
+    }
+
+    static int deserves(double health, int level) {
+        int base = health <= 20 ? 1 : health <= 60 ? 3 : (int) Math.ceil(health / 25) + 4;
+        return Math.min(COUNT, base + level * (health <= 20 ? 1 : health <= 60 ? 2 : 6));
     }
 
     private static void join(Fight f, Arm a, ServerLevel level) {
         a.duty = Duty.STRIKE;
         a.task = 0;
+        // each strikes in its own time: a little after the others, not all at once
+        a.cooldown = a.index % 7;
         a.held = null;
         a.targetId = f.target;
         a.targetLevel = level;
@@ -946,6 +1000,8 @@ public final class Legion {
             }
             if (best != null) {
                 h = f.holder = best;
+                // the first few fights are held up before their owner; the rest over where each foe was seized
+                f.arena = index < 4 ? null : c.add(0, 6, 0);
                 best.duty = Duty.HOLD;
                 best.task = 1;
                 best.timer = 60;
@@ -959,21 +1015,18 @@ public final class Legion {
         Vec3 arena = player.position().add(way.scale(11)).add(0, 6, 0);
         if (h != null && h.duty == Duty.HOLD) holder(level, player, host, f, h, foe, c, arena, now);
         held = f.holder != null && f.holder.held == foe;
-        // blows by turns: faster, harder and more at once the longer it lasts
-        int interval = Math.max(3, 14 - f.level * 3), together = 1 + f.level / 2;
-        if (now - f.lastStrike >= interval && !flying) {
-            int started = 0;
-            for (int k = 0; k < f.crew.size() && started < together; k++) {
-                Arm a = f.crew.get(Math.floorMod(f.turn + k, f.crew.size()));
+        // blows: every one of the crew strikes as soon as it is ready again, each in its own time (no
+        // waiting for turns), readier the longer the fight lasts
+        if (!flying) {
+            for (Arm a : f.crew) {
                 if (a.duty != Duty.STRIKE || a.task != 0) continue;
+                if (a.cooldown > 0) {
+                    a.cooldown--;
+                    continue;
+                }
                 a.task = 1;
                 a.timer = 4;
                 a.grip = Grip.FIST;
-                started++;
-            }
-            if (started > 0) {
-                f.lastStrike = now;
-                f.turn += started;
             }
         }
         for (Arm a : f.crew) if (a.duty == Duty.STRIKE) striker(level, player, host, f, a, foe, c, held, now);
@@ -999,7 +1052,7 @@ public final class Legion {
                 }
             }
             case 2 -> { // holding it up for the others
-                h.goal = arena;
+                h.goal = f.arena != null ? f.arena : arena;
                 h.grip = Grip.HOLD;
                 if (--f.timer <= 0) next(level, player, host, f, h, foe);
             }
@@ -1023,7 +1076,7 @@ public final class Legion {
                     h.held = null;
                     host.struck.put(foe.getId(), now);
                     foe.invulnerableTime = 0;
-                    foe.hurt(player.damageSources().playerAttack(player), Math.max(30.0F, foe.getMaxHealth() * 0.15F));
+                    ArmLoot.hurt(player, foe, Math.max(30.0F, foe.getMaxHealth() * 0.15F));
                     level.playSound(null, BlockPos.containing(h.tip), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 2.5F, 0.4F);
                     // and someone goes down after it
                     let(f, h, 12);
@@ -1038,7 +1091,7 @@ public final class Legion {
                     Vec3 away = foe.position().subtract(player.position()).multiply(1, 0, 1);
                     away = away.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : away.normalize();
                     foe.invulnerableTime = 0;
-                    foe.hurt(player.damageSources().playerAttack(player), Math.max(15.0F, foe.getMaxHealth() * 0.08F));
+                    ArmLoot.hurt(player, foe, Math.max(15.0F, foe.getMaxHealth() * 0.08F));
                     foe.setDeltaMovement(away.scale(2.4 + f.level * 0.4).add(0, 1.0, 0));
                     foe.hurtMarked = true;
                     level.playSound(null, foe.blockPosition(), SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 2.5F, 0.5F);
@@ -1156,7 +1209,12 @@ public final class Legion {
                 Vec3 away = a.tip.subtract(c);
                 away = away.lengthSqr() < 1.0E-4 ? new Vec3(0, 1, 0) : away.normalize();
                 a.goal = c.add(away.scale(7));
-                if (--a.timer <= 0) a.task = 0;
+                if (--a.timer <= 0) {
+                    a.task = 0;
+                    // ready again soon, sooner as the fight grows fiercer (a little at random, so they do not fall into step)
+                    int rest = Math.max(1, 10 - f.level * 2);
+                    a.cooldown = rest + level.random.nextInt(rest + 1);
+                }
             }
             default -> a.task = 0;
         }
@@ -1169,7 +1227,7 @@ public final class Legion {
     private static void punch(ServerLevel level, ServerPlayer player, Host host, Fight f, Arm a, LivingEntity foe, Vec3 c, boolean held) {
         foe.invulnerableTime = 0;
         float damage = (float) (Math.max(12.0F, foe.getMaxHealth() * 0.07F) * (1 + f.level * 0.3));
-        foe.hurt(player.damageSources().playerAttack(player), damage);
+        ArmLoot.hurt(player, foe, damage);
         Vec3 dir = c.subtract(a.lastTip);
         dir = dir.lengthSqr() < 1.0E-4 ? new Vec3(0, 0, 1) : dir.normalize();
         if (held && f.holder != null) {
@@ -1375,13 +1433,13 @@ public final class Legion {
     /** Crushed in the hand: hurt by a share of its own strength, so the strong are not spared. */
     private static void squeeze(ServerPlayer player, LivingEntity prey) {
         prey.invulnerableTime = 0;
-        prey.hurt(player.damageSources().playerAttack(player), Math.max(6.0F, prey.getMaxHealth() * 0.04F));
+        ArmLoot.hurt(player, prey, Math.max(6.0F, prey.getMaxHealth() * 0.04F));
     }
 
     /** Beaten into the ground: a heavy blow, and the ground broken where it lands. */
     private static void slam(ServerLevel level, ServerPlayer player, LivingEntity prey, Vec3 at) {
         prey.invulnerableTime = 0;
-        prey.hurt(player.damageSources().playerAttack(player), Math.max(40.0F, prey.getMaxHealth() * 0.25F));
+        ArmLoot.hurt(player, prey, Math.max(40.0F, prey.getMaxHealth() * 0.25F));
         level.sendParticles(ParticleTypes.EXPLOSION, at.x, at.y, at.z, 3, 1.2, 0.4, 1.2, 0);
         level.playSound(null, BlockPos.containing(at), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.6F, 0.6F);
         if (at.distanceTo(player.position()) > SPARE) {
@@ -1404,7 +1462,7 @@ public final class Legion {
             arm.goal = e.position().add(0, e.getBbHeight() * 0.5, 0);
             if (arm.tip.distanceTo(arm.goal) < 2.5 + e.getBbWidth()) {
                 e.invulnerableTime = 0;
-                e.hurt(player.damageSources().playerAttack(player), Math.max(20.0F, e.getMaxHealth() * 0.2F));
+                ArmLoot.hurt(player, e, Math.max(20.0F, e.getMaxHealth() * 0.2F));
                 Vec3 away = e.position().subtract(player.position()).multiply(1, 0, 1);
                 e.setDeltaMovement((away.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : away.normalize()).scale(2.5).add(0, 0.8, 0));
                 e.hurtMarked = true;
@@ -2175,6 +2233,7 @@ public final class Legion {
             BlockPos at = BlockPos.containing(arm.tip.add(cluster.offsets.get(i)));
             if (!level.isLoaded(at) || !level.getBlockState(at).isAir()) continue;
             FallingBlockEntity falling = FallingBlockEntity.fall(level, at, cluster.states.get(i));
+            ArmLoot.markProjectile(falling, host.owner);
             falling.dropItem = false;
             falling.setHurtsEntities(2.0F, 40);
             falling.setDeltaMovement(velocity.add((level.random.nextDouble() - 0.5) * 0.4, 0, (level.random.nextDouble() - 0.5) * 0.4));
@@ -2252,6 +2311,7 @@ public final class Legion {
     /** What a snapshot needs of an arm (for the packet): root, hand, grip, and where what it holds is. */
     public static float[] snapshot(Object hostObject, Vec3 anchor) {
         Host host = (Host) hostObject;
+        ensureArms(host);
         float[] out = new float[COUNT * STRIDE + 5];
         // after the arms: the last heavy blow (where, how heavy, its number), for the view to shake
         Vec3 blow = host.impactAt == null ? anchor : host.impactAt;
@@ -2282,6 +2342,7 @@ public final class Legion {
     /** Entity ids keep each captive attached to the same interpolated hand on clients. */
     public static int[] captives(Object hostObject) {
         Host host = (Host) hostObject;
+        ensureArms(host);
         int[] ids = new int[COUNT];
         for (int i = 0; i < COUNT; i++) {
             Entity captive = host.arms[i].held;

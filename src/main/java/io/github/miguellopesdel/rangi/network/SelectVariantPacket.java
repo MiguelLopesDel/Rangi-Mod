@@ -30,6 +30,21 @@ public record SelectVariantPacket(int ability, int variant) {
             return;
         }
         int target = ability == -1 ? RangiPowers.selected(player).ordinal() : ability;
+        // tearing up the world: how much is taken (500 on), and what is done with what is held (400 on)
+        if (target == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal() && variant >= 400) {
+            if (RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS)) {
+                if (variant >= 500) io.github.miguellopesdel.rangi.arms.Uproot.chooseScope(player, variant - 500);
+                else io.github.miguellopesdel.rangi.arms.Uproot.choose(player, variant - 400);
+            }
+            return;
+        }
+        // the prospecting hand's wheel: what to go after, past the hand's
+        if (target == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal() && variant >= 300) {
+            if (RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS)) {
+                io.github.miguellopesdel.rangi.arms.Prospect.choose(player, variant - 300);
+            }
+            return;
+        }
         // the hand's wheel: what to do with what it holds, past the legion's orders
         if (target == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal() && variant >= 200) {
             if (RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS)) {

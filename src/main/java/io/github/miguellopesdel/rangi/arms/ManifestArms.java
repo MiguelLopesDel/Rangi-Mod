@@ -24,7 +24,7 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class ManifestArms {
     /** The techniques; the fifth (number 4) is the hand (Grasp), that seizes one creature; the sixth (5), being borne up (Lift). */
-    public static final int MODES = 6;
+    public static final int MODES = 8;
     /** The fourth technique: the legion of arms (Legion), summoned and bidden rather than swung. */
     public static final int LEGION = 3;
     private static final String HIDDEN = "rangiArmsHidden";
@@ -49,6 +49,16 @@ public final class ManifestArms {
         }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == 5) {
             Lift.toggle(player);
+            return;
+        }
+        // the eighth (7): tearing up the world (Uproot)
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == 7) {
+            Uproot.use(player);
+            return;
+        }
+        // the seventh (6): prospecting (Prospect)
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == 6) {
+            Prospect.use(player);
             return;
         }
         ArmsPacket old = ACTIVE.get(player.getUUID());
@@ -78,6 +88,11 @@ public final class ManifestArms {
     }
 
     public static void secondary(ServerPlayer player) {
+        // holding a piece of the world: R turns it a quarter round
+        if (Uproot.holding(player)) {
+            Uproot.turn(player);
+            return;
+        }
         boolean hidden = !player.getPersistentData().getBoolean(HIDDEN);
         player.getPersistentData().putBoolean(HIDDEN, hidden);
         ArmsPacket old = ACTIVE.get(player.getUUID());
@@ -96,6 +111,8 @@ public final class ManifestArms {
         Legion.dismiss(player);
         Grasp.dismiss(player);
         Lift.stop(player);
+        Prospect.dismiss(player);
+        Uproot.dismiss(player);
         ArmsPacket old = ACTIVE.remove(player.getUUID());
         ArmDestruction.cancel(player.getUUID());
         if (old != null) RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
@@ -108,6 +125,8 @@ public final class ManifestArms {
         Ward.listen();
         Lift.listen();
         SoftLanding.listen();
+        Prospect.listen();
+        Uproot.listen();
         ArmsPacket state = ACTIVE.get(p.getUUID());
         if (state != null && (!p.isAlive() || p.isSpectator() || state.owner() != p.getId()
                 || !RangiPowers.can(p, RangiAbility.ARMS))) dismiss(p);

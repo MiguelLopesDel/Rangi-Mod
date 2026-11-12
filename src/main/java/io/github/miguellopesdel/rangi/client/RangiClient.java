@@ -109,6 +109,13 @@ public final class RangiClient {
         private static final int VARIANT_HOLD_TICKS = 5;
 
 
+        /** R with the prospecting arms chosen (at work or not): the search screen opens, as R opens it for revelation. */
+        private static boolean choosesProspect(Minecraft mc) {
+            if (mc.player == null || ClientAbilityState.selected() != io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS) return false;
+            return Math.floorMod(ClientAbilityState.mode(io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS),
+                    io.github.miguellopesdel.rangi.arms.ManifestArms.MODES) == 6;
+        }
+
         /**
          * B: a tap steps to the next variant of the selected ability (as it always did); held, it
          * opens the variant wheel, for abilities with more than two to choose from at a glance.
@@ -127,7 +134,9 @@ public final class RangiClient {
             boolean legion = ability == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS && ClientLegion.ownActive();
             // with the hand holding something, B chooses what it does with it
             boolean grasp = ability == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS && ClientGrasp.ownHolding();
-            boolean wheel = grasp || legion || io.github.miguellopesdel.rangi.ability.AbilityGroup.of(ability).choices(ClientAbilityState.grantedMask()).size() >= 2;
+            // with a piece of the world held, B chooses what is done with it
+            boolean uproot = ability == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS && ClientUproot.ownHolding();
+            boolean wheel = uproot || grasp || legion || io.github.miguellopesdel.rangi.ability.AbilityGroup.of(ability).choices(ClientAbilityState.grantedMask()).size() >= 2;
             boolean down = RangiKeys.CYCLE_MODE.isDown();
             if (!wheel) {
                 if (clicked) {
@@ -139,7 +148,7 @@ public final class RangiClient {
             if (down) {
                 if (modeHeld >= 0 && ++modeHeld >= VARIANT_HOLD_TICKS) {
                     modeHeld = -1;
-                    mc.setScreen(grasp ? new GraspWheelScreen() : legion ? new LegionWheelScreen() : new VariantWheelScreen(ability));
+                    mc.setScreen(uproot ? new UprootWheelScreen() : grasp ? new GraspWheelScreen() : legion ? new LegionWheelScreen() : new VariantWheelScreen(ability));
                 }
                 return;
             }
@@ -151,7 +160,10 @@ public final class RangiClient {
 
         @SubscribeEvent
         public static void onRenderTick(TickEvent.RenderTickEvent event) {
-            if (event.phase == TickEvent.Phase.START) ClientLegion.beginFrame();
+            if (event.phase == TickEvent.Phase.START) {
+                ClientLegion.beginFrame();
+                ClientArmLoot.beginFrame();
+            }
         }
 
         @SubscribeEvent
@@ -162,6 +174,7 @@ public final class RangiClient {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level == null) {
                 ClientHearts.clear();
+                ClientUproot.clear();
                 ClientAbilityState.reset();
             }
             while (RangiKeys.MANAGE_LIMBO.consumeClick()) {
@@ -190,6 +203,16 @@ public final class RangiClient {
             useWasDown = down;
             tickModeKey(mc);
             while (RangiKeys.FIRE_COSMIC_EYE.consumeClick()) {
+                // prospecting: what to go after is chosen on the search screen
+                if (mc.screen == null && choosesProspect(mc)) {
+                    mc.setScreen(RevelationScreen.prospecting());
+                    continue;
+                }
+                // tearing up the world: how much is taken (holding a piece, R turns it instead, on the server)
+                if (mc.screen == null && ClientUproot.chosen() && !ClientUproot.ownHolding()) {
+                    ClientUproot.cycleScope();
+                    continue;
+                }
                 // Impossible Path turns back to the ground on the walker's own client.
                 if (ClientAbilityState.selected() != io.github.miguellopesdel.rangi.ability.RangiAbility.PATH || !ClientPath.resetToGround()) {
                     RangiNetwork.CHANNEL.sendToServer(new AbilityPacket(AbilityPacket.Action.SECONDARY));
@@ -258,6 +281,7 @@ public final class RangiClient {
             }
             if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
                 ClientArms.render(event.getPoseStack(), event.getCamera(), event.getPartialTick());
+                ClientUproot.render(event.getPoseStack(), event.getCamera(), event.getPartialTick());
                 ClientLegion.render(event.getPoseStack(), event.getCamera(), event.getPartialTick());
                 ClientLift.render(event.getPoseStack(), event.getCamera(), event.getPartialTick());
                 ClientBlackHoles.lens(event.getPoseStack(), event.getProjectionMatrix(), event.getCamera(), event.getPartialTick());

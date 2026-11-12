@@ -84,6 +84,7 @@ public final class ClientLegion {
     public static void accept(LegionPacket packet) {
         sync();
         ClientGrasp.accept(packet);
+        ClientProspect.accept(packet);
         if (!packet.present()) {
             HOSTS.remove(packet.owner());
             HELD.keySet().removeIf(k -> (int) (k >> 8) == packet.owner());
@@ -123,12 +124,15 @@ public final class ClientLegion {
         HELD.put(key, new Held(states, offsets, Util.getMillis()));
     }
 
+    private static ArmVisibility visibility;
     public static void render(PoseStack pose, Camera camera, float partial) {
         sync();
         var mc = Minecraft.getInstance();
-        if (mc.level == null || HOSTS.isEmpty()) return;
+        if (mc.level == null || (HOSTS.isEmpty() && !ClientArmLoot.active())) return;
         Vec3 cam = camera.getPosition();
         double clock = mc.level.getGameTime() + partial;
+        if(visibility==null) visibility=new ArmVisibility();
+        visibility.prepare(RenderSystem.getProjectionMatrix(),pose.last().pose(),cam);
         if (renderFrame == null) renderFrame = new ClientArms.Frame();
         ClientArms.Frame frame = renderFrame; frame.reset();
         if (heldHands == null) heldHands = new HashMap<>();
@@ -143,23 +147,76 @@ public final class ClientLegion {
             // closed round its owner, the hands lie on a shell about them
             Vec3 shell = b.behavior() == Legion.Behavior.BARRIER.ordinal() ? anchorA.lerp(anchorB, t).add(0, 0.9, 0) : null;
             int count = Math.min(a.arms().length, b.arms().length) / S;
+            Entity owner=e.getKey()>=0?mc.level.getEntity(e.getKey()):null;
+            double ox=0,oy=0,oz=0,fx=0,fz=1;
+            if(owner!=null) {
+                ox=owner.xo+(owner.getX()-owner.xo)*partial;oy=owner.yo+(owner.getY()-owner.yo)*partial;oz=owner.zo+(owner.getZ()-owner.zo)*partial;
+                float yaw=owner instanceof net.minecraft.world.entity.LivingEntity living?net.minecraft.util.Mth.rotLerp(partial,living.yBodyRotO,living.yBodyRot):owner.getYRot();
+                double angle=Math.toRadians(yaw);fx=-Math.sin(angle);fz=Math.cos(angle);
+            }
+            int firstTube=frame.tubes.size(), firstPalm=frame.palms.size();
             for (int i = 0; i < count; i++) {
-                Vec3 root = at(anchorA, a.arms(), i * S).lerp(at(anchorB, b.arms(), i * S), t);
-                Vec3 tip = at(anchorA, a.arms(), i * S + 3).lerp(at(anchorB, b.arms(), i * S + 3), t);
-                Legion.Grip grip = Legion.Grip.values()[Math.max(0, Math.min(3, (int) b.arms()[i * S + 6]))];
-                long key = (long) e.getKey() << 8 | i;
-                // what the hand holds is drawn where it is: in the hand, or in the air on its way to another
-                if (HELD.containsKey(key)) hands.put(key, at(anchorA, a.arms(), i * S + 7).lerp(at(anchorB, b.arms(), i * S + 7), t));
+                int offset=i*S;
+                double rx=anchorA.x+a.arms()[offset]+(anchorB.x+b.arms()[offset]-anchorA.x-a.arms()[offset])*t;
+                double ry=anchorA.y+a.arms()[offset+1]+(anchorB.y+b.arms()[offset+1]-anchorA.y-a.arms()[offset+1])*t;
+                double rz=anchorA.z+a.arms()[offset+2]+(anchorB.z+b.arms()[offset+2]-anchorA.z-a.arms()[offset+2])*t;
+                if(owner!=null) {Vec3 local=Legion.behind(i);rx=ox-fz*local.x+fx*local.z;ry=oy+local.y;rz=oz+fx*local.x+fz*local.z;}
+                double tx=anchorA.x+a.arms()[offset+3]+(anchorB.x+b.arms()[offset+3]-anchorA.x-a.arms()[offset+3])*t;
+                double ty=anchorA.y+a.arms()[offset+4]+(anchorB.y+b.arms()[offset+4]-anchorA.y-a.arms()[offset+4])*t;
+                double tz=anchorA.z+a.arms()[offset+5]+(anchorB.z+b.arms()[offset+5]-anchorA.z-a.arms()[offset+5])*t;
                 Entity captive = i < b.captives().length ? mc.level.getEntity(b.captives()[i]) : null;
+                boolean ordinary=captive==null&&shell==null&&e.getKey()>=0;
+                long key = (long) e.getKey() << 8 | i;
+                if (HELD.containsKey(key)) hands.put(key, at(anchorA, a.arms(), i * S + 7).lerp(at(anchorB, b.arms(), i * S + 7), t));
+                if(ordinary&&!visibility.visible(rx,ry,rz,tx,ty,tz,1+(GIANT-1)*grow,grow))continue;
+                Vec3 root=new Vec3(rx,ry,rz),tip=new Vec3(tx,ty,tz);
+                Legion.Grip grip=switch((int)b.arms()[i*S+6]) {case 1->Legion.Grip.REACH;case 2->Legion.Grip.HOLD;case 3->Legion.Grip.FIST;default->Legion.Grip.OPEN;};
                 // Include the arch, fitted hand and haze, including oversized captives.
                 double margin = captive == null ? 12 : Math.max(12, GripShape.radius(captive.getBbWidth(), captive.getBbHeight()) * 3);
-                if (!mc.levelRenderer.getFrustum().isVisible(new AABB(root, tip).inflate(margin))) continue;
+                if (!ordinary&&!mc.levelRenderer.getFrustum().isVisible(new AABB(root, tip).inflate(margin))) continue;
                 // a hand's or a ward's arm breaks nothing: it goes round the world instead of through it
-                arm(frame, root, tip, grip, grow, clock, i, cam, captive, shell, e.getKey() < 0 ? solid() : null);
+                // (but the prospecting hand, which goes into the ground after what it seeks)
+                arm(frame, root, tip, grip, grow, clock, i, cam, captive, shell, e.getKey() < 0 && e.getKey() > -2_500_000 ? solid() : null);
             }
+            // one's own arms, seen from one's own eyes, never stand in the way of seeing
+            if(mc.player!=null&&e.getKey()==mc.player.getId()&&mc.options.getCameraType().isFirstPerson()) {
+                org.joml.Vector3f look=camera.getLookVector();
+                clearView(frame, firstTube, firstPalm, new Vec3(look.x(), look.y(), look.z()));
+            }
+            if(owner!=null&&frame.tubes.size()>firstTube) frame.puffs.add(new ClientArms.Puff(new Vec3(ox-fx*.45-cam.x,oy+1.05-cam.y,oz-fz*.45-cam.z),.45*grow,(float)(.3*grow)));
         }
+        ClientArmLoot.append(frame, cam, clock);
         ClientArms.draw(frame, pose, camera);
         held(pose, cam, hands, mc);
+    }
+
+    /**
+     * Whatever of the arms drawn from these parts on lies before the eye and near it fades away (all
+     * but gone within two blocks, whole again from seven); what is aside, behind, or far ahead (a hand
+     * at its work out there) stays as it is. The parts are camera-relative, so the eye is at zero.
+     */
+    static void clearView(ClientArms.Frame frame, int firstTube, int firstPalm, Vec3 look) {
+        for (int t = firstTube; t < frame.tubes.size(); t++) {
+            ClientArms.SurfacePath tube = frame.tubes.get(t);
+            for (int k = 0; k < tube.radius.length; k++) {
+                tube.alpha[k] *= (float) seen(tube.coordinates[k * 3], tube.coordinates[k * 3 + 1], tube.coordinates[k * 3 + 2], look);
+            }
+        }
+        for (int p = firstPalm; p < frame.palms.size(); p++) {
+            ClientArms.Palm palm = frame.palms.get(p);
+            Vec3 c = palm.centre();
+            frame.palms.set(p, new ClientArms.Palm(c, palm.across(), palm.thick(), palm.along(), (float) (palm.alpha() * seen(c.x, c.y, c.z, look)), palm.rounded()));
+        }
+    }
+
+    /** How much of a point before the eye is still to be seen: little, near and right ahead; all of it aside, behind or far. */
+    static double seen(double x, double y, double z, Vec3 look) {
+        double d = Math.sqrt(x * x + y * y + z * z);
+        if (d < 1.0E-6) return 0.08;
+        double ahead = (x * look.x + y * look.y + z * look.z) / d;
+        if (ahead < 0.3) return 1;
+        double near = net.minecraft.util.Mth.clamp((d - 2) / 5, 0, 1), aside = net.minecraft.util.Mth.clamp((0.6 - ahead) / 0.3, 0, 1);
+        return Math.max(0.08, Math.max(near, aside));
     }
 
     /** A creature in a hand is drawn standing on its palm, upright, as it would stand on the ground. */
@@ -173,6 +230,13 @@ public final class ClientLegion {
                 float t = net.minecraft.util.Mth.clamp((frameTime - state.at) / (float) STEP_MS, 0, 1);
                 Vec3 tip = at(a.anchor(), a.arms(), i * S + 3).lerp(at(b.anchor(), b.arms(), i * S + 3), t);
                 Vec3 root = at(a.anchor(), a.arms(), i * S).lerp(at(b.anchor(), b.arms(), i * S), t);
+                if (PinchGrip.pinches(entity, 0.3 * GIANT)) {
+                    // small beside the hand: hanging from the pinch (as the hand was last drawn, or as it would be)
+                    PinchGrip pinch = PINCHED.get(entity);
+                    if (pinch == null) pinch = PinchGrip.of(root, tip, entity, i % 2 == 0 ? 1 : -1, 0.3 * GIANT, i, partial);
+                    pinch.pose(entity, partial, pose);
+                    return;
+                }
                 // hanging in a fist closed round its middle
                 FistGrip.of(root, tip, entity, i % 2 == 0 ? 1 : -1).pose(entity, partial, pose);
                 return;
@@ -200,9 +264,19 @@ public final class ClientLegion {
     }
 
     private static io.github.miguellopesdel.rangi.arms.Contact.Solid frameSolid;
+    /** Each pinched creature's pinch as its hand was last drawn, for the creature to be drawn in it. */
+    private static final java.util.Map<Entity, PinchGrip> PINCHED = new java.util.WeakHashMap<>();
     private static long frameSolidAt;
 
-    private static void arm(ClientArms.Frame frame, Vec3 root, Vec3 tip, Legion.Grip grip, double grow, double clock, int i, Vec3 cam, Entity captive,
+    static void arm(ClientArms.Frame frame, Vec3 root, Vec3 tip, Legion.Grip grip, double grow, double clock, int i, Vec3 cam, Entity captive,
+                            Vec3 shell, io.github.miguellopesdel.rangi.arms.Contact.Solid keepClear) {
+        int previous=frame.lod;
+        double distance=tip.distanceToSqr(cam);
+        frame.lod=captive!=null||shell!=null||keepClear!=null?0:distance>48*48?2:distance>18*18?1:0;
+        try { buildArm(frame,root,tip,grip,grow,clock,i,cam,captive,shell,keepClear); }
+        finally {frame.lod=previous;}
+    }
+    static void buildArm(ClientArms.Frame frame, Vec3 root, Vec3 tip, Legion.Grip grip, double grow, double clock, int i, Vec3 cam, Entity captive,
                             Vec3 shell, io.github.miguellopesdel.rangi.arms.Contact.Solid keepClear) {
         if (shell != null && captive == null) {
             shellHand(frame, root, tip, grow, clock, i, cam, shell);
@@ -218,7 +292,12 @@ public final class ClientLegion {
 
         // the back of the hand up (or, for a hand pointing straight up or down, out of the ring)
         Vec3 back = GripShape.back(dir, i);
-        if (captive != null) {
+        if (captive != null && PinchGrip.pinches(captive, 0.3 * GIANT)) {
+            // small beside the hand: the hand as big as ever, the creature pinched between thumb and finger
+            PinchGrip pinch = PinchGrip.of(root, tip, captive, i % 2 == 0 ? 1 : -1, 0.3 * scale, i, Minecraft.getInstance().getFrameTime());
+            PINCHED.put(captive, pinch);
+            pinch.draw(frame, root, rise, clock, phase, grow, scale, cam, keepClear);
+        } else if (captive != null) {
             // a fist closed round its middle, the arm thinned down to it
             FistGrip.of(root, tip, captive, i % 2 == 0 ? 1 : -1).draw(frame, root, rise, clock, phase, grow, cam, keepClear);
         } else {
@@ -238,7 +317,7 @@ public final class ClientLegion {
         }
         if (captive == null) ClientArms.hand(frame, tip, dir, back, i % 2 == 0 ? 1 : -1, 0.3 * scale, curl, spread, clock, phase, grow, root, cam);
         // the tear in the air it comes out of
-        frame.puffs.add(new ClientArms.Puff(root.subtract(cam), 2.2 * grow, (float) (0.5 * grow)));
+        if(keepClear!=null) frame.puffs.add(new ClientArms.Puff(root.subtract(cam), .12 * grow, (float) (0.18 * grow)));
     }
 
     /**
@@ -288,7 +367,7 @@ public final class ClientLegion {
         }
         ClientArms.arm(frame, root, rise, c, tip, scale, clock, i * 1.7, grow, cam);
         ClientArms.hand(frame, hand, grow, root, cam);
-        frame.puffs.add(new ClientArms.Puff(root.subtract(cam), 2.2 * grow, (float) (0.5 * grow)));
+        frame.puffs.add(new ClientArms.Puff(root.subtract(cam), .12 * grow, (float) (0.18 * grow)));
     }
 
     /** The pieces of the world in the arms' hands, turning slowly as they are held. */

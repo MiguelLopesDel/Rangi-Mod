@@ -20,6 +20,11 @@ import java.util.WeakHashMap;
  * its back, four fingers round one side of it and across its front, the thumb round the other,
  * the creature hanging upright in the fist with its head above and its legs below, kicking.
  *
+ * <p>A creature that goes on four legs (longer than it is tall, its body lying along the ground) is
+ * taken from above instead, round the middle of its length: the palm on its back, the fingers down
+ * its far side and in under its belly, the thumb down its near side; it stays lying, its legs
+ * kicking below the fist.
+ *
  * <p>The fist closes on the creature's body as it is drawn, not on the box it collides with (a
  * body is mostly much slimmer than that, front to back above all): while the creature is drawn,
  * every edge of its model (armour and all) that crosses the height it is held at is measured, and
@@ -51,43 +56,41 @@ final class FistGrip {
         }
     }
 
-    /** Along the hand (from the wrist toward the knuckles), into the body (out of the palm), up. */
+    /**
+     * Along the hand (from the wrist toward the knuckles), into the body (out of the palm), and the
+     * way the fingers lie one after another (up, for one held upright; along its length, for one lying).
+     */
     final Vec3 along, into, up;
+    /** Whether it is held lying, from above (see the class's description). */
+    final boolean lying;
     /** The middle of the body at the height it is held, where its feet are, and the wrist. */
     final Vec3 centre, feet, wrist;
     /** Half the body's extent along the hand and into it; the hand's measures; finger thickness. */
     final double halfU, halfV, finger, palmLength, palmHalf, spacing, thick;
     /** Each finger (four, then the thumb) as points across the hand about the body's middle: u along, v into; and its height. */
-    final double[][] u = new double[5][POINTS], v = new double[5][POINTS];
-    final double[] height = new double[5];
+    final double[][] u, v;
+    final double[] height;
 
     FistGrip(Vec3 wrist, Vec3 along, Vec3 into, Section body, double tall) {
+        this(wrist, along, into, new Vec3(0, 1, 0), body, tall, false);
+    }
+
+    FistGrip(Vec3 wrist, Vec3 along, Vec3 into, Vec3 up, Section body, double tall, boolean lying) {
         this.wrist = wrist;
         this.along = along;
         this.into = into;
-        this.up = new Vec3(0, 1, 0);
-        halfU = Math.max(0.06, (body.maxU() - body.minU()) * 0.5);
-        halfV = Math.max(0.06, (body.maxV() - body.minV()) * 0.5);
-        double broad = Math.max(halfU, halfV);
-        thick = Math.max(0.035, Math.min(broad * 0.24, tall / 11));
-        spacing = thick * 2.3;
-        finger = (halfU + halfV) * 2.1 + thick * 6;
-        palmLength = halfU * 2 + thick * 2;
-        palmHalf = thick * 0.6;
+        this.up = up;
+        this.lying = lying;
+        FistShape shape=FistShape.get((body.maxU()-body.minU())*.5,(body.maxV()-body.minV())*.5,tall);
+        halfU=shape.halfU;halfV=shape.halfV;thick=shape.thick;spacing=shape.spacing;
+        finger=shape.finger;palmLength=shape.palmLength;palmHalf=shape.palmHalf;
+        u=shape.u;v=shape.v;height=shape.height;
         double palmV = -(halfV + GAP + palmHalf);
         // the wrist is at the back edge of the palm: the body's middle is along and into from it
         centre = wrist.add(along.scale(palmLength * 0.5)).add(into.scale(-palmV));
         double midU = (body.maxU() + body.minU()) * 0.5, midV = (body.maxV() + body.minV()) * 0.5;
         feet = centre.subtract(along.scale(midU)).subtract(into.scale(midV)).subtract(0, tall * WAIST, 0);
-        double startV = -(halfV + thick + GAP * 2);
-        // the knuckles at one edge of the palm, past the corner of the body; the thumb at the other,
-        // round the other way, a little below the middle of the fist
-        for (int i = 0; i < 4; i++) {
-            height[i] = (1.5 - i) * spacing;
-            wrap(u[i], v[i], palmLength * 0.5 + GAP, startV, finger * LENGTHS[i], 1);
-        }
-        height[4] = -0.4 * spacing;
-        wrap(u[4], v[4], -(palmLength * 0.5 + GAP), startV, finger * 0.72, -1);
+
     }
 
     /** The grip on a creature at an arm's hand; `side` picks which way the palm faces. */
@@ -97,8 +100,19 @@ final class FistGrip {
         flat = flat.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : flat.normalize();
         Vec3 into = new Vec3(0, 1, 0).cross(flat).scale(side);
         Section body = SECTIONS.get(creature);
+        double tall = creature.getBbHeight();
+        if (lies(creature.getBbWidth(), tall)) {
+            // from above: across its back from the arm's side, its length square to the arm
+            if (body == null) body = new Section(-creature.getBbWidth() * 0.5, creature.getBbWidth() * 0.5, -tall * 0.5, tall * 0.5);
+            return new FistGrip(tip, flat, new Vec3(0, -1, 0), into, body, tall, true);
+        }
         if (body == null) body = Section.box(creature.getBbWidth());
-        return new FistGrip(tip, flat, into, body, creature.getBbHeight());
+        return new FistGrip(tip, flat, into, body, tall);
+    }
+
+    /** Whether a creature so wide and so tall goes on all fours (its body lying, not standing up). */
+    static boolean lies(double width, double tall) {
+        return tall < width * 1.7;
     }
 
     /**
@@ -156,9 +170,10 @@ final class FistGrip {
         return Math.sqrt(dx * dx + dy * dy);
     }
 
-    /** A finger's thickness at a point along it: even most of the way, then drawn to a point. */
+    /** A finger's thickness at a point along it: thinning a little, then closed off round at the tip (not a spike). */
     static double taper(double t) {
-        return t < .75 ? 1 - .25 * t / .75 : .75 * (1 - (t - .75) / .25) + .04;
+        double cap = Math.max(0, (t - .82) / .18);
+        return (1 - .2 * t) * Math.sqrt(1 - .985 * cap * cap);
     }
 
     Vec3 point(int finger, int k) {
@@ -172,6 +187,7 @@ final class FistGrip {
         double armScale = Math.max(2, 1 + (wristRadius / 0.022 - 1) / 0.9);
         double reach = Math.max(2, wrist.distanceTo(root));
         Vec3 c = wrist.subtract(along.scale(Math.min(reach * 0.3, 6)));
+        if (lying) c = c.add(0, Math.min(reach * 0.3, 6) * 0.8, 0); // over its back, from above
         // an arm that breaks nothing goes round the world, not through it
         if (keepClear != null) {
             Vec3[] clear = io.github.miguellopesdel.rangi.arms.Contact.clearArm(keepClear, root, rise, c, wrist, 0.45, 0.85);
@@ -187,10 +203,11 @@ final class FistGrip {
             ClientArms.SurfacePath tube = frame.tube(POINTS, 8, true);
             double r = f == 4 ? thick * 1.1 : f == 3 ? thick * 0.85 : thick;
             for (int k = 0; k < POINTS; k++) {
-                Vec3 p = point(f, k);
-                tube.coordinates[k * 3] = p.x - cam.x;
-                tube.coordinates[k * 3 + 1] = p.y - cam.y;
-                tube.coordinates[k * 3 + 2] = p.z - cam.z;
+                double pu=u[f][k],pv=v[f][k];
+                double h = height[f];
+                tube.coordinates[k * 3] = centre.x+along.x*pu+into.x*pv+up.x*h-cam.x;
+                tube.coordinates[k * 3 + 1] = centre.y+along.y*pu+into.y*pv+up.y*h-cam.y;
+                tube.coordinates[k * 3 + 2] = centre.z+along.z*pu+into.z*pv+up.z*h-cam.z;
                 tube.radius[k] = r * taper(k / (double) (POINTS - 1));
                 tube.alpha[k] = 1;
             }
@@ -212,12 +229,14 @@ final class FistGrip {
         double z = net.minecraft.util.Mth.lerp(partial, entity.zOld, entity.getZ());
         pose.translate(feet.x - x, feet.y - y, feet.z - z);
         // measured in this frame: at the feet, not yet turned (along and into lie in the world)
-        MEASURING.put(entity, new Measure(new Matrix4f(pose.last().pose()).invert(), along, into,
-                entity.getBbHeight() * WAIST, Math.max(0.04, entity.getBbHeight() * 0.06)));
+        MEASURING.put(entity, new Measure(new Matrix4f(pose.last().pose()).invert(), along, into, lying ? up : null,
+                entity.getBbHeight() * WAIST, Math.max(0.04, (lying ? entity.getBbWidth() : entity.getBbHeight()) * 0.06)));
         if (entity instanceof LivingEntity living) {
-            // the renderer turns the body by its own yaw; turn it on to face out of the palm
+            // the renderer turns the body by its own yaw; turn it on to face out of the palm (one held
+            // lying: along its length, square to the arm)
             float own = net.minecraft.util.Mth.rotLerp(partial, living.yBodyRotO, living.yBodyRot);
-            float facing = (float) Math.toDegrees(Math.atan2(-into.x, into.z));
+            Vec3 face = lying ? up : into;
+            float facing = (float) Math.toDegrees(Math.atan2(-face.x, face.z));
             pose.mulPose(Axis.YP.rotationDegrees(own - facing));
             Long last = KICKED.get(entity);
             if (last == null || last != entity.tickCount) {
@@ -233,24 +252,37 @@ final class FistGrip {
     private static final Map<Entity, Section> SECTIONS = new WeakHashMap<>();
     private static final Map<Entity, Measure> MEASURING = new IdentityHashMap<>();
 
-    /** One drawing's measuring: back from the view into the frame at the feet, and the band measured. */
+    /**
+     * One drawing's measuring: back from the view into the frame at the feet, and the band measured
+     * (about the height it is held at; or, held lying, about the middle of its length, the body
+     * there measured across and down from the height it is held at).
+     */
     private static final class Measure {
         final Matrix4f inverse;
-        final Vec3 along, into;
-        final double low, high;
+        final Vec3 along, into, length;
+        final double low, high, waist;
         final long made = net.minecraft.Util.getMillis();
         double minU = Double.MAX_VALUE, maxU = -Double.MAX_VALUE, minV = Double.MAX_VALUE, maxV = -Double.MAX_VALUE;
 
-        Measure(Matrix4f inverse, Vec3 along, Vec3 into, double waist, double band) {
+        Measure(Matrix4f inverse, Vec3 along, Vec3 into, Vec3 length, double waist, double band) {
             this.inverse = inverse;
             this.along = along;
             this.into = into;
-            low = waist - band;
-            high = waist + band;
+            this.length = length;
+            this.waist = waist;
+            double middle = length == null ? waist : 0;
+            low = middle - band;
+            high = middle + band;
         }
 
-        void point(double x, double z) {
-            double pu = x * along.x + z * along.z, pv = x * into.x + z * into.z;
+        /** Where a point of the model lies along the band's axis. */
+        double across(Vector3f p) {
+            return length == null ? p.y : p.x * length.x + p.z * length.z;
+        }
+
+        void point(double x, double y, double z) {
+            double pu = x * along.x + z * along.z;
+            double pv = length == null ? x * into.x + z * into.z : -(y - waist); // held lying: down from the height it is held at
             minU = Math.min(minU, pu);
             maxU = Math.max(maxU, pu);
             minV = Math.min(minV, pv);
@@ -259,12 +291,14 @@ final class FistGrip {
 
         /** Where an edge of the model lies in the band: its ends in it, and where it crosses its bounds. */
         void edge(Vector3f a, Vector3f b) {
-            if (Math.max(a.y, b.y) < low || Math.min(a.y, b.y) > high) return;
-            if (a.y >= low && a.y <= high) point(a.x, a.z);
-            if (Math.abs(b.y - a.y) < 1.0E-8) return;
-            for (double bound : new double[]{low, high}) {
-                double t = (bound - a.y) / (b.y - a.y);
-                if (t >= 0 && t <= 1) point(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+            double sa = across(a), sb = across(b);
+            if (Math.max(sa, sb) < low || Math.min(sa, sb) > high) return;
+            if (sa >= low && sa <= high) point(a.x, a.y, a.z);
+            if (Math.abs(sb - sa) < 1.0E-8) return;
+            for (int i=0;i<2;i++) {
+                double bound=i==0?low:high;
+                double t = (bound - sa) / (sb - sa);
+                if (t >= 0 && t <= 1) point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
             }
         }
 

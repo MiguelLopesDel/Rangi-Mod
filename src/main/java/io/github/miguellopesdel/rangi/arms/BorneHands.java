@@ -105,6 +105,21 @@ public class BorneHands extends Entity {
         return false;
     }
 
+    /**
+     * The hands never fall: whatever height they come down by, they come down borne, not dropped. (A
+     * mount's fall is passed on to whoever rides it; theirs, with none of it ever counted, hurts no one.)
+     */
+    @Override
+    public boolean causeFallDamage(float distance, float multiplier, DamageSource source) {
+        fallDistance = 0;
+        return false;
+    }
+
+    @Override
+    protected void checkFallDamage(double dy, boolean onGround, net.minecraft.world.level.block.state.BlockState state, BlockPos pos) {
+        fallDistance = 0;
+    }
+
     @Override
     public boolean isPickable() {
         return false;

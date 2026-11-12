@@ -109,7 +109,7 @@ public final class ArmDestruction {
                 if (shape.mode() != 0 && Math.atan2(delta.dot(shape.right()), delta.dot(shape.forward()))
                         > -shape.halfAngle() + 2 * shape.halfAngle() * progress) continue;
                 hit.add(target.getUUID());
-                if (target.hurt(level.damageSources().playerAttack(player), shape.damage())) {
+                if (ArmLoot.hurt(player, target, shape.damage())) {
                     Vec3 push = delta.normalize().scale(shape.mode() == 2 ? 4 : 2);
                     target.push(push.x, Math.max(0.5, push.y), push.z);
                     target.hurtMarked = true;

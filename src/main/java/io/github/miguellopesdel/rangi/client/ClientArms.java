@@ -81,7 +81,14 @@ public final class ClientArms {
         final List<Puff> puffs = new ArrayList<>();
         private final List<SurfacePath> pool = new ArrayList<>();
         private int used;
-        void reset() { tubes.clear(); palms.clear(); puffs.clear(); used = 0; }
+        int lod;
+        double[] curls,fingerPoints,fingerRadii;
+        void scratch() {
+            if(curls==null) curls=new double[5];
+            if(fingerPoints==null) fingerPoints=new double[39];
+            if(fingerRadii==null) fingerRadii=new double[13];
+        }
+        void reset() { tubes.clear(); palms.clear(); puffs.clear(); used = 0; lod=0; }
         SurfacePath tube(int length, int sides, boolean fine) {
             if (used == pool.size()) pool.add(new SurfacePath(length));
             SurfacePath tube = pool.get(used++);
@@ -116,7 +123,8 @@ public final class ClientArms {
         }
     }
 
-    record Palm(Vec3 centre, Vec3 across, Vec3 thick, Vec3 along, float alpha, boolean rounded) {
+    record Palm(Vec3 centre, Vec3 across, Vec3 thick, Vec3 along, float alpha, boolean rounded, int lod) {
+        Palm(Vec3 centre, Vec3 across, Vec3 thick, Vec3 along, float alpha, boolean rounded) { this(centre,across,thick,along,alpha,rounded,0); }
         Palm(Vec3 centre, Vec3 across, Vec3 thick, Vec3 along, float alpha) {
             this(centre, across, thick, along, alpha, false);
         }
@@ -366,8 +374,9 @@ public final class ClientArms {
     // ------------------------------------------------------------------ an arm
 
     static void arm(Frame frame, Vec3 a, Vec3 b, Vec3 c, Vec3 d, double grow, double clock, double phase, double grown, Vec3 cam) {
-        int n = 40;
-        SurfacePath tube = frame.tube(n + 1, grow > 2 ? 16 : 10, false);
+        double[][] samples=io.github.miguellopesdel.rangi.arms.ArmGeometry.samples(frame.lod);
+        int n=samples.length-1;
+        SurfacePath tube = frame.tube(n + 1, frame.lod==2?8:frame.lod==1?12:grow>2?16:10, false);
         double[] pts = tube.coordinates, radius = tube.radius;
         float[] alpha = tube.alpha;
         double dx = d.x - a.x, dy = d.y - a.y, dz = d.z - a.z;
@@ -381,22 +390,21 @@ public final class ClientArms {
         double ll = Math.sqrt(lx * lx + ly * ly + lz * lz);
         if (ll > 0.0001) { lx /= ll; ly /= ll; lz /= ll; } else { lx = 0; ly = 0; lz = 0; }
         double growth = grown >= .999 ? 1 : grown;
+        double sinA=Math.sin(clock*.09+phase),cosA=Math.cos(clock*.09+phase),sinB=Math.sin(clock*.07+phase*1.3),cosB=Math.cos(clock*.07+phase*1.3);
         for (int i = 0; i <= n; i++) {
             int k = i * 3;
-            double s = i / (double) n, u = 1 - s;
-            double w0 = u*u*u, w1 = 3*u*u*s, w2 = 3*u*s*s, w3 = s*s*s;
-            double envelope = Math.sin(Math.PI * s);
-            double wave = Math.sin(clock*.09 - s*7 + phase)*amp*envelope;
-            double wave2 = Math.cos(clock*.07 - s*5 + phase*1.3)*amp*.6*envelope;
+            double[] sample=samples[i];
+            double w0=sample[0],w1=sample[1],w2=sample[2],w3=sample[3];
+            double wave=(sinA*sample[6]-cosA*sample[5])*amp*sample[4];
+            double wave2=(cosB*sample[8]+sinB*sample[7])*amp*.6*sample[4];
             double x = a.x*w0+b.x*w1+c.x*w2+d.x*w3+sx*wave+lx*wave2;
             double y = a.y*w0+b.y*w1+c.y*w2+d.y*w3+sy*wave+ly*wave2;
             double z = a.z*w0+b.z*w1+c.z*w2+d.z*w3+sz*wave+lz*wave2;
             pts[k] = a.x+(x-a.x)*growth-cam.x;
             pts[k+1] = a.y+(y-a.y)*growth-cam.y;
             pts[k+2] = a.z+(z-a.z)*growth-cam.z;
-            double thick = .016+.014*Math.sin(Math.PI*Math.min(1,s*1.1))+.006*s;
-            radius[i] = thick*(1+(grow-1)*Math.pow(s,1.4)*.9)*Math.max(.2,grown);
-            alpha[i] = (float)(smooth(0,.1,s)*Math.min(1,grown*1.5));
+            radius[i] = sample[9]*(1+(grow-1)*sample[10])*Math.max(.2,grown);
+            alpha[i] = (float)(sample[11]*Math.min(1,grown*1.5));
         }
     }
 
@@ -405,13 +413,14 @@ public final class ClientArms {
     /**
      * A slender, human hand: a flat palm, narrow at the wrist and widest across the knuckles;
      * four long fingers fanned from an arched row of knuckles (the middle one longest, the
-     * little one shortest), each of three joints that bend most in the middle, thinning to a
-     * sharp point; and a thumb out of the side of the palm near the wrist.
+     * little one shortest), each of three joints that bend most in the middle, closed off
+     * round at the tip; and a thumb out of the side of the palm near the wrist.
      */
     static void hand(Frame frame, Vec3 wrist, Vec3 f, Vec3 back, int side, double len, double curl, double spread,
                              double clock, double phase, double grown, Vec3 root, Vec3 cam) {
         // each finger stirring a little on its own; the thumb bending with them
-        double[] curls = new double[5];
+        frame.scratch();
+        double[] curls = frame.curls;
         for (int i = 0; i < 4; i++) curls[i] = curl + 0.08 * Math.sin(clock * 0.08 + phase + i * 0.9);
         curls[4] = io.github.miguellopesdel.rangi.arms.HandShape.thumbCurl(curl);
         hand(frame, new io.github.miguellopesdel.rangi.arms.HandShape.Pose(wrist, f, back, side, len, curls, spread), grown, root, cam);
@@ -419,22 +428,25 @@ public final class ClientArms {
 
     /** A hand drawn just as it is shaped ({@code HandShape}): its palm and five fingers, growing out of its root as it comes. */
     static void hand(Frame frame, io.github.miguellopesdel.rangi.arms.HandShape.Pose pose, double grown, Vec3 root, Vec3 cam) {
+        frame.scratch();
         float a = (float) Math.min(1, grown * 1.5);
         var palm = io.github.miguellopesdel.rangi.arms.HandShape.palm(pose);
         frame.palms.add(new Palm(toward(root, palm.centre(), grown).subtract(cam), palm.across().scale(grown),
-                palm.thick().scale(grown), palm.along().scale(grown), a));
+                palm.thick().scale(grown), palm.along().scale(grown), a,false,frame.lod));
         int n = io.github.miguellopesdel.rangi.arms.HandShape.FINGER_POINTS;
-        double[] points = new double[n * 3], radius = new double[n];
+        double[] points = frame.fingerPoints, radius = frame.fingerRadii;
         double growth = grown >= .999 ? 1 : grown;
         for (int i = 0; i < 5; i++) {
             io.github.miguellopesdel.rangi.arms.HandShape.finger(pose, i, points, radius);
-            SurfacePath tube = frame.tube(n, 8, true);
-            for (int k = 0; k < n; k++) {
-                tube.coordinates[k * 3] = root.x + (points[k * 3] - root.x) * growth - cam.x;
-                tube.coordinates[k * 3 + 1] = root.y + (points[k * 3 + 1] - root.y) * growth - cam.y;
-                tube.coordinates[k * 3 + 2] = root.z + (points[k * 3 + 2] - root.z) * growth - cam.z;
-                tube.radius[k] = radius[k] * grown;
-                tube.alpha[k] = a;
+            int count=frame.lod==0?n:frame.lod==1?8:4;
+            SurfacePath tube = frame.tube(count, frame.lod==2?6:frame.lod==1?8:12, true);
+            for (int j = 0; j < count; j++) {
+                int k=frame.lod==0?j:frame.lod==2?j*4:j<5?j*2:j==5?9:j==6?10:12;
+                tube.coordinates[j * 3] = root.x + (points[k * 3] - root.x) * growth - cam.x;
+                tube.coordinates[j * 3 + 1] = root.y + (points[k * 3 + 1] - root.y) * growth - cam.y;
+                tube.coordinates[j * 3 + 2] = root.z + (points[k * 3 + 2] - root.z) * growth - cam.z;
+                tube.radius[j] = radius[k] * grown;
+                tube.alpha[j] = a;
             }
         }
     }
@@ -514,24 +526,30 @@ public final class ClientArms {
     // ------------------------------------------------------------------ laying it down
 
     /** A soft round of smoke turned to the camera: dark in the middle, gone at the edge. */
+    private static double[] smokeCircle;
     private static void puff(BufferBuilder bb, Matrix4f m, Puff p, Vec3 left, Vec3 up) {
+        if(smokeCircle==null) {
+            smokeCircle=new double[26];
+            for(int i=0;i<=12;i++){double angle=i*Math.PI*2/12;smokeCircle[i*2]=Math.cos(angle);smokeCircle[i*2+1]=Math.sin(angle);}
+        }
         int seg = 12;
         double r = p.size();
         for (int ring = 0; ring < 2; ring++) {
             double r0 = ring == 0 ? 0 : r * 0.45, r1 = ring == 0 ? r * 0.45 : r;
             float a0 = ring == 0 ? p.alpha() : p.alpha() * 0.6F, a1 = ring == 0 ? p.alpha() * 0.6F : 0;
             for (int k = 0; k < seg; k++) {
-                double t0 = k * Math.PI * 2 / seg, t1 = (k + 1) * Math.PI * 2 / seg;
-                Vec3 d0 = left.scale(Math.cos(t0)).add(up.scale(Math.sin(t0))), d1 = left.scale(Math.cos(t1)).add(up.scale(Math.sin(t1)));
-                smoke(bb, m, p.centre().add(d0.scale(r0)), a0);
-                smoke(bb, m, p.centre().add(d0.scale(r1)), a1);
-                smoke(bb, m, p.centre().add(d1.scale(r1)), a1);
-                smoke(bb, m, p.centre().add(d1.scale(r0)), a0);
+                double c0=smokeCircle[k*2],s0=smokeCircle[k*2+1],c1=smokeCircle[k*2+2],s1=smokeCircle[k*2+3];
+                double x0=left.x*c0+up.x*s0,y0=left.y*c0+up.y*s0,z0=left.z*c0+up.z*s0;
+                double x1=left.x*c1+up.x*s1,y1=left.y*c1+up.y*s1,z1=left.z*c1+up.z*s1;
+                smoke(bb,m,p.centre(),x0*r0,y0*r0,z0*r0,a0);
+                smoke(bb,m,p.centre(),x0*r1,y0*r1,z0*r1,a1);
+                smoke(bb,m,p.centre(),x1*r1,y1*r1,z1*r1,a1);
+                smoke(bb,m,p.centre(),x1*r0,y1*r0,z1*r0,a0);
             }
         }
     }
 
-    private static void smoke(BufferBuilder bb, Matrix4f m, Vec3 p, float a) {
-        bb.vertex(m, (float) p.x, (float) p.y, (float) p.z).color(0.02F, 0.0F, 0.04F, a).endVertex();
+    private static void smoke(BufferBuilder bb, Matrix4f m, Vec3 p, double x,double y,double z,float a) {
+        bb.vertex(m, (float)(p.x+x), (float)(p.y+y), (float)(p.z+z)).color(0.02F, 0.0F, 0.04F, a).endVertex();
     }
 }

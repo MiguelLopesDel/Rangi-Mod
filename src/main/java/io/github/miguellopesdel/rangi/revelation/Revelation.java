@@ -41,7 +41,7 @@ public final class Revelation {
     public enum Kind { BLOCK, MOB, ITEM, STRUCTURE, PLAYER }
 
     /** What the search screen asks of the server. */
-    public enum Action { INFO, REVEAL, PULL, LOCATE, CONTAINERS }
+    public enum Action { INFO, REVEAL, PULL, LOCATE, CONTAINERS, PROSPECT }
 
     private Revelation() {
     }
@@ -151,6 +151,11 @@ public final class Revelation {
 
     /** A request from the search screen. */
     public static void handle(ServerPlayer player, Kind kind, ResourceLocation id, Action action) {
+        // the same screen, choosing what the prospecting arms go after: theirs to answer, not the revelation's
+        if (action == Action.PROSPECT) {
+            if (kind == Kind.BLOCK) io.github.miguellopesdel.rangi.arms.Prospect.chooseBlock(player, id);
+            return;
+        }
         if (!RangiPowers.can(player, RangiAbility.REVELATION) || !Seeker.valid(player.server, kind, id)) return;
         if (action == Action.INFO) {
             Seeker.sendInfo(player, kind, id);

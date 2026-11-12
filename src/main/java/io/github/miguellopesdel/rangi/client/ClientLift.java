@@ -89,7 +89,9 @@ public final class ClientLift {
             double[] curls = new double[5];
             for (int f = 0; f < 4; f++) curls[f] = curl + 0.08 * Math.sin(clock * 0.08 + phase + f * 0.9);
             curls[4] = HandShape.thumbCurl(curl);
-            hands[i] = new HandShape.Pose(wrist, dir, back, i == 0 ? -1 : 1, len, curls, 0.04);
+            // the fingers drawn together a little (fanned in, not out), so the little fingers, which meet
+            // in the middle where the palms do, curl up beside each other and not across
+            hands[i] = new HandShape.Pose(wrist, dir, back, i == 0 ? -1 : 1, len, curls, -0.16);
         }
         // fitted under the soles, as the hands are
         Contact.Rest rest = Contact.rest(Contact.Shape.of(hands), soles(at, yaw), feet);

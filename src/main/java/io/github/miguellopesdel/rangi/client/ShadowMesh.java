@@ -188,13 +188,15 @@ final class ShadowMesh {
         grid(base, rings, sides);
     }
 
+    private static double[][] detailPalms;
     void palm(ClientArms.Palm palm) {
-        final int sides = palm.rounded() ? 20 : 14, rings = palm.rounded() ? 11 : 9;
+        final int sides = palm.rounded() ? 20 : palm.lod()==2?8:palm.lod()==1?10:14, rings = palm.rounded() ? 11 : palm.lod()==2?5:palm.lod()==1?7:9;
         reserve(rings * sides * FORMAT.getVertexSize(), (rings - 1) * sides * 6 * Integer.BYTES);
         int base = vertexCount;
         Vec3 centre = palm.centre(), x = palm.across(), y = palm.thick(), z = palm.along();
         double ix = inverseLength(x), iy = inverseLength(y), iz = inverseLength(z);
-        double[] palmShape = palm.rounded() ? ROUND_PALM_SHAPE : PALM_SHAPE;
+        if(detailPalms==null) detailPalms=new double[][]{PALM_SHAPE,io.github.miguellopesdel.rangi.arms.HandShape.palmShape(false,10,7),io.github.miguellopesdel.rangi.arms.HandShape.palmShape(false,8,5)};
+        double[] palmShape = palm.rounded() ? ROUND_PALM_SHAPE : detailPalms[palm.lod()];
         for (int ring = 0; ring < rings; ring++) {
             for (int k = 0; k < sides; k++) {
                 int shape=(ring*sides+k)*6;
@@ -202,9 +204,10 @@ final class ShadowMesh {
                 double cnx=palmShape[shape+3],cny=palmShape[shape+4],cnz=palmShape[shape+5];
                 double ex = x.x * px + z.x * pz, ey = x.y * px + z.y * pz, ez = x.z * px + z.z * pz;
                 double hx = y.x * py, hy = y.y * py, hz = y.z * py;
-                double nx = x.x*ix*cnx+y.x*iy*cny+z.x*iz*cnz;
-                double ny = x.y*ix*cnx+y.y*iy*cny+z.y*iz*cnz;
-                double nz = x.z*ix*cnx+y.z*iy*cny+z.z*iz*cnz;
+                // a surface's outward direction stretched with it goes the other way (the inverse of the stretch)
+                double nx = x.x*ix*ix*cnx+y.x*iy*iy*cny+z.x*iz*iz*cnz;
+                double ny = x.y*ix*ix*cnx+y.y*iy*iy*cny+z.y*iz*iz*cnz;
+                double nz = x.z*ix*ix*cnx+y.z*iy*iy*cny+z.z*iz*iz*cnz;
                 double length = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
                 vertex(centre.x + ex + hx, centre.y + ey + hy, centre.z + ez + hz,
                         ex * 0.3 + hx * 0.15, ey * 0.3 + hy * 0.15, ez * 0.3 + hz * 0.15,
@@ -250,8 +253,9 @@ final class ShadowMesh {
             program.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
             for (int pass = 0; pass < 3; pass++) {
                 boolean core = pass == 2;
-                program.safeGetUniform("Widen").set(core ? 1F : pass == 0 ? 1.9F : 1.4F);
-                program.safeGetUniform("Fade").set(core ? 1F : pass == 0 ? 0.14F : 0.3F);
+                // a faint dark haze round the shadow (kept light: with the edges lit, more reads as a black outline)
+                program.safeGetUniform("Widen").set(core ? 1F : pass == 0 ? 1.5F : 1.2F);
+                program.safeGetUniform("Fade").set(core ? 1F : pass == 0 ? 0.05F : 0.12F);
                 program.safeGetUniform("Core").set(core ? 1F : 0F);
                 RenderSystem.depthMask(core);
                 program.apply();

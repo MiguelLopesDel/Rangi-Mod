@@ -6,7 +6,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class RangiNetwork {
-    private static final String VERSION = "31";
+    private static final String VERSION = "35";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             Rangi.id("main"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -221,6 +221,14 @@ public final class RangiNetwork {
                 .encoder(FirmamentPacket::encode).decoder(FirmamentPacket::decode).consumerMainThread(guard(FirmamentPacket::handle)).add();
         CHANNEL.messageBuilder(LegionPacket.class, 49, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(LegionPacket::encode).decoder(LegionPacket::decode).consumerMainThread(guard(LegionPacket::handle)).add();
+        CHANNEL.messageBuilder(ProspectChoicePacket.class, 52, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(ProspectChoicePacket::encode).decoder(ProspectChoicePacket::decode).consumerMainThread(guard(ProspectChoicePacket::handle)).add();
+        CHANNEL.messageBuilder(ArmLootPacket.class, 51, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ArmLootPacket::encode).decoder(ArmLootPacket::decode).consumerMainThread(guard(ArmLootPacket::handle)).add();
+        CHANNEL.messageBuilder(UprootPiecePacket.class, 53, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(UprootPiecePacket::encode).decoder(UprootPiecePacket::decode).consumerMainThread(guard(UprootPiecePacket::handle)).add();
+        CHANNEL.messageBuilder(UprootMovePacket.class, 54, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(UprootMovePacket::encode).decoder(UprootMovePacket::decode).consumerMainThread(guard(UprootMovePacket::handle)).add();
         CHANNEL.messageBuilder(LegionClusterPacket.class, 50, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(LegionClusterPacket::encode).decoder(LegionClusterPacket::decode).consumerMainThread(guard(LegionClusterPacket::handle)).add();
         CHANNEL.messageBuilder(PathPacket.class, 24)

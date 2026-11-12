@@ -110,8 +110,10 @@ public final class AbilityVariants {
             case REVELATION -> io.github.miguellopesdel.rangi.revelation.Revelation.cycleMode(player);
             case FIRMAMENT -> io.github.miguellopesdel.rangi.firmament.Firmament.cycleMode(player);
             case ARMS -> {
-                // while the hand holds something, B chooses its fate; while the legion stands, B bids it
+                // while the hand holds something, B chooses its fate (what the prospecting arms go after is chosen on their screen);
+                // while the legion stands, B bids it
                 if (io.github.miguellopesdel.rangi.arms.Grasp.holding(player)) io.github.miguellopesdel.rangi.arms.Grasp.cycle(player);
+                else if (io.github.miguellopesdel.rangi.arms.Uproot.holding(player)) io.github.miguellopesdel.rangi.arms.Uproot.cycle(player);
                 else if (io.github.miguellopesdel.rangi.arms.Legion.active(player)) io.github.miguellopesdel.rangi.arms.Legion.cycle(player);
                 else io.github.miguellopesdel.rangi.arms.ManifestArms.cycleMode(player);
             }

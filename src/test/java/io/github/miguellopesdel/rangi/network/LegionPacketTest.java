@@ -8,6 +8,20 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LegionPacketTest {
     @Test
+    void full120ArmSnapshotsArriveWithoutTruncatingTheLastArm() {
+        FriendlyByteBuf buffer=new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            float[] arms=new float[120*io.github.miguellopesdel.rangi.arms.Legion.STRIDE+5];
+            int[] captives=new int[120];java.util.Arrays.fill(captives,-1);captives[119]=8119;
+            for(int i=0;i<arms.length;i++)arms[i]=i*.125f;
+            LegionPacket original=new LegionPacket(42,true,0,1,Vec3.ZERO,arms,captives);
+            original.encode(buffer);LegionPacket decoded=LegionPacket.decode(buffer);
+            assertArrayEquals(arms,decoded.arms());assertArrayEquals(captives,decoded.captives());
+            assertEquals(0,buffer.readableBytes());
+        }finally{buffer.release();}
+    }
+
+    @Test
     void captiveIdsSurviveTheWireIncludingEmptyHands() {
         FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {

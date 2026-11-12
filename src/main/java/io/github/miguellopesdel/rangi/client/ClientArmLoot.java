@@ -92,6 +92,8 @@ public final class ClientArmLoot {
             var group = owners.next();
             Delivery delivery = group.getValue();
             Entity owner = mc.level.getEntity(group.getKey());
+            // (hidden arms: the things they bring come on their own)
+            boolean unseen = ClientArms.hidden(group.getKey());
             if(mc.level.getGameTime()-delivery.tick>60) {
                 for(int id:delivery.items.keySet()) { ITEMS.remove(id); TIMES.remove(id); }
                 owners.remove(); continue;
@@ -114,7 +116,7 @@ public final class ClientArmLoot {
                 if(point.distanceToSqr(cam)>192*192 || !mc.levelRenderer.getFrustum().isVisible(new AABB(point,point).inflate(2))) continue;
                 Vec3 travel=motion.to.subtract(motion.from).multiply(1,0,1);
                 if (travel.lengthSqr() < 1e-6 && owner != null) travel=owner.position().subtract(point).multiply(1,0,1);
-                courier(mesh,point,travel,clock,entry.getKey(),cam,age,released);
+                if (!unseen) courier(mesh,point,travel,clock,entry.getKey(),cam,age,released);
             }
             if(delivery.items.isEmpty()) owners.remove();
         }
@@ -126,7 +128,8 @@ public final class ClientArmLoot {
                         double age, double releasedAge) {
         double grow = releasedAge < 0 ? ArmLootMotion.growth(age) : ArmLootMotion.fade(releasedAge);
         if(grow < .001) return;
-        Vec3 dir=travel.lengthSqr()<1e-6?new Vec3(0,0,1):travel.normalize();
+        // the fingers away from where it is going (the wrist leads, toward the owner), as a hand brings something to someone
+        Vec3 dir=travel.lengthSqr()<1e-6?new Vec3(0,0,1):travel.normalize().scale(-1);
         double approach = releasedAge < 0 ? 1-ArmLootMotion.reach(age) : 0;
         Vec3 wrist=point.subtract(dir.scale(.24+approach*.3)).add(0,.16-approach*.7,0);
         double curl = releasedAge < 0 ? ArmLootMotion.curl(age) : ArmLootMotion.opening(releasedAge);

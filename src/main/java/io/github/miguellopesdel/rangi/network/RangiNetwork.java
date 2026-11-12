@@ -6,7 +6,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class RangiNetwork {
-    private static final String VERSION = "38";
+    private static final String VERSION = "40";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             Rangi.id("main"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -235,6 +235,8 @@ public final class RangiNetwork {
                 .encoder(UprootMountainPacket::encode).decoder(UprootMountainPacket::decode).consumerMainThread(guard(UprootMountainPacket::handle)).add();
         CHANNEL.messageBuilder(UprootImpactPacket.class, 57, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(UprootImpactPacket::encode).decoder(UprootImpactPacket::decode).consumerMainThread(guard(UprootImpactPacket::handle)).add();
+        CHANNEL.messageBuilder(ArmsHiddenPacket.class, 58, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ArmsHiddenPacket::encode).decoder(ArmsHiddenPacket::decode).consumerMainThread(guard(ArmsHiddenPacket::handle)).add();
         CHANNEL.messageBuilder(LegionClusterPacket.class, 50, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(LegionClusterPacket::encode).decoder(LegionClusterPacket::decode).consumerMainThread(guard(LegionClusterPacket::handle)).add();
         CHANNEL.messageBuilder(PathPacket.class, 24)

@@ -1083,7 +1083,7 @@ final class UprootHands {
     }
 
     /** Its arm, out of the air above and behind it, coming into the wrist along the hand, round whatever is in the way. */
-    private static void arm(ClientArms.Frame frame, HandShape.Pose hand, double grown, double clock, int index, Vec3 cam, Contact.Solid world, double out) {
+    static void arm(ClientArms.Frame frame, HandShape.Pose hand, double grown, double clock, int index, Vec3 cam, Contact.Solid world, double out) {
         double len = hand.len();
         Vec3 wrist = hand.wrist(), forward = hand.forward(), back = hand.back();
         Vec3 root = wrist.add(back.scale(len * 0.9)).add(0, len * 0.9, 0).subtract(forward.scale(len * 0.3));

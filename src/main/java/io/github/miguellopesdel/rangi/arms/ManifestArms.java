@@ -104,7 +104,35 @@ public final class ManifestArms {
         ArmsPacket old = ACTIVE.get(player.getUUID());
         if (old != null) publish(player, new ArmsPacket(old.owner(), true, !hidden,
                 old.mode(), old.started(), old.origin(), old.direction()));
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                new io.github.miguellopesdel.rangi.network.ArmsHiddenPacket(player.getId(), hidden));
         player.displayClientMessage(Component.translatable(hidden ? "rangi.arms.hidden" : "rangi.arms.visible"), true);
+    }
+
+    /** Whether a player's arms are hidden (none of them drawn, whatever they do, by anyone). */
+    public static boolean hidden(net.minecraft.world.entity.player.Player player) {
+        return player.getPersistentData().getBoolean(HIDDEN);
+    }
+
+    @SubscribeEvent
+    public static void loggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        tellHidden(event.getEntity());
+    }
+
+    @SubscribeEvent
+    public static void respawned(PlayerEvent.PlayerRespawnEvent event) {
+        tellHidden(event.getEntity());
+    }
+
+    @SubscribeEvent
+    public static void changedWorld(PlayerEvent.PlayerChangedDimensionEvent event) {
+        tellHidden(event.getEntity());
+    }
+
+    /** A player whose arms are hidden, in a world new to their client: told so again (the client forgets with the world). */
+    private static void tellHidden(net.minecraft.world.entity.player.Player player) {
+        if (player instanceof ServerPlayer p && hidden(p))
+            RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new io.github.miguellopesdel.rangi.network.ArmsHiddenPacket(p.getId(), true));
     }
 
     public static void cycleMode(ServerPlayer player) {
@@ -159,6 +187,8 @@ public final class ManifestArms {
         if (!(event.getEntity() instanceof ServerPlayer viewer)) return;
         ArmsPacket state = ACTIVE.get(event.getTarget().getUUID());
         if (state != null) RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), state);
+        if (event.getTarget() instanceof ServerPlayer target && hidden(target))
+            RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new io.github.miguellopesdel.rangi.network.ArmsHiddenPacket(target.getId(), true));
     }
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {

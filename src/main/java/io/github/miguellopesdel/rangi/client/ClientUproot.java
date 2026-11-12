@@ -64,7 +64,21 @@ public final class ClientUproot {
         UprootMovePacket prev, last;
         long at;
         /** Its bounds about its pivot (in blocks), where it came from, and (while it is still in the ground) its blocks there. */
-        int minX, maxX, minZ, maxZ, maxY;
+        int minX, maxX, minZ, maxZ, maxY, minY;
+        /** Being crushed: which of its own level ways it is crushed across (0 x, 2 z; -1 not yet worked out), which way along it is its owner's right, and which way the other is away from them. */
+        int crushAxis = -1, crushSide = 1, crushAway = 1;
+        /** Its blocks as they came (states, and where each is in its own grid), kept for breaking it up block by block. */
+        BlockState[] states = new BlockState[0];
+        BlockPos[] cells = new BlockPos[0];
+        /** Being crushed: the order its blocks break in, which have, how many are shown broken, and what its hands bear on (see {@link CrushHands}). */
+        int[] crushOrder;
+        java.util.BitSet crushGone;
+        int crushShown, crushMeasured = -1;
+        double[] crushTarget, crushContact;
+        long crushContactAt;
+        /** Its blocks being made into a mesh again (without those broken), away from the drawing; and whether again once that is done. */
+        java.util.concurrent.CompletableFuture<Map<RenderType, BufferBuilder.RenderedBuffer>> remeshing;
+        boolean remeshAgain;
         BlockPos origin = BlockPos.ZERO;
         final it.unimi.dsi.fastutil.longs.LongOpenHashSet blocks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
         /** When it came out of the ground; where it was when its hands let go (they fade there). */
@@ -126,6 +140,17 @@ public final class ClientUproot {
         void close() {
             for (VertexBuffer b : meshes.values()) b.close();
             meshes.clear();
+            remeshAgain = false;
+            if (remeshing != null) {
+                var pending = remeshing;
+                remeshing = null;
+                pending.whenComplete((made, failed) -> {
+                    if (made != null) Minecraft.getInstance().execute(() -> {
+                        for (BufferBuilder.RenderedBuffer b : made.values()) b.release();
+                        CRUSH_MESHING.release();
+                    });
+                });
+            }
             // a mesh still being made: let go of once made (and its builders freed for the next)
             if (meshing != null) {
                 var pending = meshing;
@@ -183,6 +208,9 @@ public final class ClientUproot {
      */
     private static final Map<RenderType, BufferBuilder> BUILDERS = new HashMap<>(), MOUNTAIN_BUILDERS = new HashMap<>();
     private static final java.util.concurrent.Semaphore MOUNTAIN_MESHING = new java.util.concurrent.Semaphore(1);
+    /** Where pieces being broken up are meshed again (away from the drawing, one at a time). */
+    private static final Map<RenderType, BufferBuilder> CRUSH_BUILDERS = new HashMap<>();
+    private static final java.util.concurrent.Semaphore CRUSH_MESHING = new java.util.concurrent.Semaphore(1);
     private static final ClientArms.Frame FRAME = new ClientArms.Frame();
     /** How much one's own arms take next (the server is told whenever it changes). */
     private static int scope;
@@ -494,7 +522,7 @@ public final class ClientUproot {
         BlockState[] states = new BlockState[n];
         BlockPos[] at = new BlockPos[n];
         piece.origin = packet.origin();
-        piece.minX = piece.minZ = Integer.MAX_VALUE;
+        piece.minX = piece.minZ = piece.minY = Integer.MAX_VALUE;
         piece.maxX = piece.maxZ = piece.maxY = Integer.MIN_VALUE;
         for (int i = 0; i < n; i++) {
             states[i] = Block.stateById(packet.states()[i]);
@@ -505,6 +533,7 @@ public final class ClientUproot {
             piece.minZ = Math.min(piece.minZ, at[i].getZ());
             piece.maxZ = Math.max(piece.maxZ, at[i].getZ());
             piece.maxY = Math.max(piece.maxY, at[i].getY());
+            piece.minY = Math.min(piece.minY, at[i].getY());
             if (piece.tornAt < 0) piece.blocks.add(packet.origin().offset(at[i]).asLong());
         }
         // its own blocks, for its hands (worked out again only if they are not the same blocks)
@@ -519,18 +548,47 @@ public final class ClientUproot {
             piece.planning = null;
             piece.drawn = null;
         }
+        piece.states = states;
+        piece.cells = at;
+        piece.crushOrder = null;
+        piece.crushGone = null;
+        piece.crushShown = 0;
+        upload(piece, meshOf(packet.origin(), states, at, null, BUILDERS));
+    }
+
+    /** A mesh made handed to the card, in place of the one before. */
+    private static void upload(Piece piece, Map<RenderType, BufferBuilder.RenderedBuffer> made) {
+        for (VertexBuffer b : piece.meshes.values()) b.close();
+        piece.meshes.clear();
+        for (Map.Entry<RenderType, BufferBuilder.RenderedBuffer> e : made.entrySet()) {
+            VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+            buffer.bind();
+            buffer.upload(e.getValue());
+            VertexBuffer.unbind();
+            piece.meshes.put(e.getKey(), buffer);
+        }
+    }
+
+    /** The mesh of so many blocks (but those gone), with only the sides of each that show among the rest. */
+    private static Map<RenderType, BufferBuilder.RenderedBuffer> meshOf(BlockPos origin, BlockState[] states, BlockPos[] at, java.util.BitSet gone,
+                                                                         Map<RenderType, BufferBuilder> pool) {
+        var dispatcher = Minecraft.getInstance().getBlockRenderer();
+        int n = states.length;
+        Blocks blocks = new Blocks(origin);
+        for (int i = 0; i < n; i++) if (gone == null || !gone.get(i)) blocks.states.put(at[i].asLong(), states[i]);
         Map<RenderType, BufferBuilder> builders = new LinkedHashMap<>();
         RandomSource random = RandomSource.create();
         PoseStack pose = new PoseStack();
         for (int i = 0; i < n; i++) {
+            if (gone != null && gone.get(i)) continue;
             BlockState s = states[i];
             if (s.getRenderShape() != RenderShape.MODEL) continue;
             var model = dispatcher.getBlockModel(s);
-            long seed = s.getSeed(packet.origin().offset(at[i]));
+            long seed = s.getSeed(origin.offset(at[i]));
             random.setSeed(seed);
             for (RenderType type : model.getRenderTypes(s, random, ModelData.EMPTY)) {
                 BufferBuilder builder = builders.computeIfAbsent(type, t -> {
-                    BufferBuilder b = BUILDERS.computeIfAbsent(t, u -> new BufferBuilder(Math.max(256, n * 64)));
+                    BufferBuilder b = pool.computeIfAbsent(t, u -> new BufferBuilder(Math.max(256, n * 64)));
                     b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
                     return b;
                 });
@@ -541,14 +599,56 @@ public final class ClientUproot {
                 pose.popPose();
             }
         }
-        for (Map.Entry<RenderType, BufferBuilder> e : builders.entrySet()) {
-            BufferBuilder.RenderedBuffer built = e.getValue().end();
-            VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
-            buffer.bind();
-            buffer.upload(built);
-            VertexBuffer.unbind();
-            piece.meshes.put(e.getKey(), buffer);
+        Map<RenderType, BufferBuilder.RenderedBuffer> out = new LinkedHashMap<>();
+        for (Map.Entry<RenderType, BufferBuilder> e : builders.entrySet()) out.put(e.getKey(), e.getValue().end());
+        return out;
+    }
+
+    /**
+     * Made into a mesh again, without the blocks broken off it: at once if it is small (no frame waits on a
+     * few hundred blocks), else away from the drawing (one piece at a time; asked again meanwhile, again
+     * once that is done, with what is gone by then).
+     */
+    static void remesh(Piece piece) {
+        if (piece.states.length <= 400) {
+            if (piece.remeshing == null) {
+                upload(piece, meshOf(piece.origin, piece.states, piece.cells, piece.crushGone, BUILDERS));
+                return;
+            }
         }
+        if (piece.remeshing != null || !CRUSH_MESHING.tryAcquire()) {
+            piece.remeshAgain = true;
+            return;
+        }
+        piece.remeshAgain = false;
+        BlockPos origin = piece.origin;
+        BlockState[] states = piece.states;
+        BlockPos[] at = piece.cells;
+        java.util.BitSet gone = (java.util.BitSet) piece.crushGone.clone();
+        piece.remeshing = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return meshOf(origin, states, at, gone, CRUSH_BUILDERS);
+            } catch (RuntimeException | Error failed) {
+                CRUSH_MESHING.release();
+                throw failed;
+            }
+        }, Util.backgroundExecutor());
+    }
+
+    /** A mesh made away from the drawing, once made: handed to the card (and the builders freed for the next). */
+    private static void remeshed(Piece piece) {
+        if (piece.remeshing == null || !piece.remeshing.isDone()) {
+            if (piece.remeshing == null && piece.remeshAgain && piece.crushGone != null) remesh(piece);
+            return;
+        }
+        try {
+            upload(piece, piece.remeshing.getNow(Map.of()));
+            CRUSH_MESHING.release();
+        } catch (RuntimeException failed) {
+            // (made with an error: its builders already let go; the mesh before stays)
+        }
+        piece.remeshing = null;
+        if (piece.remeshAgain && piece.crushGone != null) remesh(piece);
     }
 
     // ------------------------------------------------------------------ drawing
@@ -591,6 +691,14 @@ public final class ClientUproot {
                     }
                     if (p.last == null || p.last.grow() <= 0) continue;
                     Pose at = pose(p, now);
+                    // hidden arms: what they hold is seen, and breaks as it is crushed, the hands are not
+                    if (ClientArms.hidden(p.last.owner())) {
+                        if (CrushHands.crushing(p)) {
+                            remeshed(p);
+                            CrushHands.crumble(p, at, CrushHands.progress(p, now), mc.level);
+                        }
+                        continue;
+                    }
                     Contact.Solid around=UprootContacts.world(mc.level,p);
                     if(p.planning==null&&p.plans==null) {
                         var level=mc.level;
@@ -599,6 +707,19 @@ public final class ClientUproot {
                             Contact.Solid seen = Contact.of(level);
                             return ownBlocks.isEmpty() ? seen : without(seen, ownBlocks);
                         };
+                    }
+                    // being crushed: broken up block by block as it is, its own hands (each of its own size) bearing
+                    // on what is left of it; the hands that held it letting go as they come
+                    if (CrushHands.crushing(p)) {
+                        remeshed(p);
+                        double t = CrushHands.progress(p, now);
+                        CrushHands.crumble(p, at, t, mc.level);
+                        double handover = t / CrushHands.HANDOVER;
+                        if (handover < 1)
+                            hands(FRAME, p, coarse(at, p.cell), p.last.grow() * (1 - handover * handover * (3 - 2 * handover)), mc.level.getGameTime() + partial, cam, around, now);
+                        CrushHands.append(FRAME, p, at, p.last.grow(), mc.level.getGameTime() + partial, cam, around, now);
+                        anyHands = true;
+                        continue;
                     }
                     // its hands, about it (where it was let go of, once let go)
                     hands(FRAME, p, coarse(p.letGo != null ? p.letGo : at, p.cell), p.last.grow(), mc.level.getGameTime() + partial, cam, around, now);
@@ -616,6 +737,7 @@ public final class ClientUproot {
                     pose.mulPose(Axis.XP.rotation(at.pitch()));
                     pose.mulPose(Axis.ZP.rotation(at.roll()));
                     pose.scale(at.scale(), at.scale(), at.scale());
+                    if (CrushHands.crushing(p)) CrushHands.twist(pose, p, CrushHands.progress(p, now));
                     pose.translate(-0.5, 0, -0.5);
                     Matrix4f matrix = pose.last().pose();
                     for (Map.Entry<RenderType, VertexBuffer> e : p.meshes.entrySet()) {

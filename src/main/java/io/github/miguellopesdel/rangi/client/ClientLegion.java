@@ -140,7 +140,7 @@ public final class ClientLegion {
         for (Map.Entry<Integer, State> e : HOSTS.entrySet()) {
             State s = e.getValue();
             LegionPacket a = s.prev, b = s.last;
-            if (b.anchor().distanceToSqr(cam) > 300 * 300) continue;
+            if (b.anchor().distanceToSqr(cam) > 300 * 300 || ClientArms.hiddenHost(e.getKey())) continue;
             float t = net.minecraft.util.Mth.clamp((frameTime - s.at) / (float) STEP_MS, 0, 1);
             Vec3 anchorA = a.anchor(), anchorB = b.anchor();
             double grow = a.grow() + (b.grow() - a.grow()) * t;
@@ -244,13 +244,30 @@ public final class ClientLegion {
                     PinchGrip pinch = PINCHED.get(entity);
                     if (pinch == null) pinch = PinchGrip.of(root, tip, entity, i % 2 == 0 ? 1 : -1, 0.3 * GIANT, i, partial);
                     pinch.pose(entity, partial, pose);
+                    squeezed(entity, pose, a, b, t);
                     return;
                 }
                 // hanging in a fist closed round its middle
                 FistGrip.of(root, tip, entity, i % 2 == 0 ? 1 : -1).pose(entity, partial, pose);
+                squeezed(entity, pose, a, b, t);
                 return;
             }
         }
+    }
+
+    /**
+     * A creature being crushed in a single hand (whose packet tells, after its one arm, how tight its fist is):
+     * drawn squeezed thin about its middle, and a little drawn out, the tighter the more; the fist, closing on
+     * its body as it is drawn, closes with it.
+     */
+    private static void squeezed(Entity entity, PoseStack pose, LegionPacket a, LegionPacket b, float t) {
+        if (b.arms().length != S + 1 || a.arms().length != S + 1) return;
+        float q = a.arms()[S] + (b.arms()[S] - a.arms()[S]) * t;
+        if (q <= 0.001F) return;
+        float waist = entity.getBbHeight() * 0.5F;
+        pose.translate(0, waist, 0);
+        pose.scale(1 - 0.6F * q, 1 + 0.12F * q, 1 - 0.6F * q);
+        pose.translate(0, -waist, 0);
     }
 
     private static Vec3 at(Vec3 anchor, float[] data, int k) {

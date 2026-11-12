@@ -54,7 +54,40 @@ public final class ClientArms {
             ARMS.clear();
             BORN.clear();
             FADING.clear();
+            HIDDEN.clear();
         }
+    }
+
+    /** The players whose arms are hidden: none of their arms or hands drawn, whatever they are doing. */
+    private static final it.unimi.dsi.fastutil.ints.IntOpenHashSet HIDDEN = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
+
+    public static void hidden(io.github.miguellopesdel.rangi.network.ArmsHiddenPacket packet) {
+        sync();
+        if (packet.hidden()) HIDDEN.add(packet.owner());
+        else HIDDEN.remove(packet.owner());
+    }
+
+    /** Whether a player's arms are hidden. */
+    public static boolean hidden(int owner) {
+        sync();
+        return !HIDDEN.isEmpty() && HIDDEN.contains(owner);
+    }
+
+    /**
+     * Whether the arms a legion packet tells of are hidden: their owner's, whichever of their techniques
+     * they are (each goes by a number of its own made from its owner's).
+     */
+    public static boolean hiddenHost(int key) {
+        return hidden(ownerOf(key));
+    }
+
+    static int ownerOf(int key) {
+        if (key >= 0) return key;
+        if (key > -1_000_000) return -key - 1;          // the hand
+        if (key > -2_000_000) return -key - 1_000_000;  // the ward
+        if (key > -3_000_000) return -key - 2_000_000;  // parrying
+        if (key > -4_000_000) return -key - 3_000_000;  // prospecting
+        return -key - 4_000_000;                         // tearing up the world
     }
 
     public static void accept(ArmsPacket packet) {
@@ -142,7 +175,7 @@ public final class ClientArms {
         Vec3 cam = camera.getPosition();
         Frame frame = new Frame();
         for (ArmsPacket state : ARMS.values()) {
-            if (!state.visible()) continue;
+            if (!state.visible() || hidden(state.owner())) continue;
             if (!(mc.level.getEntity(state.owner()) instanceof Player owner) || !owner.isAlive()) continue;
             if (owner.position().distanceToSqr(cam) > 512 * 512) continue;
             double grown = (clock - BORN.getOrDefault(state.owner(), gameTime - GROW_TICKS)) / GROW_TICKS;
@@ -278,11 +311,11 @@ public final class ClientArms {
         ArmsPacket state = ARMS.get(player.getId());
         double grown;
         if (state != null) {
-            if (!state.visible()) return null;
+            if (!state.visible() || hidden(player.getId())) return null;
             grown = (clock - BORN.getOrDefault(player.getId(), gameTime - GROW_TICKS)) / GROW_TICKS;
         } else {
             Fading fading = FADING.get(player.getId());
-            if (fading == null) return null;
+            if (fading == null || hidden(player.getId())) return null;
             state = fading.last();
             grown = 1 - (clock - fading.since()) / FADE_TICKS;
             if (grown <= 0) return null;

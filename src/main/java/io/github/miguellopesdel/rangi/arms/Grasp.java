@@ -62,7 +62,7 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class Grasp {
     /** What the hand does with what it holds, in the order the choosing goes round. */
-    public enum Fate { HURL, SLAM, BEAT, PLACE }
+    public enum Fate { HURL, SLAM, BEAT, CRUSH, PLACE }
 
     /** How far it reaches for what its owner looks at; ticks to grow and to fade; how long it waits holding. */
     private static final double REACH = 48;
@@ -71,10 +71,12 @@ public final class Grasp {
     private static final double SPARE = 5.0;
     /** Blows in a beating; how far down a creature is driven at least, and at most. */
     private static final int BLOWS = 8, DRIVE_MIN = 18, DRIVE_MAX = 30;
+    /** Squeezes in a crushing, and ticks each takes (tightening, the blow, easing off a little). */
+    private static final int SQUEEZES = 4, SQUEEZE_TICKS = 12;
     /** Blocks thrown into the air at once, all told (each is a thing to move and draw). */
     private static final int DEBRIS_MAX = 96;
 
-    private enum Task { REACH, HOLD, WIND, HURL, RAISE, SLAM, DRIVE, BEAT, CARRY, LOWER, GONE }
+    private enum Task { REACH, HOLD, WIND, HURL, RAISE, SLAM, DRIVE, BEAT, CRUSH, CARRY, LOWER, GONE }
 
     private static final class Hand {
         Vec3 root, tip, goal;
@@ -88,6 +90,8 @@ public final class Grasp {
         long fading = -1;
         Vec3 spot = Vec3.ZERO;
         double floor;
+        /** How tight the fist is on what it crushes (0 holding, 1 crushed flat), as the clients draw it. */
+        double squeeze;
         /** How far out before its owner it holds what it took (the mouse wheel sends it out or brings it in). */
         double ahead = 7;
 
@@ -195,6 +199,7 @@ public final class Grasp {
             case HURL -> { hand.task = Task.WIND; hand.timer = 7; }
             case SLAM -> { hand.task = Task.RAISE; hand.timer = 9; }
             case BEAT -> { hand.task = Task.BEAT; hand.blows = 0; hand.phase = 0; }
+            case CRUSH -> { hand.task = Task.CRUSH; hand.blows = 0; hand.timer = 0; hand.squeeze = 0; }
             case PLACE -> { hand.task = Task.CARRY; hand.timer = 200; hand.spot = aimed(player, hand.held); }
         }
         hand.grip = Legion.Grip.FIST;
@@ -460,6 +465,7 @@ public final class Grasp {
                     fade(hand, now);
                 }
             }
+            case CRUSH -> crush(level, player, hand, now);
             case BEAT -> { // beaten against the ground, here and there all round, then held up again
                 Entity e = hand.held;
                 if (e == null) {
@@ -494,6 +500,52 @@ public final class Grasp {
                 }
             }
             default -> { }
+        }
+    }
+
+    /**
+     * Crushed in the fist, held up before its owner: squeezed harder and harder, a blow at the height of each
+     * squeeze, the fist shaking with the strain; the last one crushes it flat, and what it drops goes to its
+     * owner. What the fist cannot crush (the strongest) is held again, as it was.
+     */
+    private static void crush(ServerLevel level, ServerPlayer player, Hand hand, long now) {
+        Entity e = hand.held;
+        if (e == null) {
+            fade(hand, now);
+            return;
+        }
+        hand.grip = Legion.Grip.FIST;
+        int tick = hand.timer++ % SQUEEZE_TICKS;
+        double from = hand.blows / (double) SQUEEZES, to = (hand.blows + 1) / (double) SQUEEZES;
+        // tightening, then (past the blow) easing off a little before the next
+        double k = tick < 8 ? tick / 8.0 : 1 - (tick - 8) / 4.0 * 0.35;
+        hand.squeeze = from + (to - from) * Math.max(0, k);
+        double strain = 0.08 + hand.squeeze * 0.3;
+        hand.goal = before(player, hand).add((level.random.nextDouble() - 0.5) * strain, (level.random.nextDouble() - 0.5) * strain,
+                (level.random.nextDouble() - 0.5) * strain);
+        if (tick == 2) level.playSound(null, BlockPos.containing(hand.tip), SoundEvents.WARDEN_HEARTBEAT, SoundSource.PLAYERS, 1.2F, 0.6F);
+        if (tick != 8) return;
+        Vec3 at = e.getBoundingBox().getCenter();
+        boolean last = ++hand.blows >= SQUEEZES;
+        if (e instanceof LivingEntity victim)
+            hurt(player, victim, last ? Math.max(200.0F, victim.getMaxHealth() * 2) : Math.max(15.0F, victim.getMaxHealth() * 0.25F));
+        float size = (float) Math.max(0.5, Math.max(e.getBbWidth(), e.getBbHeight()) * 0.5);
+        level.playSound(null, BlockPos.containing(at), SoundEvents.WARDEN_ATTACK_IMPACT, SoundSource.PLAYERS, 1.6F, last ? 0.5F : 0.8F);
+        level.playSound(null, BlockPos.containing(at), SoundEvents.BONE_BLOCK_BREAK, SoundSource.PLAYERS, 2.0F, last ? 0.5F : 0.7F + hand.blows * 0.1F);
+        level.sendParticles(ParticleTypes.DAMAGE_INDICATOR, at.x, at.y, at.z, last ? 18 : 6, size, size, size, 0.2);
+        level.sendParticles(ParticleTypes.CRIT, at.x, at.y, at.z, last ? 30 : 10, size, size, size, 0.5);
+        level.sendParticles(new net.minecraft.core.particles.ItemParticleOption(ParticleTypes.ITEM, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BONE)),
+                at.x, at.y, at.z, last ? 24 : 6, size * 0.5, size * 0.5, size * 0.5, 0.25);
+        if (last) {
+            level.playSound(null, BlockPos.containing(at), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, 1.4F);
+            level.sendParticles(ParticleTypes.EXPLOSION, at.x, at.y, at.z, 1, 0, 0, 0, 0);
+            // (dead, it is let go of on the next tick; still alive, it is held again)
+            if (e.isAlive()) {
+                hand.task = Task.HOLD;
+                hand.timer = HOLD_MAX;
+                hand.grip = Legion.Grip.HOLD;
+                hand.squeeze = 0;
+            }
         }
     }
 
@@ -711,7 +763,8 @@ public final class Grasp {
         float grow = (float) (hand.fading >= 0 ? Mth.clamp(1 - (now - hand.fading) / (double) GROW, 0, 1)
                 : Mth.clamp((now - hand.born) / (double) GROW, 0, 1));
         Vec3 anchor = player.position();
-        float[] arm = new float[Legion.STRIDE];
+        // (after its one arm, how tight its fist is: a crushed creature is drawn squeezed)
+        float[] arm = new float[Legion.STRIDE + 1];
         arm[0] = (float) (hand.root.x - anchor.x);
         arm[1] = (float) (hand.root.y - anchor.y);
         arm[2] = (float) (hand.root.z - anchor.z);
@@ -722,6 +775,7 @@ public final class Grasp {
         arm[7] = arm[3];
         arm[8] = arm[4];
         arm[9] = arm[5];
+        arm[Legion.STRIDE] = (float) (hand.task == Task.CRUSH ? hand.squeeze : 0);
         int captive = hand.held != null && hand.held.isAlive() ? hand.held.getId() : -1;
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
                 new LegionPacket(key(player.getId()), true, hand.fate.ordinal(), grow, anchor, arm, new int[]{captive}));

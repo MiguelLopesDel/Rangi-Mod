@@ -295,10 +295,10 @@ class UprootHandsTest {
             Vec3 there = new Vec3(40.5, 64, 40.5);
             Contact.Solid world = (x, y, z) -> y < 64 ? List.of(new AABB(x, y, z, x + 1, y + 1, z + 1)) : List.of();
             // (carried there first, as the server says: a hand under it goes back round on top meanwhile)
-            p.last = new io.github.miguellopesdel.rangi.network.UprootMovePacket(0, there, 0, 0, 0, 1, 0, -1, UprootHands.STAGE_CARRY, 1, false);
+            p.last = new io.github.miguellopesdel.rangi.network.UprootMovePacket(0, there, 0, 0, 0, 1, 0, -1, UprootHands.STAGE_CARRY, 1, false, -1, 0);
             poses(p, new ClientUproot.Pose(there.add(0, 6, 0), 0, 0, 0, 1), world, 5_000);
             poses(p, new ClientUproot.Pose(there.add(0, 6, 0), 0, 0, 0, 1), world, 9_000);
-            p.last = new io.github.miguellopesdel.rangi.network.UprootMovePacket(0, there, 0, 0, 0, 1, 0, -1, UprootHands.STAGE_LOWER, 1, false);
+            p.last = new io.github.miguellopesdel.rangi.network.UprootMovePacket(0, there, 0, 0, 0, 1, 0, -1, UprootHands.STAGE_LOWER, 1, false, -1, 0);
             List<HandShape.Pose> before = null;
             double worstInto = 0, worstWrist = 0, worstSize = 0;
             // (a jump is moving far for the size of the hand: a great hand going round moves far, smoothly)

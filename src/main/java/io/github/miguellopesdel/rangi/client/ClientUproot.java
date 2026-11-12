@@ -72,10 +72,50 @@ public final class ClientUproot {
         Pose letGo;
         /** Its blocks in its own grid (a block at x,y,z fills x..x+1 and so on); how its hands take it, once worked out; whether they may hold it as it stands. */
         final it.unimi.dsi.fastutil.longs.LongOpenHashSet local = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        private it.unimi.dsi.fastutil.longs.LongOpenHashSet columns;
+        private int columnsOf = -1;
+        /**
+         * A whole mountain: its hands take a coarse copy of it (its `local` blocks are cells this many blocks
+         * a side), and its own blocks are drawn from a mesh of its surface made away from the drawing.
+         */
+        io.github.miguellopesdel.rangi.arms.Mountain mountain;
+        int cell = 1;
+        java.util.concurrent.CompletableFuture<Map<RenderType, BufferBuilder.RenderedBuffer>> meshing;
+        /** Its sections still to be copied (a few each frame, so taking it never stops the game), and those copied. */
+        it.unimi.dsi.fastutil.longs.LongArrayList toCopy;
+        it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<net.minecraft.world.level.chunk.PalettedContainer<BlockState>> copies;
+        private Contact.Voxels voxels;
+        private int voxelsOf = -1;
+        /** The last fitting of each hand to the world: what went in, against what, and what came out. */
+        HandShape.Pose[] fitIn, fitOut;
+        Object fitWorld;
+        long fitSeen;
+
+        /** Its blocks as a dense grid (in its grid space), made once for as many blocks as it has. */
+        Contact.Voxels voxels() {
+            if (voxels == null || voxelsOf != local.size()) {
+                voxels = new Contact.Voxels(local);
+                voxelsOf = local.size();
+            }
+            return voxels;
+        }
+
+        /** Its columns, seen from above (x and z of its blocks, y 0), worked out once for as many blocks as it has. */
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet columns() {
+            if (columns == null || columnsOf != local.size()) {
+                columns = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+                for (long packed : local) columns.add(net.minecraft.core.BlockPos.asLong(net.minecraft.core.BlockPos.getX(packed), 0, net.minecraft.core.BlockPos.getZ(packed)));
+                columnsOf = local.size();
+            }
+            return columns;
+        }
         List<UprootHands.Plan> plans;
         Boolean holdFree;
         /** When its hands began to go over from tearing it out to holding it (once it was out far enough). */
         long holdFrom = -1;
+        /** How far round (from above it to under it) a hand bearing it in its palm has gone. */
+        double round;
+        long roundAt;
         /** Its hands as they were last drawn (each steadied from that). */
         HandShape.Pose[] drawn;
         /** When its hands began going back round on top of it (to set it down), if they are. */
@@ -86,6 +126,18 @@ public final class ClientUproot {
         void close() {
             for (VertexBuffer b : meshes.values()) b.close();
             meshes.clear();
+            // a mesh still being made: let go of once made (and its builders freed for the next)
+            if (meshing != null) {
+                var pending = meshing;
+                meshing = null;
+                pending.whenComplete((made, failed) -> {
+                    // (a making that failed has let its builders go already)
+                    if (made != null) Minecraft.getInstance().execute(() -> {
+                        for (BufferBuilder.RenderedBuffer b : made.values()) b.release();
+                        MOUNTAIN_MESHING.release();
+                    });
+                });
+            }
         }
     }
 
@@ -124,6 +176,13 @@ public final class ClientUproot {
     }
 
     private static final Map<Integer, Piece> PIECES = new HashMap<>();
+    /**
+     * Where meshes are made, kept and used again: a builder's memory lies outside what is collected, so a new
+     * one for every piece taken would be lost each time. One set for pieces (made on the spot), one for
+     * mountains (made away from the drawing, one at a time, held until what was made is handed over).
+     */
+    private static final Map<RenderType, BufferBuilder> BUILDERS = new HashMap<>(), MOUNTAIN_BUILDERS = new HashMap<>();
+    private static final java.util.concurrent.Semaphore MOUNTAIN_MESHING = new java.util.concurrent.Semaphore(1);
     private static final ClientArms.Frame FRAME = new ClientArms.Frame();
     /** How much one's own arms take next (the server is told whenever it changes). */
     private static int scope;
@@ -155,6 +214,175 @@ public final class ClientUproot {
         build(piece, packet);
     }
 
+    /**
+     * A whole mountain taken: found again here, in the world as this client has it; its hands given a coarse
+     * copy of it to hold; its surface made into a mesh away from the drawing, from a copy of its sections.
+     */
+    public static void acceptMountain(io.github.miguellopesdel.rangi.network.UprootMountainPacket packet) {
+        var mc = Minecraft.getInstance();
+        if (mc.level == null) return;
+        // the very mountain the server found (not found again here: this world may be loaded farther out)
+        var m = io.github.miguellopesdel.rangi.arms.Mountain.of(packet.at().getX(), packet.at().getZ(), packet.columns());
+        if (m.empty()) return;
+        Piece old = PIECES.remove(packet.owner());
+        if (old != null) old.close();
+        Piece piece = new Piece();
+        piece.mountain = m;
+        piece.cell = m.cell();
+        piece.origin = m.origin();
+        piece.minX = piece.minZ = Integer.MAX_VALUE;
+        piece.maxX = piece.maxZ = piece.maxY = Integer.MIN_VALUE;
+        for (long cell : m.proxy()) {
+            piece.local.add(cell);
+            piece.minX = Math.min(piece.minX, BlockPos.getX(cell));
+            piece.maxX = Math.max(piece.maxX, BlockPos.getX(cell));
+            piece.minZ = Math.min(piece.minZ, BlockPos.getZ(cell));
+            piece.maxZ = Math.max(piece.maxZ, BlockPos.getZ(cell));
+            piece.maxY = Math.max(piece.maxY, BlockPos.getY(cell));
+        }
+        if (piece.local.isEmpty()) return;
+        PIECES.put(packet.owner(), piece);
+        // its sections copied as they are now (it is torn out of the world soon: the server waits for that),
+        // a few each frame, then meshed elsewhere
+        piece.toCopy = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        piece.copies = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+        for (int cx = m.minX >> 4; cx <= m.maxX >> 4; cx++)
+            for (int cz = m.minZ >> 4; cz <= m.maxZ >> 4; cz++)
+                for (int sy = m.base >> 4; sy <= m.top >> 4; sy++) piece.toCopy.add(net.minecraft.core.SectionPos.asLong(cx, sy, cz));
+    }
+
+    /** Copies so many of a mountain's sections as fit in a few milliseconds; once all are, sets its mesh making. */
+    private static void copySome(Piece piece, net.minecraft.client.multiplayer.ClientLevel level) {
+        long until = System.nanoTime() + 6_000_000L;
+        var m = piece.mountain;
+        while (!piece.toCopy.isEmpty() && System.nanoTime() < until) {
+            long key = piece.toCopy.removeLong(piece.toCopy.size() - 1);
+            int cx = net.minecraft.core.SectionPos.x(key), sy = net.minecraft.core.SectionPos.y(key), cz = net.minecraft.core.SectionPos.z(key);
+            var chunk = level.getChunkSource().getChunk(cx, cz, false);
+            if (chunk == null) continue;
+            int index = level.getSectionIndexFromSectionY(sy);
+            if (index < 0 || index >= chunk.getSections().length) continue;
+            var section = chunk.getSection(index);
+            if (section.hasOnlyAir()) continue;
+            piece.copies.put(key, section.getStates().copy());
+        }
+        if (!piece.toCopy.isEmpty()) return;
+        var copies = piece.copies;
+        BlockPos origin = piece.origin;
+        piece.toCopy = null;
+        piece.copies = null;
+        piece.meshing = java.util.concurrent.CompletableFuture.supplyAsync(() -> meshMountain(m, origin, copies), Util.backgroundExecutor());
+    }
+
+    /** A mountain's blocks, from copies of its sections: air outside it (so its whole outside shows). */
+    private static final class MountainBlocks implements BlockAndTintGetter {
+        final io.github.miguellopesdel.rangi.arms.Mountain mountain;
+        final BlockPos origin;
+        final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<net.minecraft.world.level.chunk.PalettedContainer<BlockState>> copies;
+        static final BlockState AIR = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+
+        MountainBlocks(io.github.miguellopesdel.rangi.arms.Mountain mountain, BlockPos origin,
+                       it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<net.minecraft.world.level.chunk.PalettedContainer<BlockState>> copies) {
+            this.mountain = mountain;
+            this.origin = origin;
+            this.copies = copies;
+        }
+
+        /** The block at a world position, if it is part of the mountain. */
+        BlockState at(int x, int y, int z) {
+            if (!mountain.has(x, y, z)) return AIR;
+            var c = copies.get(net.minecraft.core.SectionPos.asLong(x >> 4, y >> 4, z >> 4));
+            return c == null ? AIR : c.get(x & 15, y & 15, z & 15);
+        }
+
+        @Override public BlockState getBlockState(BlockPos pos) {
+            return at(origin.getX() + pos.getX(), origin.getY() + pos.getY(), origin.getZ() + pos.getZ());
+        }
+        @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
+        @Override public BlockEntity getBlockEntity(BlockPos pos) { return null; }
+        @Override public int getHeight() { return 4096; }
+        @Override public int getMinBuildHeight() { return -2048; }
+        @Override public float getShade(Direction direction, boolean shade) {
+            var level = Minecraft.getInstance().level;
+            return level == null ? 1 : level.getShade(direction, shade);
+        }
+        @Override public LevelLightEngine getLightEngine() { return Minecraft.getInstance().level.getLightEngine(); }
+        @Override public int getBrightness(LightLayer layer, BlockPos pos) { return layer == LightLayer.SKY ? 15 : 0; }
+        @Override public int getRawBrightness(BlockPos pos, int dark) { return 15 - dark; }
+        @Override public int getBlockTint(BlockPos pos, ColorResolver resolver) {
+            var level = Minecraft.getInstance().level;
+            return level == null ? -1 : level.getBlockTint(origin.offset(pos), resolver);
+        }
+    }
+
+    /**
+     * The mesh of a mountain: only its blocks that show (some side of them open to air, or to what does not
+     * hide it), each with only the sides that show; millions of blocks inside it are passed over unseen.
+     */
+    private static Map<RenderType, BufferBuilder.RenderedBuffer> meshMountain(io.github.miguellopesdel.rangi.arms.Mountain m, BlockPos origin,
+            it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<net.minecraft.world.level.chunk.PalettedContainer<BlockState>> copies) {
+        MOUNTAIN_MESHING.acquireUninterruptibly();
+        try {
+            return meshMountainHeld(m, origin, copies);
+        } catch (RuntimeException | Error failed) {
+            MOUNTAIN_MESHING.release();
+            throw failed;
+        }
+    }
+
+    private static Map<RenderType, BufferBuilder.RenderedBuffer> meshMountainHeld(io.github.miguellopesdel.rangi.arms.Mountain m, BlockPos origin,
+            it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<net.minecraft.world.level.chunk.PalettedContainer<BlockState>> copies) {
+        var dispatcher = Minecraft.getInstance().getBlockRenderer();
+        MountainBlocks blocks = new MountainBlocks(m, origin, copies);
+        Map<RenderType, BufferBuilder> builders = new LinkedHashMap<>();
+        RandomSource random = RandomSource.create();
+        PoseStack pose = new PoseStack();
+        BlockPos.MutableBlockPos local = new BlockPos.MutableBlockPos();
+        int[] cols = m.columnList();
+        int[][] sides = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        for (int c = 0; c < cols.length; c += 4) {
+            int x = cols[c], z = cols[c + 1];
+            for (int y = cols[c + 2]; y <= cols[c + 3]; y++) {
+                BlockState s = blocks.at(x, y, z);
+                if (s.isAir() || s.getRenderShape() != RenderShape.MODEL) continue;
+                boolean shows = false;
+                for (int[] d : sides) {
+                    BlockState n = blocks.at(x + d[0], y + d[1], z + d[2]);
+                    if (n.isAir() || !n.canOcclude()) {
+                        shows = true;
+                        break;
+                    }
+                }
+                if (!shows) continue;
+                local.set(x - origin.getX(), y - origin.getY(), z - origin.getZ());
+                var model = dispatcher.getBlockModel(s);
+                long seed = s.getSeed(new BlockPos(x, y, z));
+                random.setSeed(seed);
+                for (RenderType type : model.getRenderTypes(s, random, ModelData.EMPTY)) {
+                    BufferBuilder builder = builders.computeIfAbsent(type, t -> {
+                        BufferBuilder b = MOUNTAIN_BUILDERS.computeIfAbsent(t, u -> new BufferBuilder(1 << 20));
+                        b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+                        return b;
+                    });
+                    pose.pushPose();
+                    pose.translate(local.getX(), local.getY(), local.getZ());
+                    random.setSeed(seed);
+                    dispatcher.renderBatched(s, local.immutable(), blocks, pose, builder, true, random, ModelData.EMPTY, type);
+                    pose.popPose();
+                }
+            }
+        }
+        Map<RenderType, BufferBuilder.RenderedBuffer> out = new LinkedHashMap<>();
+        for (Map.Entry<RenderType, BufferBuilder> e : builders.entrySet()) out.put(e.getKey(), e.getValue().end());
+        return out;
+    }
+
+    /** A pose seen in the coarse copy of a mountain its hands hold (cells `cell` blocks a side), where it is now. */
+    static Pose coarse(Pose at, int cell) {
+        if (cell <= 1) return at;
+        return new Pose(at.world(new Vec3((cell - 1) * 0.5, 0, (cell - 1) * 0.5)), at.yaw(), at.pitch(), at.roll(), at.scale() * cell);
+    }
+
     public static void move(UprootMovePacket packet) {
         if (packet.kick() > 0) ClientShake.kick(packet.pos(), packet.kick());
         Piece piece = PIECES.get(packet.owner());
@@ -169,7 +397,7 @@ public final class ClientUproot {
         piece.last = packet;
         piece.at = now;
         // its hands are gone: so is it (whether or not its blocks were ever torn out)
-        if (packet.released() && packet.grow() <= 0) {
+        if (packet.released() && packet.grow() <= 0 && packet.stage() != 7) {
             piece.close();
             PIECES.remove(packet.owner());
         }
@@ -203,7 +431,8 @@ public final class ClientUproot {
      */
     public static boolean scroll(double delta) {
         var mc = Minecraft.getInstance();
-        if (mc.screen != null || !chosen() || !ownHolding() || delta == 0) return false;
+        // (a piece of the world held, or a creature held by the single hand)
+        if (mc.screen != null || delta == 0 || !(chosen() && ownHolding() || ClientGrasp.ownHolding())) return false;
         RangiNetwork.CHANNEL.sendToServer(new io.github.miguellopesdel.rangi.network.UprootReachPacket((float) Math.pow(1.15, delta)));
         return true;
     }
@@ -301,7 +530,7 @@ public final class ClientUproot {
             random.setSeed(seed);
             for (RenderType type : model.getRenderTypes(s, random, ModelData.EMPTY)) {
                 BufferBuilder builder = builders.computeIfAbsent(type, t -> {
-                    BufferBuilder b = new BufferBuilder(Math.max(256, n * 64));
+                    BufferBuilder b = BUILDERS.computeIfAbsent(t, u -> new BufferBuilder(Math.max(256, n * 64)));
                     b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
                     return b;
                 });
@@ -339,21 +568,40 @@ public final class ClientUproot {
                 // the hands first, as the legion's arms are drawn (into the picture as this stage has it)
                 FRAME.reset();
                 boolean anyHands = false;
-                Contact.Solid world = null;
                 for (Piece p : PIECES.values()) {
+                    if (p.toCopy != null) copySome(p, mc.level);
+                    // a mountain's mesh, once made away from the drawing, handed to the card here
+                    if (p.meshing != null && p.meshing.isDone()) {
+                        boolean made = false;
+                        try {
+                            for (Map.Entry<RenderType, BufferBuilder.RenderedBuffer> e : p.meshing.getNow(Map.of()).entrySet()) {
+                                VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+                                buffer.bind();
+                                buffer.upload(e.getValue());
+                                VertexBuffer.unbind();
+                                p.meshes.put(e.getKey(), buffer);
+                            }
+                            made = true;
+                        } catch (RuntimeException failed) {
+                            // (its blocks are not drawn; its hands still are)
+                        }
+                        p.meshing = null;
+                        // (the builders are free for the next mountain; a failed making let them go already)
+                        if (made) MOUNTAIN_MESHING.release();
+                    }
                     if (p.last == null || p.last.grow() <= 0) continue;
                     Pose at = pose(p, now);
-                    if (world == null) world = Contact.of(mc.level);
-                    Contact.Solid around = p.blocks.isEmpty() ? world : without(world, p.blocks);
-                    // (its hands are worked out away from the drawing: that looks at the world for itself)
-                    var level = mc.level;
-                    it.unimi.dsi.fastutil.longs.LongOpenHashSet ownBlocks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(p.blocks);
-                    UprootHands.lookAround = () -> {
-                        Contact.Solid seen = Contact.of(level);
-                        return ownBlocks.isEmpty() ? seen : without(seen, ownBlocks);
-                    };
+                    Contact.Solid around=UprootContacts.world(mc.level,p);
+                    if(p.planning==null&&p.plans==null) {
+                        var level=mc.level;
+                        it.unimi.dsi.fastutil.longs.LongOpenHashSet ownBlocks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(p.blocks);
+                        UprootHands.lookAround = () -> {
+                            Contact.Solid seen = Contact.of(level);
+                            return ownBlocks.isEmpty() ? seen : without(seen, ownBlocks);
+                        };
+                    }
                     // its hands, about it (where it was let go of, once let go)
-                    hands(FRAME, p, p.letGo != null ? p.letGo : at, p.last.grow(), mc.level.getGameTime() + partial, cam, around, now);
+                    hands(FRAME, p, coarse(p.letGo != null ? p.letGo : at, p.cell), p.last.grow(), mc.level.getGameTime() + partial, cam, around, now);
                     anyHands = true;
                 }
                 if (anyHands) ClientArms.draw(FRAME, pose, camera);
@@ -441,18 +689,47 @@ public final class ClientUproot {
         if (hit.getType() != HitResult.Type.BLOCK) return;
         long tick = mc.level.getGameTime();
         BlockPos looked = hit.getBlockPos();
-        if (!looked.equals(outlinedAt) || outlinedScope != scope || tick - outlinedTick >= 10) {
-            outline = Uproot.select(mc.level, looked, Uproot.Scope.values()[scope], 6000);
-            outlinedAt = looked.immutable();
+        boolean mountain = Uproot.Scope.values()[scope] == Uproot.Scope.MOUNTAIN;
+        if (mountain) {
+            // a whole mountain (or wood, or place) is found away from the drawing; until it is, the last one shows
+            if (outlinedScope != scope) {
+                outlineEdges = null;
+                outlinedAt = null;
+            }
             outlinedScope = scope;
-            outlinedTick = tick;
+            if (finding != null && finding.isDone()) {
+                try {
+                    outlineEdges = finding.getNow(null);
+                } catch (RuntimeException failed) {
+                    // (the world changed under it as it looked: looked again next time)
+                }
+                finding = null;
+            }
+            boolean moved = outlinedAt == null || looked.getX() != outlinedAt.getX() || looked.getZ() != outlinedAt.getZ()
+                    || Math.abs(looked.getY() - outlinedAt.getY()) > 2;
+            if (finding == null && moved && tick - outlinedTick >= 10) {
+                BlockPos at = looked.immutable();
+                var level = mc.level;
+                finding = java.util.concurrent.CompletableFuture.supplyAsync(
+                        () -> contour(io.github.miguellopesdel.rangi.arms.Mountain.find(level, at, false)), Util.backgroundExecutor());
+                outlinedAt = at;
+                outlinedTick = tick;
+            }
+            if (outlineEdges == null || outlineEdges.length == 0) return;
+        } else {
+            if (!looked.equals(outlinedAt) || outlinedScope != scope || tick - outlinedTick >= 10) {
+                outline = Uproot.select(mc.level, looked, Uproot.Scope.values()[scope], 6000);
+                outlinedAt = looked.immutable();
+                outlinedScope = scope;
+                outlinedTick = tick;
+            }
+            if (outline.isEmpty()) return;
+            if (outlineEdges == null || outlineFor != outline) {
+                outlineEdges = edges(outline);
+                outlineFor = outline;
+            }
         }
-        if (outline.isEmpty()) return;
         float pulse = 0.55F + 0.25F * (float) Math.sin(Util.getMillis() * 0.006);
-        if (outlineEdges == null || outlineFor != outline) {
-            outlineEdges = edges(outline);
-            outlineFor = outline;
-        }
         // drawn already turned to the eye, each edge cut where it passes behind it (a line with an end behind
         // the eye is drawn by the game's line shader as a streak right across the screen)
         Matrix4f view = pose.last().pose();
@@ -488,6 +765,44 @@ public final class ClientUproot {
             global.popPose();
             RenderSystem.applyModelViewMatrix();
         }
+    }
+
+    /** A mountain being found for its outline, away from the drawing. */
+    private static java.util.concurrent.CompletableFuture<float[]> finding;
+
+    /**
+     * A mountain's outline: along every edge of it where it meets what it does not take, a line over the
+     * top of its column there (so the line runs round it, up and down with the land), and where two such
+     * lines meet at different heights, the step between them; as pairs of points.
+     */
+    static float[] contour(io.github.miguellopesdel.rangi.arms.Mountain m) {
+        if (m.empty()) return new float[0];
+        it.unimi.dsi.fastutil.floats.FloatArrayList out = new it.unimi.dsi.fastutil.floats.FloatArrayList();
+        int[] cols = m.columnList();
+        for (int c = 0; c < cols.length; c += 4) {
+            int x = cols[c], z = cols[c + 1];
+            float y = cols[c + 3] + 1.02F;
+            // each side of the column open to what is not taken: the edge along its top
+            if (m.high(x + 1, z) == Integer.MIN_VALUE) out.addElements(out.size(), new float[]{x + 1, y, z, x + 1, y, z + 1});
+            if (m.high(x - 1, z) == Integer.MIN_VALUE) out.addElements(out.size(), new float[]{x, y, z, x, y, z + 1});
+            if (m.high(x, z + 1) == Integer.MIN_VALUE) out.addElements(out.size(), new float[]{x, y, z + 1, x + 1, y, z + 1});
+            if (m.high(x, z - 1) == Integer.MIN_VALUE) out.addElements(out.size(), new float[]{x, y, z, x + 1, y, z});
+            // the step up or down to the next column along the edge, where both are at the edge
+            boolean edge = m.high(x + 1, z) == Integer.MIN_VALUE || m.high(x - 1, z) == Integer.MIN_VALUE
+                    || m.high(x, z + 1) == Integer.MIN_VALUE || m.high(x, z - 1) == Integer.MIN_VALUE;
+            if (!edge) continue;
+            int[][] along = {{1, 0}, {0, 1}};
+            for (int[] d : along) {
+                int nx = x + d[0], nz = z + d[1], other = m.high(nx, nz);
+                if (other == Integer.MIN_VALUE || other == cols[c + 3]) continue;
+                boolean nextEdge = m.high(nx + 1, nz) == Integer.MIN_VALUE || m.high(nx - 1, nz) == Integer.MIN_VALUE
+                        || m.high(nx, nz + 1) == Integer.MIN_VALUE || m.high(nx, nz - 1) == Integer.MIN_VALUE;
+                if (!nextEdge) continue;
+                float px = d[0] == 1 ? x + 1 : x + 0.5F, pz = d[1] == 1 ? z + 1 : z + 0.5F;
+                out.addElements(out.size(), new float[]{px, y, pz, px, other + 1.02F, pz});
+            }
+        }
+        return out.toFloatArray();
     }
 
     private static float[] outlineEdges;

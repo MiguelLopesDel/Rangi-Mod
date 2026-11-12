@@ -88,6 +88,8 @@ public final class Grasp {
         long fading = -1;
         Vec3 spot = Vec3.ZERO;
         double floor;
+        /** How far out before its owner it holds what it took (the mouse wheel sends it out or brings it in). */
+        double ahead = 7;
 
         Hand(ServerPlayer player) {
             root = shoulder(player);
@@ -213,9 +215,16 @@ public final class Grasp {
         return look.lengthSqr() < 1.0E-4 ? Vec3.directionFromRotation(0, player.getYRot()) : look.normalize();
     }
 
-    /** Where it holds what it took: up before its owner's eyes. */
-    private static Vec3 before(ServerPlayer player) {
-        return player.getEyePosition().add(flatLook(player).scale(7)).add(0, 1.5, 0);
+    /** Where it holds what it took: up before its owner's eyes, as far out as it has been sent. */
+    private static Vec3 before(ServerPlayer player, Hand hand) {
+        return player.getEyePosition().add(flatLook(player).scale(hand.ahead)).add(0, 1.5, 0);
+    }
+
+    /** The mouse wheel, holding something: held farther out (above one) or nearer (below one), by so much. */
+    public static void reach(ServerPlayer player, float times) {
+        Hand hand = HANDS.get(player.getUUID());
+        if (hand == null || hand.held == null || !(times > 0.2F && times < 5F)) return;
+        hand.ahead = Mth.clamp(hand.ahead * times, 3, 64);
     }
 
     /**
@@ -340,7 +349,7 @@ public final class Grasp {
             }
             case HOLD -> { // up before its owner, swaying a little, waiting to be told
                 hand.grip = Legion.Grip.HOLD;
-                hand.goal = before(player).add(0, Math.sin(now * 0.08) * 0.4, 0);
+                hand.goal = before(player, hand).add(0, Math.sin(now * 0.08) * 0.4, 0);
                 if (--hand.timer <= 0) fade(hand, now);
             }
             case WIND -> { // drawn far back over the shoulder
@@ -403,7 +412,7 @@ public final class Grasp {
                 }
             }
             case RAISE -> { // lifted high
-                hand.goal = before(player).add(0, 16, 0);
+                hand.goal = before(player, hand).add(0, 16, 0);
                 if (--hand.timer <= 0) {
                     hand.task = Task.SLAM;
                     hand.timer = 20;
@@ -512,8 +521,14 @@ public final class Grasp {
             e.fallDistance = 0;
             e.hurtMarked = true;
             level.sendParticles(ParticleTypes.CLOUD, at.x, at.y, at.z, 2, 0.3, 0.3, 0.3, 0.01);
-            if (step.stopped != null || b.ticks > 600 || at.y < level.getMinBuildHeight() - 16) {
-                double energy = b.energy();
+            // (flown on and on, thrown into the sky or out of the world: let go of, nothing struck)
+            if (b.ticks > 6000 || at.y < level.getMinBuildHeight() - 64) {
+                e.setDeltaMovement(b.velocity.scale(0.1));
+                it.remove();
+                continue;
+            }
+            if (step.stopped != null) {
+                double energy = b.impact();
                 // stopped as it was going: hurt by how hard it was stopped
                 if (e instanceof LivingEntity victim) hurt(player, victim, (float) Math.min(5000, energy / (b.mass * 300)));
                 double radius = Ballistics.burst(level, player, at, energy, x -> x == e || x == player);
@@ -670,7 +685,7 @@ public final class Grasp {
     }
 
     /** Some of what was torn out, thrown from a point the way given (spread a little). */
-    private static void spew(ServerLevel level, Vec3 from, List<BlockState> torn, int count, Vec3 way, double spread) {
+    static void spew(ServerLevel level, Vec3 from, List<BlockState> torn, int count, Vec3 way, double spread) {
         for (int i = 0; i < count && DEBRIS.size() < DEBRIS_MAX; i++) {
             BlockPos at = BlockPos.containing(from.add((level.random.nextDouble() - 0.5) * 2, 0, (level.random.nextDouble() - 0.5) * 2));
             if (!level.getBlockState(at).isAir()) continue;

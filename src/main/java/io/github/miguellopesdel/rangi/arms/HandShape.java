@@ -72,6 +72,14 @@ public final class HandShape {
      * A finger's points (x, y, z each, FINGER_POINTS of them) and its thickness at each: even most
      * of the way, then drawn to a point like a claw.
      */
+    /** How far a thumb is stretched out flat beside the palm: none while it bends toward the fingers, all at THUMB_FLAT back. */
+    public static double thumbFlat(double curl) {
+        return Math.max(0, Math.min(1, -curl / THUMB_FLAT));
+    }
+
+    /** How far back a thumb bends to lie flat beside the palm. */
+    public static final double THUMB_FLAT = 0.6;
+
     public static void finger(Pose p, int finger, double[] points, double[] radius) {
         Vec3 f=p.forward(),back=p.back(),wrist=p.wrist();
         double xx=f.y*back.z-f.z*back.y,xy=f.z*back.x-f.x*back.z,xz=f.x*back.y-f.y*back.x;
@@ -79,9 +87,12 @@ public final class HandShape {
         if(norm<1e-4){xx=xy=xz=0;}else{double scale=-p.side()/norm;xx*=scale;xy*=scale;xz*=scale;}
         double len=p.len(),px,py,pz,dx0,dy0,dz0,length,thick;
         if(finger==4) {
-            // out of the side of the palm near the wrist, through the ball of the thumb, lying a little before the palm
-            px=wrist.x+f.x*len*.07+xx*len*.1-back.x*len*.02;py=wrist.y+f.y*len*.07+xy*len*.1-back.y*len*.02;pz=wrist.z+f.z*len*.07+xz*len*.1-back.z*len*.02;
-            dx0=f.x*.8+xx*.55-back.x*.12;dy0=f.y*.8+xy*.55-back.y*.12;dz0=f.z*.8+xz*.55-back.z*.12;
+            // out of the side of the palm near the wrist, through the ball of the thumb, lying a little before the
+            // palm; stretched out flat (bent back) it comes up level with the palm, as a hand laid flat on a table
+            // has its thumb beside it, not under it
+            double flat=thumbFlat(p.curl()[4]),sink=len*(.02-.035*flat),dip=.12*(1-flat);
+            px=wrist.x+f.x*len*.07+xx*len*.1-back.x*sink;py=wrist.y+f.y*len*.07+xy*len*.1-back.y*sink;pz=wrist.z+f.z*len*.07+xz*len*.1-back.z*sink;
+            dx0=f.x*.8+xx*.55-back.x*dip;dy0=f.y*.8+xy*.55-back.y*dip;dz0=f.z*.8+xz*.55-back.z*dip;
             length=len*.5;thick=len*.038;
         } else {
             // side by side, touching at their roots, along an arched row of knuckles

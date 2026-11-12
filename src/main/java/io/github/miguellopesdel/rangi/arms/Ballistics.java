@@ -42,6 +42,16 @@ public final class Ballistics {
     static final double BREAK = 0.9e6;
     /** How wide a crater opens for the energy it is opened with (its radius goes as the cube root of it). */
     static final double CRATER = 0.0194;
+    /**
+     * How many times its own mass of what it goes through a thrown thing pushes aside before it is worn away
+     * (a thing driven through ground is spent, as it goes, by about as much of it as it moves: these arms
+     * drive it some times further than that).
+     */
+    static final double ERODE = 6;
+    /** What is left of it (of what it was thrown with) when it is all spent, and stops, bursting. */
+    static final double SPENT = 0.05;
+    /** The share of what it spends breaking its way that stays about it as heat and shock, to burst where it stops. */
+    static final double SHOCK = 0.5;
 
     private Ballistics() {
     }
@@ -137,7 +147,14 @@ public final class Ballistics {
     /** Something in flight: where its middle is, how fast it goes (blocks a tick), how heavy and how big it is. */
     public static final class Body {
         public Vec3 pos, velocity;
-        public final double mass, radius, area;
+        /** How heavy and big it is now (worn away as it goes through things), and how heavy it was thrown. */
+        public double mass, radius, area;
+        public final double start;
+        /**
+         * Energy it has given to what it went through lately (what it wore away, and some of what breaking its
+         * way cost): it bursts with it too where it stops; it fades the further back along its way it was.
+         */
+        public double shock;
         /** What it has already broken, and what lives it has already struck, on its way. */
         final LongOpenHashSet broken = new LongOpenHashSet();
         final Set<Entity> struck = new HashSet<>();
@@ -148,8 +165,22 @@ public final class Ballistics {
             this.pos = pos;
             this.velocity = velocity;
             this.mass = mass;
+            this.start = mass;
             this.radius = radius;
             this.area = Math.PI * radius * radius;
+        }
+
+        /** What it strikes with where it stops: what it still has, and what it gave to the ground lately. */
+        public double impact() {
+            return energy() + shock;
+        }
+
+        /** Worn away by so much (kg): smaller as it is lighter (its size as the cube root of its mass). */
+        void wear(double lost) {
+            double was = mass;
+            mass = Math.max(1, mass - lost);
+            radius *= Math.cbrt(mass / was);
+            area = Math.PI * radius * radius;
         }
 
         /** Its energy of motion (J). */
@@ -202,13 +233,22 @@ public final class Ballistics {
             for (int k = 0; k < pieces; k++) {
                 Vec3 next = body.pos.add(bit);
                 BlockPos centre = BlockPos.containing(next);
-                if (!level.isLoaded(centre) || level.isOutsideBuildHeight(centre)) {
+                // above or below the world there is nothing to break: it flies on (thrown into the sky, it
+                // comes down again; fallen out of the world, it is gone)
+                if (level.isOutsideBuildHeight(centre)) {
+                    body.travelled += bit.length();
+                    body.pos = next;
+                    continue;
+                }
+                // over land not loaded, what it would go into cannot be known: it stops there
+                if (!level.isLoaded(centre)) {
                     out.stopped = body.pos;
                     return out;
                 }
-                // what it would go into, there: all of it broken, or it stops
+                // what it would go into, there: broken as far as it has the energy for, front first
                 List<BlockPos> inWay = new ArrayList<>();
                 List<BlockState> states = new ArrayList<>();
+                List<Double> costs = new ArrayList<>();
                 double cost = 0, r = body.radius;
                 int reach = (int) Math.ceil(r);
                 for (int dx = -reach; dx <= reach && cost < Double.POSITIVE_INFINITY; dx++)
@@ -224,21 +264,57 @@ public final class Ballistics {
                             double c = resistance(level, player, p, s);
                             if (c == 0) continue;
                             cost += c;
-                            if (cost == Double.POSITIVE_INFINITY) break;
                             inWay.add(p);
                             states.add(s);
+                            costs.add(c);
                         }
+                // (what it gave the ground further back fades: it bursts with what it gave near where it stops)
+                body.shock *= Math.exp(-bit.length() / (6 * Math.max(0.5, body.radius)));
                 double energy = body.energy();
-                if (cost >= energy) { // it has not the energy to break through: it stops here
+                if (cost >= energy) {
+                    // it has not the energy to break through all of it: what is nearest its front, as far as it
+                    // has the energy for, and it stops there
+                    Integer[] order = new Integer[inWay.size()];
+                    for (int i = 0; i < order.length; i++) order[i] = i;
+                    Vec3 way = body.velocity.lengthSqr() > 1e-12 ? body.velocity.normalize() : new Vec3(0, -1, 0);
+                    final Vec3 here = body.pos;
+                    java.util.Arrays.sort(order, java.util.Comparator.comparingDouble(i -> Vec3.atCenterOf(inWay.get(i)).subtract(here).dot(way)));
+                    double paid = 0;
+                    for (int i : order) {
+                        double c = costs.get(i);
+                        if (paid + c >= energy) break;
+                        paid += c;
+                        if (batch.remove(inWay.get(i), states.get(i))) out.broke.add(states.get(i));
+                        body.broken.add(inWay.get(i).asLong());
+                    }
+                    body.shock += SHOCK * paid;
+                    if (paid > 0) body.energy(energy - paid, body.velocity);
                     out.stopped = body.pos;
                     return out;
                 }
+                double worn = 0;
                 for (int i = 0; i < inWay.size(); i++) {
                     BlockPos p = inWay.get(i);
                     if (batch.remove(p, states.get(i))) out.broke.add(states.get(i));
                     body.broken.add(p.asLong());
+                    worn += density(states.get(i)) * 1000 / ERODE;
                 }
-                if (cost > 0) body.energy(energy - cost, body.velocity);
+                if (cost > 0) {
+                    // what breaking its way cost, taken from it (and some of it left in the ground about it);
+                    // and it is worn away by what it pushed aside: what was worn off, at the speed it had, goes
+                    // into the ground about it too
+                    double left = energy - cost, speed2 = 2 * left / body.mass;
+                    double lost = Math.min(worn, body.mass - 1);
+                    body.shock += SHOCK * cost + 0.5 * lost * speed2;
+                    body.wear(lost);
+                    body.energy(0.5 * body.mass * speed2, body.velocity);
+                    // all worn away: it is spent, and bursts here with what it gave
+                    if (body.mass <= body.start * SPENT) {
+                        body.pos = next;
+                        out.stopped = body.pos;
+                        return out;
+                    }
+                }
                 // what lives in its way: struck, and given its share of its momentum
                 AABB around = new AABB(next, next).inflate(r + 0.3);
                 for (Entity e : about) {

@@ -62,7 +62,7 @@ public final class Firmament {
     private static final int STORM_RADIUS = 32, STORM_MAX = 16;
     private static final int METEOR_COUNT = 7, METEOR_SPREAD = 60, METEOR_TRAVEL = 50;
     /** The giant: a crater nearly a kilometre across, from a rock hundreds of blocks wide. */
-    private static final int GIANT_CRATER = 480, GIANT_TRAVEL = 150;
+    private static final int GIANT_CRATER = 1600, GIANT_TRAVEL = 150;
     private static final float GIANT_ROCK = 220.0F;
     private static final int TIME_SWEEP = 80;
     private static final int PALETTES = 4;

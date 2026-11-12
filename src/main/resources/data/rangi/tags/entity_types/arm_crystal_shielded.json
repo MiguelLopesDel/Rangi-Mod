@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "draconicevolution:draconic_guardian",
+      "required": false
+    }
+  ]
+}

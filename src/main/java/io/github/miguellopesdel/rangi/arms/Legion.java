@@ -79,7 +79,7 @@ import java.util.function.BooleanSupplier;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class Legion {
     /** What the legion is bid to do, in the order the bidding goes round. */
-    public enum Behavior { ATTACK, GUARD, BARRIER, RAVAGE, STILL, HUNT_ALL, CLOSED }
+    public enum Behavior { ATTACK, GUARD, BARRIER, RAVAGE, STILL, HUNT_ALL, CLOSED, REARGUARD, BEATDOWN }
 
     /** Whether the legion stands closed round its owner: the open dome (BARRIER) or the shut one (CLOSED). */
     static boolean domed(Host host) {
@@ -88,7 +88,23 @@ public final class Legion {
 
     /** Whether the legion hunts as it is bidden: creatures (ATTACK), or anyone at all, players too (HUNT_ALL). */
     static boolean hunting(Host host) {
-        return host.behavior == Behavior.ATTACK || host.behavior == Behavior.HUNT_ALL;
+        return host.behavior == Behavior.ATTACK || host.behavior == Behavior.HUNT_ALL || host.behavior == Behavior.REARGUARD;
+    }
+
+    /** Keeping their owner's back: how far about them they fight, and how near before them still counts. */
+    static final double REAR = 18, REAR_NEAR = 7;
+
+    /**
+     * Whether a creature is one the arms keeping their owner's back go for: something hostile (or set on them)
+     * near, behind them or close to them at all; never one far off, nor anything that leaves them alone.
+     */
+    static boolean atTheirBack(ServerPlayer player, LivingEntity e) {
+        double d = e.distanceTo(player);
+        if (d > REAR) return false;
+        boolean hostile = e instanceof net.minecraft.world.entity.monster.Enemy || e instanceof net.minecraft.world.entity.Mob m && m.getTarget() == player;
+        if (!hostile) return false;
+        Vec3 look = player.getLookAngle().multiply(1, 0, 1), to = e.position().subtract(player.position()).multiply(1, 0, 1);
+        return d <= REAR_NEAR || look.lengthSqr() < 1e-6 || to.normalize().dot(look.normalize()) < 0.2;
     }
 
     /** Whether its hunting takes players too. */
@@ -147,7 +163,7 @@ public final class Legion {
     }
 
     /** How an arm's hand is: open, reaching, holding something, or clenched. */
-    public enum Grip { OPEN, REACH, HOLD, FIST, SHELL, SEAL }
+    public enum Grip { OPEN, REACH, HOLD, FIST, SHELL, SEAL, POINT }
 
     public static final int COUNT = 120;
     /** Floats per arm in a snapshot: its root, its hand, its grip, and where what it holds is drawn. */
@@ -301,6 +317,13 @@ public final class Legion {
         long guardUntil;
         boolean risenToGuard;
         Behavior before = Behavior.ATTACK;
+        /** Beating one creature down, all of them at it: which (by id; -1 none), and whether they rose for that alone. */
+        int focus = -1;
+        boolean risenToBeat;
+        /** What the blows on it have come to since they last told (told all together, now and then: see beatDown). */
+        float beatPool;
+        /** The things shielding a creature near, standing (by id): gone for first, while any stands. */
+        List<Integer> crystals = new ArrayList<>();
 
         Host(ServerPlayer player) {
             owner = player.getUUID();
@@ -436,6 +459,8 @@ public final class Legion {
     /** Whatever the arms hold, they let go of (pieces of the world fall where they are, in a hand or in the air). */
     private static void letGo(ServerLevel level, Host host) {
         host.cuts.clear();
+        // (one held up to be beaten is let down)
+        for (Arm arm : host.arms) if (arm.held != null) arm.held.fallDistance = 0;
         for (Fight f : host.fights.values()) end(f);
         host.fights.clear();
         for (Flight f : host.flights) {
@@ -616,8 +641,23 @@ public final class Legion {
                 }
                 arm.shell = shell;
             }
+            if (now % 20 == 0) {
+                host.crystals = new ArrayList<>();
+                if (hunting(host) && host.behavior != Behavior.REARGUARD || host.behavior == Behavior.BEATDOWN)
+                    for (Entity c : ArmTargets.crystalsAbout(level, player.position())) host.crystals.add(c.getId());
+            }
             if (huntingOn) command(level, player, host, now);
             else if (domed) keepOff(level, player, host, now);
+            if (host.behavior == Behavior.BEATDOWN && !(level.getEntity(host.focus) instanceof LivingEntity foe && foe.isAlive())) {
+                // beaten down (or gone): back to waiting, or away if they rose for it alone
+                player.displayClientMessage(Component.translatable("rangi.legion.beaten").withStyle(ChatFormatting.DARK_PURPLE), true);
+                host.focus = -1;
+                if (host.risenToBeat) {
+                    dismiss(player);
+                    return;
+                }
+                obey(player, host, Behavior.STILL);
+            }
             // the world's blocks, looked up once a tick for whoever fits itself to them
             Contact.Solid[] world = new Contact.Solid[1];
             for (Arm arm : host.arms) {
@@ -625,7 +665,8 @@ public final class Legion {
                 arm.root = place(player, arm.index);
                 arm.lastTip = arm.tip;
                 switch (host.behavior) {
-                    case ATTACK, HUNT_ALL -> attack(level, player, host, arm, now);
+                    case ATTACK, HUNT_ALL, REARGUARD -> attack(level, player, host, arm, now);
+                    case BEATDOWN -> beat(level, player, host, arm, now);
                     case GUARD -> guard(level, player, host, arm, now);
                     case BARRIER, CLOSED -> {
                         if (arm.shell) barrier(level, player, host, arm, now, world);
@@ -641,6 +682,7 @@ public final class Legion {
                 move(arm);
                 if (arm.held != null) hold(arm);
             }
+            tellBlows(player, host, now);
             if (host.behavior == Behavior.RAVAGE || hunting(host) || domed) fly(level, host);
             if (!host.cuts.isEmpty()) excavate(level, host, batch, budget, player.position(), deadline);
             double grown = grown(host, now);
@@ -861,7 +903,10 @@ public final class Legion {
             Fight f = it.next();
             Entity foe = level.getEntity(f.target);
             boolean ours = taken(host, foe);
-            if (!(foe instanceof LivingEntity l) || !l.isAlive() || (!ours && foe.distanceTo(player) > HUNT * 1.5)) {
+            // (keeping their owner's back, nothing is chased off out of reach of it)
+            double far = host.behavior == Behavior.REARGUARD ? REAR + 6 : HUNT * 1.5;
+            if (!(foe instanceof LivingEntity l) || !l.isAlive() || (!ours && foe.distanceTo(player) > far)
+                    || ArmTargets.shielded(foe) && !host.crystals.isEmpty()) {
                 end(f);
                 it.remove();
             }
@@ -886,7 +931,11 @@ public final class Legion {
      * toughest first (those that would rather be about on their own to the fights with fewest).
      */
     private static void assign(ServerLevel level, ServerPlayer player, Host host, long now) {
-        assignTo(level, player, host, now, level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(HUNT), e -> isPrey(player, e, huntsPlayers(host))));
+        boolean rear = host.behavior == Behavior.REARGUARD;
+        assignTo(level, player, host, now, level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(rear ? REAR : HUNT),
+                e -> isPrey(player, e, huntsPlayers(host)) && (!rear || atTheirBack(player, e))
+                        // (what stands shielded is left alone while what shields it stands: they go for that)
+                        && !(ArmTargets.shielded(e) && !host.crystals.isEmpty())));
     }
 
     /** The same, for these foes only. */
@@ -1355,10 +1404,201 @@ public final class Legion {
         host.impactSerial++;
     }
 
+    // ------------------------------------------------------------------ all of them on one
+
+    /** How long one of them takes over a blow (drawn back, struck, drawn off again), in ticks. */
+    private static final int BLOW = 26;
+
+    /** What the arms do to the one they beat, each its own way by turns. */
+    enum Blow { PUNCH, HAMMER, SLAP, UPPERCUT, CHOP }
+
+    /**
+     * Every arm on one creature (the one their owner's hand holds, else the one they look at): one of them
+     * holding it up before their owner (unless their hand already does), the rest all round it, each drawing
+     * back and striking by turns, its own kind of blow (a punch, a hammer-fist down on it, a slap across it,
+     * an uppercut, a chop): each blow a share of all the life it has, so the strongest and the quickest
+     * to heal go down too, in a few seconds. V again (or once it is down) and they are done.
+     */
+    public static void beatDown(ServerPlayer player) {
+        Host host = HOSTS.get(player.getUUID());
+        if (host != null && host.behavior == Behavior.BEATDOWN) {
+            dismiss(player);
+            return;
+        }
+        Entity held = Grasp.held(player);
+        LivingEntity foe = held instanceof LivingEntity l && l.isAlive() ? l : Grasp.sought(player);
+        if (foe == null) {
+            player.displayClientMessage(Component.translatable("rangi.grasp.nothing").withStyle(ChatFormatting.GRAY), true);
+            return;
+        }
+        if (host == null) {
+            toggle(player);
+            host = HOSTS.get(player.getUUID());
+            if (host == null) return;
+            host.risenToBeat = true;
+        }
+        host.focus = foe.getId();
+        obey(player, host, Behavior.BEATDOWN);
+        player.serverLevel().playSound(null, foe.blockPosition(), SoundEvents.WARDEN_ROAR, SoundSource.PLAYERS, 1.2F, 1.2F);
+    }
+
+    /** The arms rise to keep their owner's back (or, risen to it, sink away; risen otherwise, they turn to it). */
+    public static void keepBack(ServerPlayer player) {
+        Host host = HOSTS.get(player.getUUID());
+        if (host != null && host.behavior == Behavior.REARGUARD) {
+            dismiss(player);
+            return;
+        }
+        if (host == null) {
+            toggle(player);
+            host = HOSTS.get(player.getUUID());
+            if (host == null) return;
+        }
+        obey(player, host, Behavior.REARGUARD);
+    }
+
+    private static void beat(ServerLevel level, ServerPlayer player, Host host, Arm arm, long now) {
+        if (!(level.getEntity(host.focus) instanceof LivingEntity foe) || !foe.isAlive()) {
+            arm.held = null;
+            arm.grip = Grip.OPEN;
+            arm.goal = rest(player, arm, now, 0.8);
+            return;
+        }
+        // shielded while what shields it stands: that first, all of them
+        if (ArmTargets.shielded(foe) && !host.crystals.isEmpty()) {
+            arm.held = null;
+            if (!crystalArm(level, player, host, arm, now)) arm.goal = rest(player, arm, now, 0.8);
+            return;
+        }
+        boolean ownHand = Grasp.holds(player, foe);
+        // one of them holds it up before their owner (as the hand would), for the rest to beat
+        if (arm.index == 0 && !ownHand) {
+            arm.grip = Grip.HOLD;
+            Vec3 up = player.getEyePosition().add(player.getLookAngle().multiply(1, 0, 1).normalize().scale(9 + foe.getBbWidth())).add(0, 2 + foe.getBbHeight() * 0.5, 0);
+            arm.goal = up;
+            if (arm.held != foe && arm.tip.distanceTo(foe.getBoundingBox().getCenter()) < 2.5 + foe.getBbWidth()) arm.held = foe;
+            if (arm.held != foe) {
+                arm.grip = Grip.REACH;
+                arm.goal = foe.getBoundingBox().getCenter();
+            }
+            return;
+        }
+        if (arm.held != null) arm.held = null;
+        Vec3 c = foe.getBoundingBox().getCenter();
+        double size = Math.max(foe.getBbWidth(), foe.getBbHeight());
+        double r = size * 0.5 + 4.5 + (arm.index % 5) * 0.7;
+        Blow blow = Blow.values()[arm.index % Blow.values().length];
+        // where it strikes from: all round it (a slow turning ball of them), each blow from its own side
+        double y = switch (blow) {
+            case HAMMER -> 0.75 + 0.2 * frac(arm.index * 0.37);
+            case UPPERCUT -> -0.6 + 0.2 * frac(arm.index * 0.37);
+            case SLAP -> 0.05;
+            case CHOP -> 0.5;
+            default -> 0.9 - 1.3 * frac(arm.index * 0.618);
+        };
+        double theta = arm.index * 2.39996 + now * 0.012, ring = Math.sqrt(Math.max(0, 1 - y * y));
+        Vec3 dir = new Vec3(ring * Math.cos(theta), y, ring * Math.sin(theta));
+        int cycle = (int) ((now + arm.index * 7L) / BLOW), in = (int) ((now + arm.index * 7L) % BLOW);
+        if (in < 10) {
+            // drawn back, the slap from off to one side
+            Vec3 from = blow == Blow.SLAP ? turnY(dir, 0.9) : dir;
+            arm.goal = c.add(from.scale(r + 2.5));
+            arm.grip = blow == Blow.SLAP || blow == Blow.CHOP ? Grip.OPEN : Grip.FIST;
+        } else if (in < 14) {
+            // struck: on it, hard (a slap swept across it)
+            Vec3 at = blow == Blow.SLAP ? turnY(dir, -0.6) : dir;
+            arm.goal = c.add(at.scale(size * 0.45 + 0.2));
+            arm.grip = blow == Blow.SLAP || blow == Blow.CHOP ? Grip.REACH : Grip.FIST;
+            if (arm.timer != cycle && arm.tip.distanceTo(c) < size * 0.5 + 2.2) {
+                arm.timer = cycle;
+                landBlow(level, player, host, foe, blow, arm.tip, now);
+            }
+        } else {
+            arm.goal = c.add(dir.scale(r));
+            arm.grip = Grip.OPEN;
+        }
+    }
+
+    /** One blow landing on what they beat: a share of all its life, the blow seen and (now and then) heard. */
+    private static void landBlow(ServerLevel level, ServerPlayer player, Host host, LivingEntity foe, Blow blow, Vec3 at, long now) {
+        // (told all together every few ticks: a creature that turns aside blows coming too fast on one another
+        // still feels them all, and nothing is told a hundred times a tick)
+        host.beatPool += Math.max(4.0F, foe.getMaxHealth() * 0.004F);
+        // (held where it is: blows from all round do not knock it away)
+        foe.setDeltaMovement(Vec3.ZERO);
+        foe.hurtMarked = true;
+        level.sendParticles(ParticleTypes.CRIT, at.x, at.y, at.z, 3, 0.2, 0.2, 0.2, 0.3);
+        if (level.random.nextInt(3) == 0) {
+            var sound = switch (blow) {
+                case SLAP -> SoundEvents.PLAYER_ATTACK_SWEEP;
+                case HAMMER -> SoundEvents.PLAYER_ATTACK_CRIT;
+                case CHOP -> SoundEvents.PLAYER_ATTACK_STRONG;
+                default -> SoundEvents.PLAYER_ATTACK_KNOCKBACK;
+            };
+            level.playSound(null, BlockPos.containing(at), sound, SoundSource.PLAYERS, 1.0F, 0.6F + level.random.nextFloat() * 0.5F);
+        }
+        if (now % 8 == 0 && host.impactAt.distanceToSqr(at) >= 0) {
+            host.impactAt = foe.position();
+            host.impactPower = 0.35F;
+            host.impactSerial++;
+        }
+    }
+
+    /** The blows on what they beat, told all at once, every few ticks. */
+    private static void tellBlows(ServerPlayer player, Host host, long now) {
+        if (host.behavior != Behavior.BEATDOWN || host.beatPool <= 0 || now % 5 != 0) return;
+        if (player.serverLevel().getEntity(host.focus) instanceof LivingEntity foe && foe.isAlive()) {
+            foe.invulnerableTime = 0;
+            ArmLoot.hurt(player, foe, host.beatPool);
+        }
+        host.beatPool = 0;
+    }
+
+    /**
+     * An arm going for one of the things that shield a creature near (each arm its own, by turns): drawn back,
+     * struck, drawn off, from its own side of it; each blow strikes it as it is (see ArmTargets). False if there
+     * is none for it.
+     */
+    private static boolean crystalArm(ServerLevel level, ServerPlayer player, Host host, Arm arm, long now) {
+        if (host.crystals.isEmpty()) return false;
+        Entity crystal = level.getEntity(host.crystals.get(arm.index % host.crystals.size()));
+        if (crystal == null || !crystal.isAlive() || crystal.isRemoved()) return false;
+        Vec3 c = crystal.getBoundingBox().getCenter();
+        double size = Math.max(crystal.getBbWidth(), crystal.getBbHeight());
+        double y = 0.9 - 1.6 * frac(arm.index * 0.618), ring = Math.sqrt(Math.max(0, 1 - y * y)), theta = arm.index * 2.39996;
+        Vec3 dir = new Vec3(ring * Math.cos(theta), y, ring * Math.sin(theta));
+        int cycle = (int) ((now + arm.index * 5L) / 20), in = (int) ((now + arm.index * 5L) % 20);
+        if (in < 8) {
+            arm.goal = c.add(dir.scale(size * 0.5 + 5));
+            arm.grip = Grip.FIST;
+        } else if (in < 12) {
+            arm.goal = c.add(dir.scale(size * 0.5 + 0.2));
+            arm.grip = Grip.FIST;
+            if (arm.timer != cycle && arm.tip.distanceTo(c) < size * 0.5 + 2.2) {
+                arm.timer = cycle;
+                ArmTargets.strikeCrystal(player, crystal, 300.0F);
+                level.sendParticles(ParticleTypes.CRIT, arm.tip.x, arm.tip.y, arm.tip.z, 6, 0.3, 0.3, 0.3, 0.4);
+                if (level.random.nextInt(3) == 0)
+                    level.playSound(null, crystal.blockPosition(), SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 1.4F, 0.6F);
+            }
+        } else {
+            arm.goal = c.add(dir.scale(size * 0.5 + 4));
+            arm.grip = Grip.OPEN;
+        }
+        return true;
+    }
+
+    private static Vec3 turnY(Vec3 v, double a) {
+        double c = Math.cos(a), s = Math.sin(a);
+        return new Vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+    }
+
     /** An arm on its own against one foe: seizes it, crushes it high up, then hurls it away or beats it into the ground. */
     private static void attack(ServerLevel level, ServerPlayer player, Host host, Arm arm, long now) {
         // keeping foes off their owner comes before hunting: the swelling ball, or going for one coming at them
         if (Screen.arm(level, player, host, arm, now)) return;
+        // whatever shields a creature near: the arms with nothing else to do go for that first
+        if (arm.duty == Duty.NONE && arm.task == 0 && crystalArm(level, player, host, arm, now)) return;
         if (arm.duty == Duty.HOLD || arm.duty == Duty.STRIKE || arm.duty == Duty.CATCH) {
             // a crew's arm: its fight moves it
             if (arm.duty == Duty.CATCH) {

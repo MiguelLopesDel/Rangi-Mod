@@ -806,5 +806,15 @@
   "rangi.legion.guard.desc": "The hands follow whatever moves near, and strike any hostile that comes close.",
   "rangi.legion.barrier.desc": "The hands close over you in a dome: nothing shot gets through, and whoever walks in is pushed out.",
   "rangi.legion.ravage.desc": "Some arms tear through the ground, some wrench pieces of the world up and smash them down, some hurl them.",
-  "rangi.legion.still.desc": "They stand behind you, swaying."
+  "rangi.legion.still.desc": "They stand behind you, swaying.",
+  "rangi.arms.9": "Rearguard",
+  "rangi.arms.9.desc": "V: the 120 arms rise and keep your back: they defeat the enemies near you, those behind first, without hunting or chasing what moves away. V again: they sink away.",
+  "rangi.arms.10": "Beatdown",
+  "rangi.arms.10.desc": "V: every arm goes for one creature (the one your hand holds, or the one you look at): one holds it before you and the rest strike by turns, each with its own blow (punch, hammer-fist, slap, uppercut, chop). Each blow takes a share of its whole life, so even the strongest and the quickest to heal go down in seconds. V again: they stop.",
+  "rangi.legion.rearguard": "Keep my back",
+  "rangi.legion.rearguard.desc": "They defeat the enemies near you, those behind first, without hunting or chasing far.",
+  "rangi.legion.beatdown": "Beat down",
+  "rangi.legion.beatdown.desc": "All of them on one creature: one holds it, the rest strike, each its own way.",
+  "rangi.legion.beaten": "Beaten down.",
+  "death.attack.rangi.arm_blow": "%1$s was beaten down by the shadow arms"
 }

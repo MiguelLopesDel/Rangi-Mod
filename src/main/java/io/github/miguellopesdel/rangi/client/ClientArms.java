@@ -353,10 +353,19 @@ public final class ClientArms {
                 case 1 -> index == 0 || index == 3; // both chest hands
                 default -> index == 5;              // the right shoulder
             };
-            double ext = 0;
-            if (striking) ext = state.mode() == 0 ? Math.sin(Math.PI * t) : Math.min(1, envelope * 1.8);
-            ext = ease(Mth.clamp(ext, 0, 1));
-            if (ext < 0.02) continue;
+            double ext = 0, drawn = 0;
+            if (striking && state.mode() == 0) {
+                // a fist: drawn back a moment, let fly (out the whole way in two ticks, snapping out), held out
+                // as it strikes, then brought back
+                if (age < 2) drawn = Math.sin(Math.PI * 0.5 * age / 2);
+                else if (age < 4) ext = 1 - Math.pow(1 - (age - 2) / 2, 3);
+                else if (age < 6) ext = 1;
+                else ext = 1 - ease(Mth.clamp((age - 6) / 4, 0, 1));
+            } else {
+                if (striking) ext = Math.min(1, envelope * 1.8);
+                ext = ease(Mth.clamp(ext, 0, 1));
+            }
+            if (ext < 0.02 && drawn < 0.02) continue;
             double phase = index * 1.7;
             Touch now = wander(arm, clock, phase);
             Vec3 wristRest = local(feet, right, fwd, tall, now.wrist());
@@ -365,7 +374,8 @@ public final class ClientArms {
             Vec3 root = local(feet, right, fwd, tall, arm.root());
             Vec3 strike = state.mode() == 0 ? shape.forward() : shape.direction(-shape.halfAngle() + 2 * shape.halfAngle() * t);
             Vec3 target = shape.origin().add(strike.scale(shape.reach()));
-            Vec3 wrist = wristRest.lerp(target, ext);
+            // (drawn back first: the hand pulled in behind the shoulder, clenched)
+            Vec3 wrist = wristRest.lerp(target, ext).subtract(strike.scale(0.35 * drawn)).add(0, 0.08 * drawn, 0);
             Vec3 hand = handRest.lerp(strike, ext).normalize();
             Vec3 back = backRest.lerp(state.mode() == 2 ? shape.normal() : shape.normal().scale(-1), ext);
             back = back.subtract(hand.scale(back.dot(hand)));
@@ -374,7 +384,9 @@ public final class ClientArms {
             double grow = 1 + ext * (state.mode() == 2 ? 28 : state.mode() == 1 ? 6 : 7);
             double curl = now.curl();
             double spread = 0.1 + 0.04 * Math.sin(clock * 0.05 + phase * 0.7);
-            if (striking && ext > 0.35) {
+            // (a fist at the end of its reach, as it strikes, a little bigger still: the blow landing)
+            if (striking && state.mode() == 0 && age >= 4 && age < 6) grow *= 1 + 0.18 * Math.sin(Math.PI * (age - 4) / 2);
+            if (striking && (ext > 0.35 || drawn > 0.3)) {
                 if (state.mode() == 0) { curl = 1.25; spread = 0.0; }      // a fist
                 else if (state.mode() == 2) { curl = 0.03; spread = 0.0; } // a blade of a hand
                 else { curl = 0.15; spread = 0.16; }                        // a raking hand

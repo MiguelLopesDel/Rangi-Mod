@@ -16,8 +16,13 @@ public record ArmShape(Vec3 origin, Vec3 forward, Vec3 right, Vec3 normal, int m
     public double reach() { return mode == 2 ? 160 : 48; }
     public double halfHeight() { return mode == 2 ? 4 : 2; }
     public double halfAngle() { return Math.toRadians(mode == 2 ? 80 : 65); }
-    public int duration() { return mode == 0 ? 14 : mode == 1 ? 24 : 40; }
+    public int duration() { return mode == 0 ? 10 : mode == 1 ? 24 : 40; }
+    /** Ticks before the swing reaches out at all (a fist is drawn back for a moment, then let fly). */
+    public int windUp() { return mode == 0 ? 2 : 4; }
     public float damage() { return mode == 2 ? 600 : mode == 1 ? 100 : 160; }
+
+    /** What it does to something so strong: at least its own, or (a fist) a fifth of all the life it has, if that is more. */
+    public float damage(float maxHealth) { return mode == 0 ? Math.max(damage(), maxHealth * 0.2F) : damage(); }
 
     public Vec3 direction(double angle) {
         return forward.scale(Math.cos(angle)).add(right.scale(Math.sin(angle)));

@@ -295,7 +295,18 @@ public final class Parry {
         if (p instanceof AbstractHurtingProjectile) p.discard();
         else p.setDeltaMovement(p.getDeltaMovement().scale(-0.15).add(0, 0.1, 0));
         struck(level, g);
+        // thrown at them by what their own hand holds: now and then the hand shakes it senseless for it
+        Entity thrower = p.getOwner();
+        if (thrower instanceof net.minecraft.world.entity.LivingEntity held && Grasp.holds(player, held) && level.random.nextFloat() < DAZE_CHANCE
+                && Grasp.shake(player, held)) {
+            Stun.daze(held, DAZE_TICKS);
+            level.playSound(null, held.blockPosition(), SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 1.2F, 1.4F);
+        }
     }
+
+    /** How likely what one's own hand holds is shaken senseless for throwing something at one; and for how long. */
+    static final float DAZE_CHANCE = 0.07F;
+    static final int DAZE_TICKS = 20 * 40;
 
     /** The sight and sound of a blow taken on the palm. */
     static void struck(ServerLevel level, Guard g) {

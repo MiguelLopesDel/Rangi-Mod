@@ -172,7 +172,7 @@ public final class ClientLegion {
                 if (HELD.containsKey(key)) hands.put(key, at(anchorA, a.arms(), i * S + 7).lerp(at(anchorB, b.arms(), i * S + 7), t));
                 if(ordinary&&!visibility.visible(rx,ry,rz,tx,ty,tz,1+(GIANT-1)*grow,grow))continue;
                 Vec3 root=new Vec3(rx,ry,rz),tip=new Vec3(tx,ty,tz);
-                Legion.Grip grip=switch((int)b.arms()[i*S+6]) {case 1->Legion.Grip.REACH;case 2->Legion.Grip.HOLD;case 3->Legion.Grip.FIST;case 4->Legion.Grip.SHELL;case 5->Legion.Grip.SEAL;default->Legion.Grip.OPEN;};
+                Legion.Grip grip=switch((int)b.arms()[i*S+6]) {case 1->Legion.Grip.REACH;case 2->Legion.Grip.HOLD;case 3->Legion.Grip.FIST;case 4->Legion.Grip.SHELL;case 5->Legion.Grip.SEAL;case 6->Legion.Grip.POINT;default->Legion.Grip.OPEN;};
                 // Include the arch, fitted hand and haze, including oversized captives.
                 double margin = captive == null ? 12 : Math.max(12, GripShape.radius(captive.getBbWidth(), captive.getBbHeight()) * 3);
                 if (!ordinary&&!mc.levelRenderer.getFrustum().isVisible(new AABB(root, tip).inflate(margin))) continue;
@@ -180,7 +180,9 @@ public final class ClientLegion {
                 // (but the prospecting hand, which goes into the ground after what it seeks)
                 // a parrying hand is as big as the blow it takes (told where a held thing would be)
                 boolean parrying = e.getKey() <= -2_000_000 && e.getKey() > -3_000_000;
-                sized = parrying ? b.arms()[i * S + 7] / 0.3 : Double.NaN;
+                // (and a hand come to play with what the single hand holds, as big as it is told)
+                boolean single = e.getKey() < 0 && e.getKey() > -1_000_000;
+                sized = parrying ? b.arms()[i * S + 7] / 0.3 : single && b.arms()[i * S + 7] > 0 ? b.arms()[i * S + 7] / 0.3 : Double.NaN;
                 try {
                     arm(frame, root, tip, grip, grow, clock, i, cam, captive, shell, e.getKey() < 0 && e.getKey() > -2_500_000 ? solid() : null);
                 } finally {
@@ -261,8 +263,8 @@ public final class ClientLegion {
      * its body as it is drawn, closes with it.
      */
     private static void squeezed(Entity entity, PoseStack pose, LegionPacket a, LegionPacket b, float t) {
-        if (b.arms().length != S + 1 || a.arms().length != S + 1) return;
-        float q = a.arms()[S] + (b.arms()[S] - a.arms()[S]) * t;
+        if (b.arms().length % S != 1 || a.arms().length % S != 1) return;
+        float q = a.arms()[a.arms().length - 1] + (b.arms()[b.arms().length - 1] - a.arms()[a.arms().length - 1]) * t;
         if (q <= 0.001F) return;
         float waist = entity.getBbHeight() * 0.5F;
         pose.translate(0, waist, 0);
@@ -345,7 +347,18 @@ public final class ClientLegion {
             case REACH -> { curl = 0.1; spread = 0.2; }
             default -> { curl = 0.3 + 0.12 * Math.sin(clock * 0.05 + phase); spread = 0.12; }
         }
-        if (captive == null) ClientArms.hand(frame, tip, dir, back, i % 2 == 0 ? 1 : -1, 0.3 * scale, curl, spread, clock, phase, grow, root, cam);
+        if (captive == null && grip == Legion.Grip.POINT) {
+            // a finger raised and wagged (no, no): the hand upright, its palm away from where it came from, the
+            // forefinger straight up, the others closed, the thumb over them, turned this way and that
+            Vec3 away = new Vec3(tip.x - root.x, 0, tip.z - root.z);
+            away = away.lengthSqr() < 1e-6 ? new Vec3(1, 0, 0) : away.normalize();
+            double wag = Math.sin(clock * 0.75) * 0.45;
+            Vec3 up = new Vec3(0, 1, 0), side = up.cross(away).normalize();
+            Vec3 fwd = up.scale(Math.cos(wag)).add(side.scale(Math.sin(wag))).normalize();
+            Vec3 palmBack = away.scale(-1);
+            ClientArms.hand(frame, new io.github.miguellopesdel.rangi.arms.HandShape.Pose(tip, fwd, palmBack, i % 2 == 0 ? 1 : -1, 0.3 * scale,
+                    new double[]{-0.05, 1.35, 1.35, 1.35, 0.95}, 0), grow, root, cam);
+        } else if (captive == null) ClientArms.hand(frame, tip, dir, back, i % 2 == 0 ? 1 : -1, 0.3 * scale, curl, spread, clock, phase, grow, root, cam);
         // the tear in the air it comes out of
         if(keepClear!=null) frame.puffs.add(new ClientArms.Puff(root.subtract(cam), .12 * grow, (float) (0.18 * grow)));
     }

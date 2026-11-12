@@ -76,6 +76,9 @@ public final class Grasp {
     /** Blocks thrown into the air at once, all told (each is a thing to move and draw). */
     private static final int DEBRIS_MAX = 96;
 
+    /** Things a hand does with what it has held a long while, for fun. */
+    enum Play { NONE, CHIN, PAT, RUB, CATCH, TWIRL, SHAKE }
+
     private enum Task { REACH, HOLD, WIND, HURL, RAISE, SLAM, DRIVE, BEAT, CRUSH, CARRY, LOWER, GONE }
 
     private static final class Hand {
@@ -92,6 +95,17 @@ public final class Grasp {
         double floor;
         /** How tight the fist is on what it crushes (0 holding, 1 crushed flat), as the clients draw it. */
         double squeeze;
+        /** Held a long while, waiting: since when; what is being done with it for fun (and until when); when the next may be. */
+        long heldSince = -1;
+        Play play = Play.NONE;
+        long playFrom, playUntil, nextPlay;
+        /** Another hand come to play (to pet it, or to toss it back and forth): where it comes from and is, how big; 0 if none. */
+        Vec3 helperRoot = Vec3.ZERO, helperTip = Vec3.ZERO, helperGoal = Vec3.ZERO;
+        double helperLen;
+        Legion.Grip helperGrip = Legion.Grip.OPEN;
+        /** Which hand has it, tossed back and forth (0 this one, 1 the other, -1 in the air); where it is, if not in this hand. */
+        int holder;
+        Vec3 heldAt;
         /** How far out before its owner it holds what it took (the mouse wheel sends it out or brings it in). */
         double ahead = 7;
 
@@ -195,6 +209,8 @@ public final class Grasp {
 
     private static void perform(ServerPlayer player, Hand hand, Fate fate) {
         hand.fate = fate;
+        stopPlaying(hand);
+        hand.heldSince = -1;
         switch (fate) {
             case HURL -> { hand.task = Task.WIND; hand.timer = 7; }
             case SLAM -> { hand.task = Task.RAISE; hand.timer = 9; }
@@ -315,6 +331,7 @@ public final class Grasp {
                 case CARRY -> 2.6;
                 case LOWER -> 0.3; // set down gently
                 case HURL -> 5.0;
+                case HOLD -> hand.play == Play.TWIRL || hand.play == Play.SHAKE ? 3.0 : hand.play == Play.CATCH ? 2.4 : 1.4;
                 default -> hand.grip == Legion.Grip.REACH ? 2.6 : hand.grip == Legion.Grip.FIST ? 3.4 : 1.4;
             };
             Vec3 to = hand.goal.subtract(hand.tip);
@@ -322,7 +339,8 @@ public final class Grasp {
             hand.tip = d <= speed ? hand.goal : hand.tip.add(to.scale(speed / d));
             if (hand.held != null) {
                 Entity e = hand.held;
-                e.teleportTo(hand.tip.x, hand.tip.y - e.getBbHeight() * 0.5, hand.tip.z);
+                Vec3 at = hand.heldAt != null ? hand.heldAt : new Vec3(hand.tip.x, hand.tip.y - e.getBbHeight() * 0.5, hand.tip.z);
+                e.teleportTo(at.x, at.y, at.z);
                 e.setDeltaMovement(Vec3.ZERO);
                 e.fallDistance = 0;
                 e.hurtMarked = true;
@@ -352,10 +370,15 @@ public final class Grasp {
                     player.displayClientMessage(Component.translatable("rangi.grasp.held", name(hand.fate)).withStyle(ChatFormatting.DARK_PURPLE), true);
                 }
             }
-            case HOLD -> { // up before its owner, swaying a little, waiting to be told
+            case HOLD -> { // up before its owner, swaying a little, waiting to be told (and, held long, played with)
                 hand.grip = Legion.Grip.HOLD;
                 hand.goal = before(player, hand).add(0, Math.sin(now * 0.08) * 0.4, 0);
-                if (--hand.timer <= 0) fade(hand, now);
+                if (hand.heldSince < 0) {
+                    hand.heldSince = now;
+                    hand.nextPlay = now + 100;
+                }
+                play(level, player, hand, now);
+                // (held until it is told otherwise: never let go of by itself)
             }
             case WIND -> { // drawn far back over the shoulder
                 hand.goal = hand.root.add(0, 6, 0).subtract(player.getLookAngle().scale(5));
@@ -501,6 +524,191 @@ public final class Grasp {
             }
             default -> { }
         }
+    }
+
+    // ------------------------------------------------------------------ played with
+
+    /**
+     * What a hand does with something it has held a long while, now and then, for fun: another, smaller hand
+     * comes to scratch it under the chin, pat it on the head, or rub its head; held longer, a hand as big as
+     * this one comes and the two toss it back and forth between them, or this one swings it round and round
+     * over its owner's head. Over after a while, and not again for a while.
+     */
+    private static void play(ServerLevel level, ServerPlayer player, Hand hand, long now) {
+        Entity e = hand.held;
+        hand.heldAt = null;
+        hand.helperRoot = otherShoulder(player);
+        if (e == null) {
+            stopPlaying(hand);
+            return;
+        }
+        if (hand.play != Play.NONE && now >= hand.playUntil) stopPlaying(hand);
+        if (hand.play == Play.NONE) {
+            // the other hand going back where it came from, and gone
+            if (hand.helperLen > 0) {
+                hand.helperGoal = hand.helperRoot;
+                hand.helperGrip = Legion.Grip.OPEN;
+                if (hand.helperTip.distanceTo(hand.helperRoot) < 0.5) hand.helperLen = 0;
+            }
+            long held = now - hand.heldSince;
+            if (now < hand.nextPlay || held < 100 || level.random.nextInt(50) != 0) {
+                moveHelper(hand);
+                return;
+            }
+            Play next;
+            if (held > 300 && level.random.nextFloat() < 0.45F) next = level.random.nextBoolean() ? Play.CATCH : Play.TWIRL;
+            else next = new Play[]{Play.CHIN, Play.PAT, Play.RUB}[level.random.nextInt(3)];
+            start(hand, next, now, e);
+        }
+        Vec3 c = before(player, hand), look = flatLook(player), right = look.cross(new Vec3(0, 1, 0)).normalize();
+        double k = now - hand.playFrom;
+        double tall = e.getBbHeight(), wide = Math.max(0.4, e.getBbWidth());
+        // where its head is, and which way it faces (toward its owner)
+        Vec3 head = hand.tip.add(0, tall * 0.5 - Math.min(0.25, tall * 0.15), 0);
+        Vec3 front = look.scale(-1);
+        switch (hand.play) {
+            case CHIN -> { // a scratch under the chin
+                Vec3 chin = head.add(front.scale(wide * 0.45)).add(0, -Math.min(0.3, tall * 0.12), 0);
+                hand.helperGoal = chin.add(right.scale(Math.sin(k * 0.9) * 0.12)).add(0, Math.sin(k * 1.8) * 0.06, 0);
+                hand.helperGrip = Legion.Grip.HOLD;
+                cheer(level, e, k, 18);
+            }
+            case PAT -> { // pats on the head
+                Vec3 top = hand.tip.add(0, tall * 0.5 + 0.1, 0);
+                hand.helperGoal = top.add(0, 0.12 + 0.3 * Math.max(0, Math.sin(k * 0.55)), 0);
+                hand.helperGrip = Legion.Grip.OPEN;
+                if (k % 11 == 0) level.playSound(null, e.blockPosition(), net.minecraft.sounds.SoundEvents.WOOL_STEP, SoundSource.PLAYERS, 0.8F, 1.4F);
+                cheer(level, e, k, 22);
+            }
+            case RUB -> { // its head rubbed round and round
+                Vec3 top = hand.tip.add(0, tall * 0.5 + 0.08, 0);
+                hand.helperGoal = top.add(right.scale(Math.cos(k * 0.5) * wide * 0.3)).add(look.scale(Math.sin(k * 0.5) * wide * 0.3));
+                hand.helperGrip = Legion.Grip.OPEN;
+                cheer(level, e, k, 20);
+            }
+            case CATCH -> catchIt(level, hand, e, c, right, k);
+            case TWIRL -> { // swung round and round over its owner's head
+                double a = k * 0.42, r = 3.2;
+                hand.goal = c.add(0, 2.5, 0).add(right.scale(Math.cos(a) * r)).add(look.scale(Math.sin(a) * r));
+                if (k % 8 == 0) level.playSound(null, e.blockPosition(), net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 0.9F, 0.8F);
+            }
+            case SHAKE -> {
+                if (k < WAG) {
+                    // first a finger wagged at it, before its face: no, no
+                    hand.helperGoal = head.add(front.scale(wide * 0.5 + 0.9)).add(right.scale(Math.sin(k * 0.7) * 0.3)).add(0, 0.2, 0);
+                    hand.helperGrip = Legion.Grip.POINT;
+                    if (k % 9 == 2) level.playSound(null, e.blockPosition(), net.minecraft.sounds.SoundEvents.NOTE_BLOCK_HAT.value(), SoundSource.PLAYERS, 0.7F, 0.6F);
+                } else {
+                    // then shaken from side to side, hard, the finger gone
+                    hand.helperGoal = hand.helperRoot;
+                    hand.helperGrip = Legion.Grip.OPEN;
+                    hand.goal = c.add(right.scale(Math.sin(k * 1.7) * 1.5)).add(0, Math.cos(k * 2.6) * 0.5, 0);
+                    if (k % 4 == 0) level.sendParticles(ParticleTypes.CRIT, head.x, head.y + 0.3, head.z, 4, 0.3, 0.2, 0.3, 0.1);
+                    if (k % 6 == 0) level.playSound(null, e.blockPosition(), net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_WEAK, SoundSource.PLAYERS, 0.8F, 0.6F);
+                }
+            }
+            default -> { }
+        }
+        moveHelper(hand);
+    }
+
+    private static void start(Hand hand, Play play, long now, Entity e) {
+        hand.play = play;
+        hand.playFrom = now;
+        hand.playUntil = now + switch (play) {
+            case CATCH -> 180;
+            case TWIRL -> 70;
+            case SHAKE -> WAG + 32;
+            default -> 80;
+        };
+        hand.holder = 0;
+        boolean big = play == Play.CATCH;
+        if (play == Play.CHIN || play == Play.PAT || play == Play.RUB || play == Play.SHAKE || big) {
+            // (a hand to pet it no bigger than suits it; one to toss it to as big as this one)
+            hand.helperLen = big ? 0.3 * 26 : Math.max(0.7, Math.min(3.5, e.getBbHeight() * 0.45 + 0.35));
+            if (hand.helperTip.distanceTo(hand.helperRoot) > 30 || hand.helperTip == Vec3.ZERO) hand.helperTip = hand.helperRoot;
+        }
+    }
+
+    /** How long a finger is wagged at it before it is shaken (ticks). */
+    private static final int WAG = 30;
+
+    private static void stopPlaying(Hand hand) {
+        if (hand.play == Play.CATCH && hand.holder != 0) hand.holder = 0;
+        hand.play = Play.NONE;
+        hand.heldAt = null;
+        hand.nextPlay = hand.playUntil + 80;
+    }
+
+    /** The other hand on its way to where it is going (quick, but not at once). */
+    private static void moveHelper(Hand hand) {
+        if (hand.helperLen <= 0) return;
+        Vec3 to = hand.helperGoal.subtract(hand.helperTip);
+        double d = to.length(), speed = hand.play == Play.CATCH ? 2.4 : 1.2;
+        hand.helperTip = d <= speed ? hand.helperGoal : hand.helperTip.add(to.scale(speed / d));
+    }
+
+    /** Tossed back and forth between two hands, one either side before its owner, high up in an arc each time. */
+    private static void catchIt(ServerLevel level, Hand hand, Entity e, Vec3 c, Vec3 right, double k) {
+        Vec3 a = c.add(right.scale(3.6)), b = c.subtract(right.scale(3.6));
+        hand.helperGrip = Legion.Grip.HOLD;
+        // each toss: held a moment (dipped, ready), then thrown across in an arc, and caught
+        int cycle = 34, in = (int) (k % cycle), toss = (int) (k / cycle);
+        boolean fromA = toss % 2 == 0;
+        Vec3 from = fromA ? a : b, to = fromA ? b : a;
+        double dip = in < 14 ? -0.6 * Math.sin(Math.PI * in / 14) : 0;
+        hand.goal = a.add(0, fromA && in < 14 ? dip : 0, 0);
+        hand.helperGoal = b.add(0, !fromA && in < 14 ? dip : 0, 0);
+        if (in < 14) {
+            hand.holder = fromA ? 0 : 1;
+            if (!fromA) hand.heldAt = hand.helperTip.subtract(0, e.getBbHeight() * 0.5, 0);
+        } else {
+            double f = (in - 14) / 20.0;
+            hand.holder = -1;
+            if (in == 14) level.playSound(null, e.blockPosition(), net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_WEAK, SoundSource.PLAYERS, 1.0F, 0.8F);
+            Vec3 at = from.lerp(to, f).add(0, 4 * f * (1 - f) * 3.5, 0);
+            hand.heldAt = at.subtract(0, e.getBbHeight() * 0.5, 0);
+            // (caught)
+            if (in == cycle - 1) level.playSound(null, e.blockPosition(), net.minecraft.sounds.SoundEvents.WOOL_PLACE, SoundSource.PLAYERS, 1.0F, 0.7F);
+        }
+    }
+
+    /** Pleased with it, now and then: hearts over it, and its own sound. */
+    private static void cheer(ServerLevel level, Entity e, double k, int every) {
+        if (k % every != 5) return;
+        level.sendParticles(ParticleTypes.HEART, e.getX(), e.getY() + e.getBbHeight() + 0.3, e.getZ(), 2, 0.3, 0.1, 0.3, 0);
+        if (e instanceof net.minecraft.world.entity.Mob mob && k % (every * 2) == 5) mob.playAmbientSound();
+    }
+
+    /** The shoulder the other hand comes out of: behind and above its owner's left one. */
+    private static Vec3 otherShoulder(ServerPlayer player) {
+        Vec3 fwd = Vec3.directionFromRotation(0, player.yBodyRot);
+        Vec3 right = fwd.cross(new Vec3(0, 1, 0)).normalize();
+        return player.position().add(0, 4.5, 0).subtract(fwd.scale(3)).subtract(right.scale(2.2));
+    }
+
+    /**
+     * The hand holding this creature for its owner shakes it hard a moment (what is shaken so is left dazed);
+     * true if the hand did.
+     */
+    public static boolean shake(ServerPlayer player, Entity held) {
+        Hand hand = HANDS.get(player.getUUID());
+        if (hand == null || hand.held != held || hand.task != Task.HOLD) return false;
+        if (hand.heldSince < 0) hand.heldSince = player.level().getGameTime();
+        start(hand, Play.SHAKE, player.level().getGameTime(), held);
+        return true;
+    }
+
+    /** What this owner's hand holds (null if nothing). */
+    public static Entity held(ServerPlayer player) {
+        Hand hand = HANDS.get(player.getUUID());
+        return hand == null || hand.fading >= 0 ? null : hand.held;
+    }
+
+    /** Whether a creature is held by this owner's hand. */
+    public static boolean holds(ServerPlayer player, Entity e) {
+        Hand hand = HANDS.get(player.getUUID());
+        return hand != null && hand.held == e && hand.fading < 0;
     }
 
     /**
@@ -763,8 +971,10 @@ public final class Grasp {
         float grow = (float) (hand.fading >= 0 ? Mth.clamp(1 - (now - hand.fading) / (double) GROW, 0, 1)
                 : Mth.clamp((now - hand.born) / (double) GROW, 0, 1));
         Vec3 anchor = player.position();
-        // (after its one arm, how tight its fist is: a crushed creature is drawn squeezed)
-        float[] arm = new float[Legion.STRIDE + 1];
+        // (after its arm, and the other hand if one has come to play, how tight its fist is: a crushed creature
+        // is drawn squeezed; a hand's eighth number is how big it is, if not as big as a hand of the arms grows)
+        boolean helper = hand.helperLen > 0 && hand.fading < 0;
+        float[] arm = new float[Legion.STRIDE * (helper ? 2 : 1) + 1];
         arm[0] = (float) (hand.root.x - anchor.x);
         arm[1] = (float) (hand.root.y - anchor.y);
         arm[2] = (float) (hand.root.z - anchor.z);
@@ -772,13 +982,24 @@ public final class Grasp {
         arm[4] = (float) (hand.tip.y - anchor.y);
         arm[5] = (float) (hand.tip.z - anchor.z);
         arm[6] = hand.grip.ordinal();
-        arm[7] = arm[3];
-        arm[8] = arm[4];
-        arm[9] = arm[5];
-        arm[Legion.STRIDE] = (float) (hand.task == Task.CRUSH ? hand.squeeze : 0);
-        int captive = hand.held != null && hand.held.isAlive() ? hand.held.getId() : -1;
+        int s = Legion.STRIDE;
+        if (helper) {
+            arm[s] = (float) (hand.helperRoot.x - anchor.x);
+            arm[s + 1] = (float) (hand.helperRoot.y - anchor.y);
+            arm[s + 2] = (float) (hand.helperRoot.z - anchor.z);
+            arm[s + 3] = (float) (hand.helperTip.x - anchor.x);
+            arm[s + 4] = (float) (hand.helperTip.y - anchor.y);
+            arm[s + 5] = (float) (hand.helperTip.z - anchor.z);
+            arm[s + 6] = hand.helperGrip.ordinal();
+            arm[s + 7] = (float) hand.helperLen;
+        }
+        arm[arm.length - 1] = (float) (hand.task == Task.CRUSH ? hand.squeeze : 0);
+        int caught = hand.held != null && hand.held.isAlive() ? hand.held.getId() : -1;
+        // (in whichever hand has it: none, while it is in the air between them)
+        int captive = hand.play == Play.CATCH && hand.holder != 0 ? -1 : caught;
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-                new LegionPacket(key(player.getId()), true, hand.fate.ordinal(), grow, anchor, arm, new int[]{captive}));
+                new LegionPacket(key(player.getId()), true, hand.fate.ordinal(), grow, anchor, arm,
+                        helper ? new int[]{captive, hand.play == Play.CATCH && hand.holder == 1 ? caught : -1} : new int[]{captive}));
     }
 
     @SubscribeEvent

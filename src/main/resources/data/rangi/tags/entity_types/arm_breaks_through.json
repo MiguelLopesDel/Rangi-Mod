@@ -1,0 +1,21 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "mowziesmobs:ferrous_wroughtnaut",
+      "required": false
+    },
+    {
+      "id": "witherstormmod:wither_storm",
+      "required": false
+    },
+    {
+      "id": "witherstormmod:wither_storm_head",
+      "required": false
+    },
+    {
+      "id": "witherstormmod:wither_storm_segment",
+      "required": false
+    }
+  ]
+}

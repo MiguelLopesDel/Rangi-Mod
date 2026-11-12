@@ -38,6 +38,13 @@ public class BorneHands extends Entity {
     public static final double PALMS = 0.35;
     /** How fast they carry their rider (blocks a tick), and faster still when sprinting; how fast they rise. */
     private static final double SPEED = 0.65, SPRINT = 1.15, RISE = 0.55;
+    /**
+     * How much faster they go the longer they keep going (up to this many times as fast: sprinting, past what
+     * wings and rockets reach), and how quickly they gather it (a share of the most, each tick going on).
+     */
+    private static final double GATHER = 2.8, GATHERING = 0.01;
+    /** How far they have gathered speed (1 at rest, up to GATHER), on the side steering them. */
+    private double gathered = 1;
     /** How far about they look for safe ground to land on. */
     private static final int SEARCH = 14;
 
@@ -221,9 +228,14 @@ public class BorneHands extends Entity {
         setYRot(yaw);
         Vec3 look = Vec3.directionFromRotation(player.getXRot(), yaw);
         Vec3 left = new Vec3(Math.cos(Math.toRadians(yaw)), 0, Math.sin(Math.toRadians(yaw)));
-        double speed = sprinting ? SPRINT : SPEED;
+        // gathering speed the longer they keep going ahead, losing it as they slow or stop
+        if (forward > 0) gathered = Math.min(GATHER, gathered + GATHERING * (sprinting ? 1.6 : 1) * gathered);
+        else gathered = Math.max(1, gathered - 0.08 * gathered);
+        double speed = (sprinting ? SPRINT : SPEED) * gathered;
         Vec3 want = look.scale(forward * speed).add(left.scale(strafe * speed * 0.8)).add(0, rising ? RISE : 0, 0);
         setDeltaMovement(getDeltaMovement().lerp(want, want.lengthSqr() > 1.0E-4 ? 0.16 : 0.22));
+        // (struck into something, the speed gathered is lost)
+        if (horizontalCollision) gathered = 1;
     }
 
     /**

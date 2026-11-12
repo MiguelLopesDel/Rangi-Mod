@@ -806,5 +806,15 @@
   "rangi.legion.guard.desc": "As mãos acompanham o que se move por perto e golpeiam qualquer hostil que se aproxime.",
   "rangi.legion.barrier.desc": "As mãos se fecham numa cúpula sobre você: nenhum disparo passa, e quem entra é empurrado para fora.",
   "rangi.legion.ravage.desc": "Uns braços rasgam o chão, outros arrancam pedaços do mundo e esmagam de volta, outros os arremessam.",
-  "rangi.legion.still.desc": "Ficam atrás de você, balançando."
+  "rangi.legion.still.desc": "Ficam atrás de você, balançando.",
+  "rangi.arms.9": "Retaguarda",
+  "rangi.arms.9.desc": "V: os 120 braços se erguem e guardam as suas costas: derrotam os inimigos perto de você, os que estão atrás primeiro, sem sair caçando nem perseguir quem se afasta. V de novo: eles afundam.",
+  "rangi.arms.10": "Espancamento",
+  "rangi.arms.10.desc": "V: todos os braços vão para cima de uma criatura (a que a Mão segura, ou a que você mira): um a segura diante de você e o resto bate por turnos, cada um com seu golpe (soco, martelada de cima, tapa, gancho, golpe de mão espalmada). Cada golpe tira uma parte da vida máxima dela, então até a mais forte e a que se regenera caem em segundos. V de novo: eles param.",
+  "rangi.legion.rearguard": "Guardar as costas",
+  "rangi.legion.rearguard.desc": "Derrotam os inimigos perto de você, os de trás primeiro, sem caçar nem perseguir longe.",
+  "rangi.legion.beatdown": "Espancar",
+  "rangi.legion.beatdown.desc": "Todos numa só criatura: um segura, os outros batem, cada um do seu jeito.",
+  "rangi.legion.beaten": "Derrubado.",
+  "death.attack.rangi.arm_blow": "%1$s foi esmagado pelos braços de sombra"
 }

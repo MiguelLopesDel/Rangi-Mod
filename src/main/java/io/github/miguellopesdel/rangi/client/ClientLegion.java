@@ -316,8 +316,8 @@ public final class ClientLegion {
         }
         double scale = Double.isNaN(sized) ? 1 + (GIANT - 1) * grow : sized;
         double reach = Math.max(2, tip.distanceTo(root));
-        // out of its tear in the air in an arch toward the hand
-        Vec3 rise = root.lerp(tip, 0.3).add(0, Math.min(reach * 0.3, 8), 0);
+        // out of its tear in the air in an arch toward the hand, bending out its own way (as the server has it)
+        Vec3 rise = Legion.rise(root, tip, i);
         Vec3 dir = GripShape.direction(root, tip);
         double phase = i * 1.7;
         Vec3 c = tip.subtract(dir.scale(Math.min(reach * 0.3, 6)));

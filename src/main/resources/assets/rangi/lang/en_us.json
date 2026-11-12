@@ -816,5 +816,7 @@
   "rangi.legion.beatdown": "Beat down",
   "rangi.legion.beatdown.desc": "All of them on one creature: one holds it, the rest strike, each its own way.",
   "rangi.legion.beaten": "Beaten down.",
-  "death.attack.rangi.arm_blow": "%1$s was beaten down by the shadow arms"
+  "death.attack.rangi.arm_blow": "%1$s was beaten down by the shadow arms",
+  "rangi.grasp.beatdown": "Beat down with all",
+  "rangi.grasp.beatdown.desc": "Every arm comes to beat it while the hand holds it out in the open, far off and to one side, out of your way of seeing. Chosen again: they stop."
 }

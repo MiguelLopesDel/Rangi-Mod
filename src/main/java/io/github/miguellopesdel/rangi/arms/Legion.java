@@ -495,6 +495,24 @@ public final class Legion {
     }
 
     /**
+     * The bend of an arm on its way out (where its curve is drawn toward, a third of the way along): up over
+     * the straight way from its tear to its hand, and out to a side of that way of its own (each arm its own
+     * side, round the way, by its number), so many arms out of one back spread and flow apart as they come
+     * out, each bending its own way, rather than all go out together in one straight sheaf.
+     */
+    public static Vec3 rise(Vec3 root, Vec3 tip, int index) {
+        Vec3 way = tip.subtract(root);
+        double reach = Math.max(2, way.length());
+        Vec3 dir = way.scale(1 / reach), up = new Vec3(0, 1, 0);
+        Vec3 u = up.subtract(dir.scale(up.dot(dir)));
+        if (u.lengthSqr() < 1e-6) u = new Vec3(1, 0, 0).subtract(dir.scale(dir.x));
+        u = u.normalize();
+        Vec3 v = dir.cross(u);
+        double a = index * 2.399963229728653, out = Math.min(reach * 0.3, 9) * (0.6 + 0.4 * frac(index * 0.754877666));
+        return root.lerp(tip, 0.3).add(0, Math.min(reach * 0.3, 8) * 0.65, 0).add(u.scale(Math.cos(a) * out)).add(v.scale(Math.sin(a) * out));
+    }
+
+    /**
      * An arm's solid shape, as clients draw it, in capsules (a length with a thickness): its body
      * along the curve from its tear up and over to its hand, as thick as it is drawn there (thin
      * along the reach, thickest at the wrist); the palm; each finger in its three joints, bent as
@@ -503,7 +521,7 @@ public final class Legion {
      */
     static int shape(Vec3 root, Vec3 tip, double scale, double grown, int index, Grip grip, double[] out) {
         double reach = Math.max(2, tip.distanceTo(root));
-        Vec3 rise = root.lerp(tip, 0.3).add(0, Math.min(reach * 0.3, 8), 0);
+        Vec3 rise = rise(root, tip, index);
         Vec3 along = tip.subtract(rise);
         Vec3 dir = along.lengthSqr() < 1.0E-4 ? new Vec3(0, 1, 0) : along.normalize();
         Vec3 c = tip.subtract(dir.scale(Math.min(reach * 0.3, 6)));
@@ -916,6 +934,7 @@ public final class Legion {
             LivingEntity t = target(a);
             if (t == null || !t.isAlive()) reset(a, 5);
         }
+        for (Fight f : host.fights.values()) if (level.getEntity(f.target) instanceof LivingEntity foe) openField(player, host, foe);
         if (now % 10 == 0) assign(level, player, host, now);
         int index = 0;
         for (Fight f : host.fights.values()) {
@@ -1421,11 +1440,11 @@ public final class Legion {
      */
     public static void beatDown(ServerPlayer player) {
         Host host = HOSTS.get(player.getUUID());
-        if (host != null && host.behavior == Behavior.BEATDOWN) {
+        Entity held = Grasp.held(player);
+        if (host != null && host.behavior == Behavior.BEATDOWN && (held == null || host.focus == held.getId())) {
             dismiss(player);
             return;
         }
-        Entity held = Grasp.held(player);
         LivingEntity foe = held instanceof LivingEntity l && l.isAlive() ? l : Grasp.sought(player);
         if (foe == null) {
             player.displayClientMessage(Component.translatable("rangi.grasp.nothing").withStyle(ChatFormatting.GRAY), true);
@@ -1438,8 +1457,16 @@ public final class Legion {
             host.risenToBeat = true;
         }
         host.focus = foe.getId();
+        // (held by their hand: the hand takes it out into the open for them)
+        if (held == foe) Grasp.holdAt(player, () -> arena(player, foe));
         obey(player, host, Behavior.BEATDOWN);
         player.serverLevel().playSound(null, foe.blockPosition(), SoundEvents.WARDEN_ROAR, SoundSource.PLAYERS, 1.2F, 1.2F);
+    }
+
+    /** Whether all the arms are beating this creature down now. */
+    public static boolean beating(ServerPlayer player, Entity e) {
+        Host host = HOSTS.get(player.getUUID());
+        return e != null && host != null && host.behavior == Behavior.BEATDOWN && host.focus == e.getId();
     }
 
     /** The arms rise to keep their owner's back (or, risen to it, sink away; risen otherwise, they turn to it). */
@@ -1474,8 +1501,7 @@ public final class Legion {
         // one of them holds it up before their owner (as the hand would), for the rest to beat
         if (arm.index == 0 && !ownHand) {
             arm.grip = Grip.HOLD;
-            Vec3 up = player.getEyePosition().add(player.getLookAngle().multiply(1, 0, 1).normalize().scale(9 + foe.getBbWidth())).add(0, 2 + foe.getBbHeight() * 0.5, 0);
-            arm.goal = up;
+            arm.goal = arena(player, foe);
             if (arm.held != foe && arm.tip.distanceTo(foe.getBoundingBox().getCenter()) < 2.5 + foe.getBbWidth()) arm.held = foe;
             if (arm.held != foe) {
                 arm.grip = Grip.REACH;
@@ -1498,18 +1524,25 @@ public final class Legion {
         };
         double theta = arm.index * 2.39996 + now * 0.012, ring = Math.sqrt(Math.max(0, 1 - y * y));
         Vec3 dir = new Vec3(ring * Math.cos(theta), y, ring * Math.sin(theta));
+        // never from between their owner and it (out of their way of seeing it): from its sides and far side
+        Vec3 toOwner = player.getEyePosition().subtract(c);
+        if (toOwner.lengthSqr() > 1e-6) {
+            toOwner = toOwner.normalize();
+            double facing = dir.dot(toOwner);
+            if (facing > -0.15) dir = dir.subtract(toOwner.scale(facing + 0.35)).normalize();
+        }
         int cycle = (int) ((now + arm.index * 7L) / BLOW), in = (int) ((now + arm.index * 7L) % BLOW);
         if (in < 10) {
             // drawn back, the slap from off to one side
             Vec3 from = blow == Blow.SLAP ? turnY(dir, 0.9) : dir;
             arm.goal = c.add(from.scale(r + 2.5));
             arm.grip = blow == Blow.SLAP || blow == Blow.CHOP ? Grip.OPEN : Grip.FIST;
-        } else if (in < 14) {
+        } else if (in < 17) {
             // struck: on it, hard (a slap swept across it)
             Vec3 at = blow == Blow.SLAP ? turnY(dir, -0.6) : dir;
             arm.goal = c.add(at.scale(size * 0.45 + 0.2));
             arm.grip = blow == Blow.SLAP || blow == Blow.CHOP ? Grip.REACH : Grip.FIST;
-            if (arm.timer != cycle && arm.tip.distanceTo(c) < size * 0.5 + 2.2) {
+            if (arm.timer != cycle && arm.tip.distanceTo(c) < size * 0.5 + 3.0) {
                 arm.timer = cycle;
                 landBlow(level, player, host, foe, blow, arm.tip, now);
             }
@@ -1523,7 +1556,7 @@ public final class Legion {
     private static void landBlow(ServerLevel level, ServerPlayer player, Host host, LivingEntity foe, Blow blow, Vec3 at, long now) {
         // (told all together every few ticks: a creature that turns aside blows coming too fast on one another
         // still feels them all, and nothing is told a hundred times a tick)
-        host.beatPool += Math.max(4.0F, foe.getMaxHealth() * 0.004F);
+        host.beatPool += Math.max(6.0F, foe.getMaxHealth() * 0.008F);
         // (held where it is: blows from all round do not knock it away)
         foe.setDeltaMovement(Vec3.ZERO);
         foe.hurtMarked = true;
@@ -1546,8 +1579,11 @@ public final class Legion {
 
     /** The blows on what they beat, told all at once, every few ticks. */
     private static void tellBlows(ServerPlayer player, Host host, long now) {
-        if (host.behavior != Behavior.BEATDOWN || host.beatPool <= 0 || now % 5 != 0) return;
-        if (player.serverLevel().getEntity(host.focus) instanceof LivingEntity foe && foe.isAlive()) {
+        if (host.behavior != Behavior.BEATDOWN || host.beatPool <= 0) return;
+        Entity focus = player.serverLevel().getEntity(host.focus);
+        // (every tick; what turns aside blows coming too fast on one another, every few)
+        if (focus != null && ArmTargets.shielded(focus) && now % 5 != 0) return;
+        if (focus instanceof LivingEntity foe && foe.isAlive()) {
             foe.invulnerableTime = 0;
             ArmLoot.hurt(player, foe, host.beatPool);
         }
@@ -1586,6 +1622,31 @@ public final class Legion {
             arm.grip = Grip.OPEN;
         }
         return true;
+    }
+
+    /**
+     * Where what they beat is held up to be beaten: well out before its owner and off to one side, high (an
+     * open place for the fight, not right before their eyes).
+     */
+    static Vec3 arena(ServerPlayer player, Entity foe) {
+        Vec3 look = player.getLookAngle().multiply(1, 0, 1);
+        look = look.lengthSqr() < 1e-6 ? Vec3.directionFromRotation(0, player.getYRot()) : look.normalize();
+        Vec3 off = turnY(look, Math.toRadians(-38));
+        return player.getEyePosition().add(off.scale(15 + foe.getBbWidth() * 1.5)).add(0, 3 + foe.getBbHeight() * 0.5, 0);
+    }
+
+    /**
+     * A foe the arms fight that is close to their owner is shoved off away from them, into the open (the
+     * fight is had out there, not right before their eyes).
+     */
+    private static void openField(ServerPlayer player, Host host, LivingEntity foe) {
+        if (taken(host, foe)) return;
+        Vec3 away = foe.position().subtract(player.position()).multiply(1, 0, 1);
+        double d = away.length();
+        if (d > 9 || d < 1e-3) return;
+        Vec3 push = away.scale(1 / d).scale(0.35 * (1 - d / 9) + 0.1);
+        foe.setDeltaMovement(foe.getDeltaMovement().add(push.x, 0.06, push.z));
+        foe.hurtMarked = true;
     }
 
     private static Vec3 turnY(Vec3 v, double a) {

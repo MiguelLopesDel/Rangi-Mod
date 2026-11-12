@@ -816,5 +816,7 @@
   "rangi.legion.beatdown": "Espancar",
   "rangi.legion.beatdown.desc": "Todos numa só criatura: um segura, os outros batem, cada um do seu jeito.",
   "rangi.legion.beaten": "Derrubado.",
-  "death.attack.rangi.arm_blow": "%1$s foi esmagado pelos braços de sombra"
+  "death.attack.rangi.arm_blow": "%1$s foi esmagado pelos braços de sombra",
+  "rangi.grasp.beatdown": "Espancar com todos",
+  "rangi.grasp.beatdown.desc": "Todos os braços vêm bater nele enquanto a mão o segura lá fora, longe e de lado, para não tapar sua visão. Escolher de novo: eles param."
 }

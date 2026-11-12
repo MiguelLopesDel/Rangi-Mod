@@ -43,7 +43,7 @@ public final class ArmGeometry {
         Vec3[] points=new Vec3[Legion.COUNT];
         for(int i=0;i<points.length;i++) {
             double r=Math.sqrt((i+.5)/points.length),a=i*2.399963229728653;
-            points[i]=new Vec3(Math.cos(a)*r*.28,1.05+Math.sin(a)*r*.55,-.38-r*.12);
+            points[i]=new Vec3(Math.cos(a)*r*.38,1.1+Math.sin(a)*r*.5,-.38-r*.06);
         }
         return points;
     }

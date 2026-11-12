@@ -5,7 +5,7 @@ final class CollisionShapeReference {
 static final int BODY=13,CAPSULE=7;
     static int shape(Vec3 root, Vec3 tip, double scale, double grown, int index, Grip grip, double[] out) {
         double reach = Math.max(2, tip.distanceTo(root));
-        Vec3 rise = root.lerp(tip, 0.3).add(0, Math.min(reach * 0.3, 8), 0);
+        Vec3 rise = Legion.rise(root, tip, index);
         Vec3 along = tip.subtract(rise);
         Vec3 dir = along.lengthSqr() < 1.0E-4 ? new Vec3(0, 1, 0) : along.normalize();
         Vec3 c = tip.subtract(dir.scale(Math.min(reach * 0.3, 6)));

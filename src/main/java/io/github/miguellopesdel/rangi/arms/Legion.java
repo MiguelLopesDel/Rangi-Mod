@@ -79,7 +79,22 @@ import java.util.function.BooleanSupplier;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class Legion {
     /** What the legion is bid to do, in the order the bidding goes round. */
-    public enum Behavior { ATTACK, GUARD, BARRIER, RAVAGE, STILL }
+    public enum Behavior { ATTACK, GUARD, BARRIER, RAVAGE, STILL, HUNT_ALL, CLOSED }
+
+    /** Whether the legion stands closed round its owner: the open dome (BARRIER) or the shut one (CLOSED). */
+    static boolean domed(Host host) {
+        return host.behavior == Behavior.BARRIER || host.behavior == Behavior.CLOSED;
+    }
+
+    /** Whether the legion hunts as it is bidden: creatures (ATTACK), or anyone at all, players too (HUNT_ALL). */
+    static boolean hunting(Host host) {
+        return host.behavior == Behavior.ATTACK || host.behavior == Behavior.HUNT_ALL;
+    }
+
+    /** Whether its hunting takes players too. */
+    static boolean huntsPlayers(Host host) {
+        return host.behavior == Behavior.HUNT_ALL;
+    }
 
     /** What an arm would rather do when the world is to be torn apart: break it, or play with it. */
     enum Temper { DESTROYER, PLAYER }
@@ -99,7 +114,7 @@ public final class Legion {
     }
 
     /** An arm's part in the fighting: none yet, on its own, holding the foe, striking it by turns, or waiting for it to be tossed over. */
-    enum Duty { NONE, SOLO, HOLD, STRIKE, CATCH }
+    enum Duty { NONE, SOLO, HOLD, STRIKE, CATCH, SCREEN }
 
     /** A crew's fight with one foe. */
     static final class Fight {
@@ -132,7 +147,7 @@ public final class Legion {
     }
 
     /** How an arm's hand is: open, reaching, holding something, or clenched. */
-    public enum Grip { OPEN, REACH, HOLD, FIST }
+    public enum Grip { OPEN, REACH, HOLD, FIST, SHELL, SEAL }
 
     public static final int COUNT = 120;
     /** Floats per arm in a snapshot: its root, its hand, its grip, and where what it holds is drawn. */
@@ -191,6 +206,8 @@ public final class Legion {
         Vec3 restAt, restFor;
         /** This tick's breaking points: x, y, z, radius. */
         double[] shape = new double[CAPSULES * CAPSULE];
+        /** Wound into the closed dome (see DomeHands): not to be sent anywhere else while it is. */
+        boolean shell;
 
         Arm(int index, Vec3 root, double length, Temper temper) {
             this.index = index;
@@ -272,6 +289,14 @@ public final class Legion {
         /** A new bidding waits for the bidding to stop before it is obeyed (passing through on the way does nothing). */
         Behavior pending;
         long pendingAt;
+        /**
+         * The swelling ball (see Screen): when it began gathering, about where, and when it may swell
+         * again; Long.MIN_VALUE: not now.
+         */
+        long swellAt = Long.MIN_VALUE, swellAgain;
+        /** Blows struck at the closed dome, by whoever struck them (more than a few, and the free arms go for them). */
+        final Map<Integer, Integer> blows = new HashMap<>();
+        Vec3 swellCentre = Vec3.ZERO;
         /** Forced closed over its owner until then (0: not); whether it rose for that alone; what it was doing before. */
         long guardUntil;
         boolean risenToGuard;
@@ -342,14 +367,14 @@ public final class Legion {
             host = new Host(player);
             host.born = now - GROW;
             host.risenToGuard = true;
-            host.behavior = Behavior.BARRIER;
+            host.behavior = Behavior.CLOSED;
             HOSTS.put(player.getUUID(), host);
             player.serverLevel().playSound(null, player.blockPosition(), SoundEvents.WARDEN_EMERGE, SoundSource.PLAYERS, 2.0F, 0.8F);
             sync(player, host);
         } else if (host.guardUntil == 0) {
             host.before = host.behavior;
             host.pending = null;
-            obey(player, host, Behavior.BARRIER);
+            obey(player, host, Behavior.CLOSED);
             host.born = Math.min(host.born, now - GROW);
         }
         host.guardUntil = now + ticks;
@@ -577,7 +602,22 @@ public final class Legion {
             // the budget ends when either the blocks or the time run out
             long deadline = System.nanoTime() + TIME_BUDGET;
             int[] budget = {BREAK_BUDGET};
-            if (host.behavior == Behavior.ATTACK) command(level, player, host, now);
+            // closed into the dome, a third of them; the rest go on with what they were at (if it was hunting,
+            // forced closed to save their owner), or keep about it, keeping off whatever comes and going for
+            // whatever keeps striking at it
+            boolean domed = domed(host);
+            boolean huntingOn = hunting(host) || domed && host.guardUntil > 0 && (host.before == Behavior.ATTACK || host.before == Behavior.HUNT_ALL);
+            for (Arm arm : host.arms) {
+                boolean shell = domed && DomeHands.winds(arm.index);
+                if (shell && !arm.shell) {
+                    for (Fight f : host.fights.values()) f.crew.remove(arm);
+                    if (arm.held != null) arm.held.fallDistance = 0;
+                    reset(arm, 0);
+                }
+                arm.shell = shell;
+            }
+            if (huntingOn) command(level, player, host, now);
+            else if (domed) keepOff(level, player, host, now);
             // the world's blocks, looked up once a tick for whoever fits itself to them
             Contact.Solid[] world = new Contact.Solid[1];
             for (Arm arm : host.arms) {
@@ -585,26 +625,36 @@ public final class Legion {
                 arm.root = place(player, arm.index);
                 arm.lastTip = arm.tip;
                 switch (host.behavior) {
-                    case ATTACK -> attack(level, player, host, arm, now);
+                    case ATTACK, HUNT_ALL -> attack(level, player, host, arm, now);
                     case GUARD -> guard(level, player, host, arm, now);
-                    case BARRIER -> barrier(level, player, host, arm, now, world);
+                    case BARRIER, CLOSED -> {
+                        if (arm.shell) barrier(level, player, host, arm, now, world);
+                        else {
+                            attack(level, player, host, arm, now);
+                            // (waiting free arms keep about the dome, outside it)
+                            if (arm.duty == Duty.NONE && arm.task == 0 && host.swellAt == Long.MIN_VALUE) arm.goal = outside(player, arm, now);
+                        }
+                    }
                     case RAVAGE -> ravage(level, player, host, arm, now, budget);
                     default -> arm.goal = rest(player, arm, now, 0.8);
                 }
                 move(arm);
                 if (arm.held != null) hold(arm);
             }
-            if (host.behavior == Behavior.RAVAGE || host.behavior == Behavior.ATTACK) fly(level, host);
+            if (host.behavior == Behavior.RAVAGE || hunting(host) || domed) fly(level, host);
             if (!host.cuts.isEmpty()) excavate(level, host, batch, budget, player.position(), deadline);
             double grown = grown(host, now);
-            if (host.behavior == Behavior.BARRIER && grown >= 0.8) {
-                DOMES.put(player.getUUID(), new Dome(level.dimension(), domeCentre(player), player.getUUID()));
+            if (domed && grown >= 0.8) {
+                boolean shut = host.behavior == Behavior.CLOSED;
+                // (nothing comes nearer than the hands of the shut dome; within the open one's, a little)
+                double keep = shut ? DomeHands.SHUT + 0.6 : DomeHands.RADIUS - 1;
+                DOMES.put(player.getUUID(), new Dome(level.dimension(), domeCentre(player), player.getUUID(), keep));
                 shield(level, player);
             } else {
                 DOMES.remove(player.getUUID());
             }
             // the dome is a shell that keeps out, not a thing that breaks; otherwise the arms are solid
-            if (grown > 0.5 && host.behavior != Behavior.BARRIER) solid(level, player, host, batch, budget, deadline, grown, now);
+            if (grown > 0.5 && !domed) solid(level, player, host, batch, budget, deadline, grown, now);
         } finally {
             LimboProtection.pop();
         }
@@ -758,7 +808,7 @@ public final class Legion {
         }
         AABB box = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
         Vec3 motion = arm.tip.subtract(arm.lastTip);
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, box, e -> isPrey(player, e))) {
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, box, e -> isPrey(player, e, huntsPlayers(host)))) {
             if (e.getId() == arm.targetId || taken(host, e)) continue;
             Long last = host.struck.get(e.getId());
             if (last != null && now - last < STRIKE_COOLDOWN) continue;
@@ -806,6 +856,7 @@ public final class Legion {
      * others on their own.
      */
     private static void command(ServerLevel level, ServerPlayer player, Host host, long now) {
+        Screen.command(level, player, host, now);
         for (Iterator<Fight> it = host.fights.values().iterator(); it.hasNext(); ) {
             Fight f = it.next();
             Entity foe = level.getEntity(f.target);
@@ -835,7 +886,11 @@ public final class Legion {
      * toughest first (those that would rather be about on their own to the fights with fewest).
      */
     private static void assign(ServerLevel level, ServerPlayer player, Host host, long now) {
-        List<LivingEntity> foes = level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(HUNT), e -> isPrey(player, e));
+        assignTo(level, player, host, now, level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(HUNT), e -> isPrey(player, e, huntsPlayers(host))));
+    }
+
+    /** The same, for these foes only. */
+    private static void assignTo(ServerLevel level, ServerPlayer player, Host host, long now, List<LivingEntity> foes) {
         for (LivingEntity e : foes) {
             if (!host.fights.containsKey(e.getId())) host.fights.put(e.getId(), new Fight(e.getId(), now));
         }
@@ -849,7 +904,7 @@ public final class Legion {
         fights.sort(java.util.Comparator.comparingDouble((Fight f) -> -(foeOf.get(f).getMaxHealth() * (1 + f.level))));
         // the arms there are to fight with: those free, and those already in crews (an arm on its own goes on)
         int free = 0;
-        for (Arm a : host.arms) if (a.duty == Duty.NONE && a.cooldown <= 0) free++;
+        for (Arm a : host.arms) if (a.duty == Duty.NONE && a.cooldown <= 0 && !a.shell) free++;
         int fighting = free;
         for (Fight f : fights) fighting += f.crew.size();
         int[] target = share(fights.stream().mapToInt(f -> deserves(foeOf.get(f), f.level)).toArray(), fighting);
@@ -866,7 +921,7 @@ public final class Legion {
                 pool.add(a);
             }
         }
-        for (Arm a : host.arms) if (a.duty == Duty.NONE && a.cooldown <= 0 && !pool.contains(a)) pool.add(a);
+        for (Arm a : host.arms) if (a.duty == Duty.NONE && a.cooldown <= 0 && !a.shell && !pool.contains(a)) pool.add(a);
         // and those under their share take them, the toughest first, each the nearest to its foe
         for (int k = 0; k < fights.size() && !pool.isEmpty(); k++) {
             Fight f = fights.get(k);
@@ -1276,7 +1331,7 @@ public final class Legion {
         level.playSound(null, at, SoundEvents.PLAYER_ATTACK_STRONG, SoundSource.PLAYERS, 2.0F, 0.5F + level.random.nextFloat() * 0.1F);
         level.playSound(null, at, SoundEvents.WARDEN_ATTACK_IMPACT, SoundSource.PLAYERS, 1.4F, 0.8F);
         level.playSound(null, at, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.6F + power * 0.5F, 1.4F - power * 0.4F);
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, new AABB(c, c).inflate(3.5), e -> e != foe && isPrey(player, e))) {
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, new AABB(c, c).inflate(3.5), e -> e != foe && isPrey(player, e, huntsPlayers(host)))) {
             Vec3 away = e.position().subtract(c).multiply(1, 0, 1);
             away = away.lengthSqr() < 1.0E-4 ? dir : away.normalize();
             e.setDeltaMovement(away.scale(0.8 + power * 0.5).add(0, 0.35, 0));
@@ -1302,6 +1357,8 @@ public final class Legion {
 
     /** An arm on its own against one foe: seizes it, crushes it high up, then hurls it away or beats it into the ground. */
     private static void attack(ServerLevel level, ServerPlayer player, Host host, Arm arm, long now) {
+        // keeping foes off their owner comes before hunting: the swelling ball, or going for one coming at them
+        if (Screen.arm(level, player, host, arm, now)) return;
         if (arm.duty == Duty.HOLD || arm.duty == Duty.STRIKE || arm.duty == Duty.CATCH) {
             // a crew's arm: its fight moves it
             if (arm.duty == Duty.CATCH) {
@@ -1381,7 +1438,7 @@ public final class Legion {
         }
     }
 
-    private static void reset(Arm arm, int cooldown) {
+    static void reset(Arm arm, int cooldown) {
         arm.held = null;
         arm.task = 0;
         arm.cooldown = cooldown;
@@ -1391,11 +1448,11 @@ public final class Legion {
         arm.duty = Duty.NONE;
     }
 
-    private static LivingEntity target(Arm arm) {
+    static LivingEntity target(Arm arm) {
         return arm.targetLevel != null && arm.targetLevel.getEntity(arm.targetId) instanceof LivingEntity l ? l : null;
     }
 
-    private static void setTarget(Arm arm, LivingEntity prey) {
+    static void setTarget(Arm arm, LivingEntity prey) {
         arm.targetId = prey.getId();
         arm.targetLevel = (ServerLevel) prey.level();
     }
@@ -1407,7 +1464,7 @@ public final class Legion {
     private static LivingEntity prey(ServerLevel level, ServerPlayer player, Host host, double range, boolean hostileOnly) {
         LivingEntity best = null;
         double bestD = range * range;
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range), e -> isPrey(player, e))) {
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range), e -> isPrey(player, e, huntsPlayers(host)))) {
             if (hostileOnly && !(e instanceof Enemy)) continue;
             if (taken(host, e)) continue;
             // one just let go of (flung, batted, set down) is left alone a while: no hand snatches it straight back
@@ -1426,7 +1483,14 @@ public final class Legion {
     }
 
     static boolean isPrey(ServerPlayer player, LivingEntity e) {
-        if (!e.isAlive() || e instanceof Player || e instanceof ArmorStand || e.isInvulnerable()) return false;
+        return isPrey(player, e, false);
+    }
+
+    /** The same, other players too if `players` (never the owner, nor a player who is only watching or cannot be hurt). */
+    static boolean isPrey(ServerPlayer player, LivingEntity e, boolean players) {
+        if (!e.isAlive() || e instanceof ArmorStand || e.isInvulnerable()) return false;
+        if (e instanceof Player other)
+            return players && other != player && !other.isSpectator() && !other.isCreative();
         return !(e instanceof OwnableEntity own && player.getUUID().equals(own.getOwnerUUID()));
     }
 
@@ -1496,44 +1560,69 @@ public final class Legion {
      * it in it), worked out again only when its owner has moved.
      */
     private static void barrier(ServerLevel level, ServerPlayer player, Host host, Arm arm, long now, Contact.Solid[] world) {
-        arm.grip = Grip.OPEN;
-        double breathe = 4.6 + 0.2 * Math.sin(now * 0.08 + arm.index);
-        // the shell's middle as clients see it (the legion's middle, over its owner's feet)
+        // wound round the dome (clients draw its arm along the same way): its hand where its winding ends
         Vec3 centre = host.anchor.add(0, player.getBbHeight() * 0.5, 0);
-        Vec3 way = dome(arm.index, COUNT);
-        Vec3 goal = centre.add(way.scale(breathe));
-        var hit = level.clip(new net.minecraft.world.level.ClipContext(centre, centre.add(way.scale(5.2)), net.minecraft.world.level.ClipContext.Block.COLLIDER,
-                net.minecraft.world.level.ClipContext.Fluid.NONE, player));
-        if (hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS) {
-            arm.goal = goal;
-            arm.restFor = null;
-            return;
+        if (host.behavior == Behavior.CLOSED) {
+            arm.grip = Grip.SEAL;
+            arm.goal = centre.add(DomeHands.ring(arm.index, 1, now).scale(DomeHands.SHUT));
+        } else {
+            arm.grip = Grip.SHELL;
+            arm.goal = centre.add(DomeHands.along(arm.index, 1, now).scale(DomeHands.radius(arm.index)));
         }
-        // worked out again only once the middle has moved a quarter of a block; till then carried along with it
-        if (arm.restFor != null && arm.restAt != null && arm.restFor.distanceToSqr(centre) < 0.0625) {
-            arm.goal = arm.restAt.add(centre.subtract(arm.restFor));
-            return;
+    }
+
+    /** Where a free arm waits while the dome is closed: about it, outside it. */
+    private static Vec3 outside(ServerPlayer player, Arm arm, long now) {
+        Vec3 centre = player.position().add(0, player.getBbHeight() * 0.5, 0);
+        Vec3 near = rest(player, arm, now, 0.8).subtract(centre);
+        Vec3 way = near.lengthSqr() < 1e-4 ? new Vec3(1, 0.3, 0) : near.normalize();
+        return centre.add(way.scale(DomeHands.RADIUS + 3 + 5 * frac(arm.index * 0.618)));
+    }
+
+    /**
+     * The free arms while the dome is closed and nothing is being hunted: whatever comes at it is kept
+     * off (see Screen); and whatever has struck at it more than a few times is gone for, as in hunting.
+     */
+    private static void keepOff(ServerLevel level, ServerPlayer player, Host host, long now) {
+        Screen.command(level, player, host, now);
+        List<LivingEntity> foes = new ArrayList<>();
+        for (var it = host.blows.entrySet().iterator(); it.hasNext(); ) {
+            var blow = it.next();
+            if (!(level.getEntity(blow.getKey()) instanceof LivingEntity foe) || !foe.isAlive() || foe.distanceTo(player) > HUNT) {
+                it.remove();
+                continue;
+            }
+            if (blow.getValue() > 3) foes.add(foe);
         }
-        if (world[0] == null) world[0] = Contact.of(level);
-        Vec3 at = hit.getLocation();
-        double scale = 1 + (GIANT - 1) * grown(host, now);
-        HandShape.Pose hand = DomeHands.pose(at, centre, arm.index, scale, now);
-        double t = Contact.touch(Contact.Shape.of(hand), world[0], way.scale(-1), 3.0);
-        arm.goal = Double.isNaN(t) ? at : at.add(way.scale(-t));
-        arm.restFor = centre;
-        arm.restAt = arm.goal;
+        for (Iterator<Fight> it = host.fights.values().iterator(); it.hasNext(); ) {
+            Fight f = it.next();
+            if (!(level.getEntity(f.target) instanceof LivingEntity l) || !l.isAlive() || !host.blows.containsKey(f.target)) {
+                end(f);
+                it.remove();
+            }
+        }
+        if (now % 10 == 0 && !foes.isEmpty()) assignTo(level, player, host, now, foes);
+        int index = 0;
+        for (Fight f : host.fights.values()) {
+            f.level = (int) Math.min(4, (now - f.since) / 80);
+            script(level, player, host, f, index++, now);
+        }
     }
 
     // ------------------------------------------------------------------ the closed dome
 
     /** A closed dome: in which world, about what point, whose. */
-    record Dome(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> level, Vec3 centre, UUID owner) { }
+    record Dome(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> level, Vec3 centre, UUID owner, double keep) { }
 
     /** Closed domes, by owner; and when each owner last had something turned aside by theirs. */
     private static final Map<UUID, Dome> DOMES = new HashMap<>();
     private static final Map<UUID, Long> BLOCKED = new HashMap<>();
     /** Nothing comes nearer its owner than this; no block this near changes but by the owner's own doing. */
-    static final double KEEP = 7.5, SEAL = 8.0;
+    /** How near its owner nothing comes, and how near no block changes, for a dome (by the one standing, else the open dome's). */
+    static double keep(UUID owner) {
+        Dome d = DOMES.get(owner);
+        return d == null ? DomeHands.RADIUS - 1 : d.keep();
+    }
 
     private static Vec3 domeCentre(ServerPlayer player) {
         return player.position().add(0, player.getBbHeight() * 0.5, 0);
@@ -1551,7 +1640,8 @@ public final class Legion {
             // the owner breaking or placing a block themselves (the write comes straight after, this tick)
             if (actor == null && d.owner().equals(acting) && level.getGameTime() == actingAt) continue;
             double dx = pos.getX() + 0.5 - d.centre().x, dy = pos.getY() + 0.5 - d.centre().y, dz = pos.getZ() + 0.5 - d.centre().z;
-            if (dx * dx + dy * dy + dz * dz <= SEAL * SEAL) return true;
+            double seal = d.keep() + 1.5;
+            if (dx * dx + dy * dy + dz * dz <= seal * seal) return true;
         }
         return false;
     }
@@ -1596,12 +1686,17 @@ public final class Legion {
         if (fromWithin(event.getSource(), owner)) return;
         event.setCanceled(true);
         long now = owner.level().getGameTime();
+        // who struck at it, and how often (the free arms go for whoever keeps at it)
+        Host struckHost = HOSTS.get(owner.getUUID());
+        Entity striker = event.getSource().getEntity();
+        if (struckHost != null && striker instanceof LivingEntity && striker != owner) struckHost.blows.merge(striker.getId(), 1, Integer::sum);
         Long last = BLOCKED.put(owner.getUUID(), now);
         if (last == null || now - last > 4) {
             ServerLevel level = owner.serverLevel();
             Vec3 c = domeCentre(owner);
             Vec3 from = event.getSource().getSourcePosition();
-            Vec3 at = from == null ? c.add(0, 4, 0) : c.add(from.subtract(c).normalize().scale(KEEP - 2.5));
+            double keep = keep(owner.getUUID());
+            Vec3 at = from == null ? c.add(0, 4, 0) : c.add(from.subtract(c).normalize().scale(Math.max(1.5, keep - 1)));
             level.sendParticles(ParticleTypes.SQUID_INK, at.x, at.y, at.z, 24, 0.8, 0.8, 0.8, 0.08);
             level.playSound(null, BlockPos.containing(at), SoundEvents.SHIELD_BLOCK, SoundSource.PLAYERS, 2.0F, 0.5F);
         }
@@ -1618,6 +1713,7 @@ public final class Legion {
      * back outside it and stopped from coming in; anything else flying at it is turned back.
      */
     private static void shield(ServerLevel level, ServerPlayer player) {
+        final double KEEP = keep(player.getUUID());
         Vec3 centre = domeCentre(player);
         AABB box = new AABB(centre, centre).inflate(KEEP + 8);
         for (Entity e : level.getEntities(player, box, e -> e.isAlive() && !e.isPassengerOfSameVehicle(player))) {

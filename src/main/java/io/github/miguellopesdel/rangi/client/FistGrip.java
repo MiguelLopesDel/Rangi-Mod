@@ -101,7 +101,7 @@ final class FistGrip {
         Vec3 into = new Vec3(0, 1, 0).cross(flat).scale(side);
         Section body = SECTIONS.get(creature);
         double tall = creature.getBbHeight();
-        if (lies(creature.getBbWidth(), tall)) {
+        if (BodyPlan.lying(creature)) {
             // from above: across its back from the arm's side, its length square to the arm
             if (body == null) body = new Section(-creature.getBbWidth() * 0.5, creature.getBbWidth() * 0.5, -tall * 0.5, tall * 0.5);
             return new FistGrip(tip, flat, new Vec3(0, -1, 0), into, body, tall, true);

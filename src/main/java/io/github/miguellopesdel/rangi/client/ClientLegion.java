@@ -144,8 +144,8 @@ public final class ClientLegion {
             float t = net.minecraft.util.Mth.clamp((frameTime - s.at) / (float) STEP_MS, 0, 1);
             Vec3 anchorA = a.anchor(), anchorB = b.anchor();
             double grow = a.grow() + (b.grow() - a.grow()) * t;
-            // closed round its owner, the hands lie on a shell about them
-            Vec3 shell = b.behavior() == Legion.Behavior.BARRIER.ordinal() ? anchorA.lerp(anchorB, t).add(0, 0.9, 0) : null;
+            // closed round its owner, the arms wound into the dome wind round a ball about them (the rest are free)
+            Vec3 dome = anchorA.lerp(anchorB, t).add(0, 0.9, 0);
             int count = Math.min(a.arms().length, b.arms().length) / S;
             Entity owner=e.getKey()>=0?mc.level.getEntity(e.getKey()):null;
             double ox=0,oy=0,oz=0,fx=0,fz=1;
@@ -165,18 +165,27 @@ public final class ClientLegion {
                 double ty=anchorA.y+a.arms()[offset+4]+(anchorB.y+b.arms()[offset+4]-anchorA.y-a.arms()[offset+4])*t;
                 double tz=anchorA.z+a.arms()[offset+5]+(anchorB.z+b.arms()[offset+5]-anchorA.z-a.arms()[offset+5])*t;
                 Entity captive = i < b.captives().length ? mc.level.getEntity(b.captives()[i]) : null;
+                int wound = (int) b.arms()[i * S + 6];
+                Vec3 shell = wound == Legion.Grip.SHELL.ordinal() || wound == Legion.Grip.SEAL.ordinal() ? dome : null;
                 boolean ordinary=captive==null&&shell==null&&e.getKey()>=0;
                 long key = (long) e.getKey() << 8 | i;
                 if (HELD.containsKey(key)) hands.put(key, at(anchorA, a.arms(), i * S + 7).lerp(at(anchorB, b.arms(), i * S + 7), t));
                 if(ordinary&&!visibility.visible(rx,ry,rz,tx,ty,tz,1+(GIANT-1)*grow,grow))continue;
                 Vec3 root=new Vec3(rx,ry,rz),tip=new Vec3(tx,ty,tz);
-                Legion.Grip grip=switch((int)b.arms()[i*S+6]) {case 1->Legion.Grip.REACH;case 2->Legion.Grip.HOLD;case 3->Legion.Grip.FIST;default->Legion.Grip.OPEN;};
+                Legion.Grip grip=switch((int)b.arms()[i*S+6]) {case 1->Legion.Grip.REACH;case 2->Legion.Grip.HOLD;case 3->Legion.Grip.FIST;case 4->Legion.Grip.SHELL;case 5->Legion.Grip.SEAL;default->Legion.Grip.OPEN;};
                 // Include the arch, fitted hand and haze, including oversized captives.
                 double margin = captive == null ? 12 : Math.max(12, GripShape.radius(captive.getBbWidth(), captive.getBbHeight()) * 3);
                 if (!ordinary&&!mc.levelRenderer.getFrustum().isVisible(new AABB(root, tip).inflate(margin))) continue;
                 // a hand's or a ward's arm breaks nothing: it goes round the world instead of through it
                 // (but the prospecting hand, which goes into the ground after what it seeks)
-                arm(frame, root, tip, grip, grow, clock, i, cam, captive, shell, e.getKey() < 0 && e.getKey() > -2_500_000 ? solid() : null);
+                // a parrying hand is as big as the blow it takes (told where a held thing would be)
+                boolean parrying = e.getKey() <= -2_000_000 && e.getKey() > -3_000_000;
+                sized = parrying ? b.arms()[i * S + 7] / 0.3 : Double.NaN;
+                try {
+                    arm(frame, root, tip, grip, grow, clock, i, cam, captive, shell, e.getKey() < 0 && e.getKey() > -2_500_000 ? solid() : null);
+                } finally {
+                    sized = Double.NaN;
+                }
             }
             // one's own arms, seen from one's own eyes, never stand in the way of seeing
             if(mc.player!=null&&e.getKey()==mc.player.getId()&&mc.options.getCameraType().isFirstPerson()) {
@@ -276,13 +285,17 @@ public final class ClientLegion {
         try { buildArm(frame,root,tip,grip,grow,clock,i,cam,captive,shell,keepClear); }
         finally {frame.lod=previous;}
     }
+    /** How big the arm being drawn is, if it is not as big as the legion's (NaN: it is). */
+    private static double sized = Double.NaN;
+
     static void buildArm(ClientArms.Frame frame, Vec3 root, Vec3 tip, Legion.Grip grip, double grow, double clock, int i, Vec3 cam, Entity captive,
                             Vec3 shell, io.github.miguellopesdel.rangi.arms.Contact.Solid keepClear) {
         if (shell != null && captive == null) {
-            shellHand(frame, root, tip, grow, clock, i, cam, shell);
+            if (grip == Legion.Grip.SEAL) ring(frame, grow, clock, i, cam, shell);
+            else yarn(frame, root, grow, clock, i, cam, shell);
             return;
         }
-        double scale = 1 + (GIANT - 1) * grow;
+        double scale = Double.isNaN(sized) ? 1 + (GIANT - 1) * grow : sized;
         double reach = Math.max(2, tip.distanceTo(root));
         // out of its tear in the air in an arch toward the hand
         Vec3 rise = root.lerp(tip, 0.3).add(0, Math.min(reach * 0.3, 8), 0);
@@ -340,6 +353,75 @@ public final class ClientLegion {
         double curl = 0.38 + 0.06 * Math.sin(clock * 0.08 + phase);
         ClientArms.hand(frame, wrist, dir, down, i % 2 == 0 ? -1 : 1, len, curl, 0.14, clock, phase, grow, root, cam);
         frame.puffs.add(new ClientArms.Puff(root.subtract(cam), 1.6 * grow, (float) (0.5 * grow)));
+    }
+
+    /**
+     * An arm wound into the shut dome: a ring of its own round it, all the way and a little more, thicker
+     * than the rings lie apart (so each lies over the next and nothing shows between), its hand lying over
+     * where it began. Coming, it winds round as it grows.
+     */
+    private static void ring(ClientArms.Frame frame, double grow, double clock, int i, Vec3 cam, Vec3 centre) {
+        double r = io.github.miguellopesdel.rangi.arms.DomeHands.SHUT, shown = Math.min(1, grow * 1.2);
+        double thick = io.github.miguellopesdel.rangi.arms.DomeHands.ringThickness();
+        int n = 56;
+        ClientArms.SurfacePath tube = frame.tube(n, 10, false);
+        double[] pts = tube.coordinates(), radius = tube.radius();
+        float[] alpha = tube.alpha();
+        float a = (float) Math.min(1, grow * 1.5);
+        for (int k = 0; k < n; k++) {
+            double u = k / (double) (n - 1) * shown;
+            Vec3 p = centre.add(io.github.miguellopesdel.rangi.arms.DomeHands.ring(i, u, clock).scale(r));
+            pts[k * 3] = p.x - cam.x;
+            pts[k * 3 + 1] = p.y - cam.y;
+            pts[k * 3 + 2] = p.z - cam.z;
+            radius[k] = thick * Math.min(1, 0.35 + k * 0.2);
+            alpha[k] = a;
+        }
+        Vec3 end = io.github.miguellopesdel.rangi.arms.DomeHands.ring(i, shown, clock);
+        Vec3 ahead = io.github.miguellopesdel.rangi.arms.DomeHands.ring(i, shown + 0.02, clock).subtract(end);
+        Vec3 along = ahead.lengthSqr() < 1e-8 ? new Vec3(0, 1, 0) : ahead.normalize();
+        double[] curls = {0.2, 0.2, 0.2, 0.2, 0.1};
+        Vec3 start = centre.add(io.github.miguellopesdel.rangi.arms.DomeHands.ring(i, 0, clock).scale(r));
+        ClientArms.hand(frame, new io.github.miguellopesdel.rangi.arms.HandShape.Pose(centre.add(end.scale(r)), along, end, i % 2 == 0 ? 1 : -1, 1.6, curls, 0.22),
+                grow, start, cam);
+    }
+
+    /**
+     * An arm wound into the closed dome, as yarn is wound into a ball: out of its tear and up onto the
+     * dome from outside its middle, then round it along a great circle of its own, in a layer of its own
+     * (where two cross, one lies over the other), its hand lying flat on the dome where it ends, palm in.
+     * Coming, it winds out along its way as it grows. One tube, end to end: nothing of it through another.
+     */
+    private static void yarn(ClientArms.Frame frame, Vec3 root, double grow, double clock, int i, Vec3 cam, Vec3 centre) {
+        // (it comes out of the air on the dome itself, where its winding begins: nothing of it crosses the
+        // inside of the dome, where its owner is and looks out from)
+        double r = io.github.miguellopesdel.rangi.arms.DomeHands.radius(i), shown = Math.min(1, grow * 1.2);
+        int arc = 44;
+        ClientArms.SurfacePath tube = frame.tube(arc, 10, false);
+        double[] pts = tube.coordinates(), radius = tube.radius();
+        float[] alpha = tube.alpha();
+        float a = (float) Math.min(1, grow * 1.5);
+        double thick = 0.38;
+        for (int k = 0; k < arc; k++) {
+            double u = k / (double) (arc - 1) * shown;
+            Vec3 p = centre.add(io.github.miguellopesdel.rangi.arms.DomeHands.along(i, u, clock).scale(r));
+            pts[k * 3] = p.x - cam.x;
+            pts[k * 3 + 1] = p.y - cam.y;
+            pts[k * 3 + 2] = p.z - cam.z;
+            // drawn out of the air at its start, thickest along its winding, a little thinner toward its hand
+            radius[k] = thick * Math.min(1, 0.35 + k * 0.22) * (1 - 0.25 * u);
+            alpha[k] = a;
+        }
+        Vec3 start = centre.add(io.github.miguellopesdel.rangi.arms.DomeHands.along(i, 0, clock).scale(r));
+        frame.puffs.add(new ClientArms.Puff(start.subtract(cam), 0.5 * grow, (float) (0.35 * grow)));
+        root = start;
+        // its hand where it ends, flat on the dome, palm in, along its way
+        Vec3 end = io.github.miguellopesdel.rangi.arms.DomeHands.along(i, shown, clock);
+        Vec3 ahead = io.github.miguellopesdel.rangi.arms.DomeHands.along(i, Math.min(1.02, shown + 0.02), clock).subtract(end);
+        Vec3 wrist = centre.add(end.scale(r));
+        Vec3 along = ahead.lengthSqr() < 1e-8 ? new Vec3(0, 1, 0).cross(end).normalize() : ahead.normalize();
+        double[] curls = {0.22, 0.22, 0.22, 0.22, 0.1};
+        ClientArms.hand(frame, new io.github.miguellopesdel.rangi.arms.HandShape.Pose(wrist, along, end, i % 2 == 0 ? 1 : -1, 1.9, curls, 0.22), grow, root, cam);
     }
 
     /**

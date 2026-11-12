@@ -24,7 +24,9 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class ManifestArms {
     /** The techniques; the fifth (number 4) is the hand (Grasp), that seizes one creature; the sixth (5), being borne up (Lift). */
-    public static final int MODES = 8;
+    public static final int MODES = 9;
+    /** The ninth (8): parrying (Parry), turned on and off rather than swung. */
+    public static final int PARRY = 8;
     /** The fourth technique: the legion of arms (Legion), summoned and bidden rather than swung. */
     public static final int LEGION = 3;
     private static final String HIDDEN = "rangiArmsHidden";
@@ -41,6 +43,10 @@ public final class ManifestArms {
         if (player.isShiftKeyDown()) { dismiss(player); return; }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == LEGION) {
             Legion.toggle(player);
+            return;
+        }
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == PARRY) {
+            Parry.toggle(player);
             return;
         }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == 4) {
@@ -123,6 +129,7 @@ public final class ManifestArms {
     public static void tick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer p)) return;
         Ward.listen();
+        Parry.listen();
         Lift.listen();
         SoftLanding.listen();
         Prospect.listen();
@@ -130,6 +137,21 @@ public final class ManifestArms {
         ArmsPacket state = ACTIVE.get(p.getUUID());
         if (state != null && (!p.isAlive() || p.isSpectator() || state.owner() != p.getId()
                 || !RangiPowers.can(p, RangiAbility.ARMS))) dismiss(p);
+        if (p.isAlive() && RangiPowers.can(p, RangiAbility.ARMS)) see(p);
+    }
+
+    /**
+     * Whoever has the arms sees all there is, dark or not: lit as if by day in caves and at night, and
+     * nothing that darkens the eyes (a warden's darkness, blindness) takes hold of them. Kept up quietly
+     * (no swirls about them, no mark on the screen), renewed well before it would start to flicker, and
+     * never cutting short a longer sight of the same kind they had already.
+     */
+    private static void see(ServerPlayer p) {
+        var sight = p.getEffect(net.minecraft.world.effect.MobEffects.NIGHT_VISION);
+        if (sight == null || sight.getDuration() < 260 && !sight.isInfiniteDuration())
+            p.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.NIGHT_VISION, 440, 0, true, false, false));
+        if (p.hasEffect(net.minecraft.world.effect.MobEffects.DARKNESS)) p.removeEffect(net.minecraft.world.effect.MobEffects.DARKNESS);
+        if (p.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS)) p.removeEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
     }
 
     @SubscribeEvent

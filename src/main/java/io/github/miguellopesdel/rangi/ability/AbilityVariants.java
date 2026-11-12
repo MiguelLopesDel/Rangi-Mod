@@ -112,9 +112,14 @@ public final class AbilityVariants {
             case ARMS -> {
                 // while the hand holds something, B chooses its fate (what the prospecting arms go after is chosen on their screen);
                 // while the legion stands, B bids it
-                if (io.github.miguellopesdel.rangi.arms.Grasp.holding(player)) io.github.miguellopesdel.rangi.arms.Grasp.cycle(player);
-                else if (io.github.miguellopesdel.rangi.arms.Uproot.holding(player)) io.github.miguellopesdel.rangi.arms.Uproot.cycle(player);
-                else if (io.github.miguellopesdel.rangi.arms.Legion.active(player)) io.github.miguellopesdel.rangi.arms.Legion.cycle(player);
+                // (each only in its own technique: in any other, B goes on to the next technique, the legion or the hand
+                // going on meanwhile, so another can be used with them)
+                int mode = Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), io.github.miguellopesdel.rangi.arms.ManifestArms.MODES);
+                boolean legionMode = mode == io.github.miguellopesdel.rangi.arms.ManifestArms.LEGION
+                        || mode == io.github.miguellopesdel.rangi.arms.ManifestArms.REARGUARD || mode == io.github.miguellopesdel.rangi.arms.ManifestArms.BEATDOWN;
+                if (mode == 4 && io.github.miguellopesdel.rangi.arms.Grasp.holding(player)) io.github.miguellopesdel.rangi.arms.Grasp.cycle(player);
+                else if (mode == 7 && io.github.miguellopesdel.rangi.arms.Uproot.holding(player)) io.github.miguellopesdel.rangi.arms.Uproot.cycle(player);
+                else if (legionMode && io.github.miguellopesdel.rangi.arms.Legion.active(player)) io.github.miguellopesdel.rangi.arms.Legion.cycle(player);
                 else io.github.miguellopesdel.rangi.arms.ManifestArms.cycleMode(player);
             }
             default -> {

@@ -45,6 +45,11 @@ final class ShadowMesh {
     private long[] indexLayouts = new long[256];
     private int[] indexOffsets = new int[256];
     private int layoutCount;
+    /**
+     * How many of the remembered index layouts still hold: once one is written again, those after it were
+     * (or may have been) written over, whatever they say.
+     */
+    private int layoutsKnown;
     private static final boolean LITTLE_ENDIAN = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
     // the palm's shape is the one hands have everywhere (drawn, touched, measured)
     private static final double[] PALM_SHAPE = io.github.miguellopesdel.rangi.arms.HandShape.palmShape(false);
@@ -123,7 +128,7 @@ final class ShadowMesh {
         }
         long layout = (long)base<<32 | (long)rings<<8 | sides;
         int offset = indices.position();
-        if (indexLayouts[layoutCount] != layout || indexOffsets[layoutCount] != offset) {
+        if (layoutCount >= layoutsKnown || indexLayouts[layoutCount] != layout || indexOffsets[layoutCount] != offset) {
             indicesDirty = true;
             long cursor = MemoryUtil.memAddress(indices, 0) + offset;
             for (int ring=1;ring<rings;ring++) {
@@ -137,6 +142,7 @@ final class ShadowMesh {
                 }
             }
             indexLayouts[layoutCount]=layout;indexOffsets[layoutCount]=offset;
+            layoutsKnown=layoutCount+1;
         }
         layoutCount++;
         indices.position(offset+bytes);

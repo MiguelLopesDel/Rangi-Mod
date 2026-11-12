@@ -672,7 +672,8 @@ public final class Prospect {
             ArmLoot.deliver(player, item);
         }
         if (experience > 0) player.giveExperiencePoints(experience);
-        level.playSound(null, BlockPos.containing(hand.tip), SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 0.5F, 1.6F);
+        level.playSound(null, BlockPos.containing(hand.tip), SoundEvents.GRAVEL_BREAK, SoundSource.PLAYERS, 1.0F, 0.6F);
+        level.playSound(null, BlockPos.containing(hand.tip), SoundEvents.STONE_BREAK, SoundSource.PLAYERS, 0.8F, 0.5F);
         hand.torn.clear();
         hand.tornAt.clear();
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), LegionClusterPacket.gone(key(player.getId()), hand.index));

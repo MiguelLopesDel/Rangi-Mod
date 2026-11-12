@@ -31,8 +31,12 @@ import java.util.List;
 final class UprootHands {
     /** A hand of the legion, grown: the size every hand is, unless it must be smaller to fit. */
     static final double HAND = 0.3 * 26;
-    /** How far a finger opens: a little past straight. */
-    private static final double STRAIGHT = -0.25;
+    /** How far a finger opens: a little past straight; the thumb, out from the hand, further (as when the hand is laid flat). */
+    private static final double STRAIGHT = -0.25, THUMB_OUT = -0.7;
+
+    private static double opens(int finger) {
+        return finger == 4 ? THUMB_OUT : STRAIGHT;
+    }
 
     /** How far a hand may press into the piece it holds (as the world sees the piece, while it is in it). */
     static final double PRESS = 0.06;
@@ -51,7 +55,7 @@ final class UprootHands {
      * hands against its sides; by one great hand from above, as a claw takes things; or lying in one
      * great hand's palm (taken from above as by the claw, the hand going round under it as it comes up).
      */
-    enum Style { PINCH, PAIRS, CLAW, PALM }
+    enum Style { PINCH, PAIRS, CLAW, PALM, CRADLE }
 
     /** The server's stages a piece goes through (as it numbers them) that take it down: carried and let down, raised and driven down. */
     static final int STAGE_CARRY = 4, STAGE_LOWER = 5, STAGE_RAISE = 9, STAGE_DROP = 10;
@@ -67,7 +71,7 @@ final class UprootHands {
     /** The piece's own blocks, as solid, in its grid space. */
     static Contact.Solid own(ClientUproot.Piece p) {
         // (as a dense grid: it is asked about thousands of times over while the hands are worked out)
-        return new Contact.Voxels(p.local);
+        return p.voxels();
     }
 
     /** How it is taken by default (with nothing about it in the way): the first of its ways. */
@@ -96,53 +100,95 @@ final class UprootHands {
      * squeezed smaller about it); each only if it really pinches this piece (both pads on it, nothing of
      * the hand in it). Then pairs of hands along its long sides, or its other two.
      */
+    /**
+     * The piece seen in its own frame, as the hands take it: the way it is long (its main axis, from how
+     * its blocks lie, not the world's), the way across that, its middle, and how long and wide it is that
+     * way (a path laid on the diagonal is long and narrow, not a great square).
+     */
+    record Frame(Vec3 centre, Vec3 along, Vec3 thin, double length, double width) {
+        Frame swapped() {
+            return new Frame(centre, thin, along, width, length);
+        }
+    }
+
+    static Frame frame(ClientUproot.Piece p) {
+        int n = p.local.size();
+        double mx = 0, mz = 0;
+        for (long packed : p.local) {
+            mx += net.minecraft.core.BlockPos.getX(packed) + 0.5;
+            mz += net.minecraft.core.BlockPos.getZ(packed) + 0.5;
+        }
+        mx /= n;
+        mz /= n;
+        double cxx = 0, czz = 0, cxz = 0;
+        for (long packed : p.local) {
+            double x = net.minecraft.core.BlockPos.getX(packed) + 0.5 - mx, z = net.minecraft.core.BlockPos.getZ(packed) + 0.5 - mz;
+            cxx += x * x;
+            czz += z * z;
+            cxz += x * z;
+        }
+        // its main axis (of how its blocks spread, on the level), kept square to the blocks if it nearly is
+        double angle = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+        double square = Math.round(angle / (Math.PI / 2)) * (Math.PI / 2);
+        if (Math.abs(angle - square) < Math.toRadians(12) || Math.abs(cxx - czz) + Math.abs(cxz) < 1e-9) angle = square;
+        Vec3 along = new Vec3(Math.cos(angle), 0, Math.sin(angle)), thin = new Vec3(-Math.sin(angle), 0, Math.cos(angle));
+        double ha = 0.5 * (Math.abs(along.x) + Math.abs(along.z)), ht = 0.5 * (Math.abs(thin.x) + Math.abs(thin.z));
+        double a0 = Double.MAX_VALUE, a1 = -Double.MAX_VALUE, t0 = Double.MAX_VALUE, t1 = -Double.MAX_VALUE;
+        for (long packed : p.local) {
+            double x = net.minecraft.core.BlockPos.getX(packed) + 0.5 - mx, z = net.minecraft.core.BlockPos.getZ(packed) + 0.5 - mz;
+            double a = x * along.x + z * along.z, t = x * thin.x + z * thin.z;
+            a0 = Math.min(a0, a - ha);
+            a1 = Math.max(a1, a + ha);
+            t0 = Math.min(t0, t - ht);
+            t1 = Math.max(t1, t + ht);
+        }
+        Vec3 centre = new Vec3(mx, 0, mz).add(along.scale((a0 + a1) / 2)).add(thin.scale((t0 + t1) / 2));
+        Frame f = new Frame(centre, along, thin, a1 - a0, t1 - t0);
+        return f.width() > f.length() ? f.swapped() : f;
+    }
+
     static void each(ClientUproot.Piece p, java.util.function.Predicate<List<Plan>> take) {
         Contact.Solid own = own(p);
-        double ex = p.maxX - p.minX + 1, ez = p.maxZ - p.minZ + 1;
+        Frame frame = frame(p);
         double widest = widestPinch();
-        boolean pinchable = Math.min(ex, ez) <= widest;
+        boolean pinchable = frame.width() <= widest;
         if (p.local.size() == 1) {
             // a block: pinched (a hand made smaller if it must be), else pairs of hands
-            if (pinches(p, own, take, new double[]{1, 0.8, 0.65, 0.52, 0.4})) return;
-            pairs(p, own, take);
+            if (pinches(p, own, frame, take, new double[]{1, 0.8, 0.65, 0.52, 0.4})) return;
+            pairs(p, own, frame, take);
             return;
         }
         // more than a block (a set, a structure): by lot (the same for everyone who sees it, drawn from what
         // it is), pinched (by a hand as big as it needs), pairs of hands, or one great hand clawing it or
         // bearing it in its palm; the others after, in case the one drawn does not fit where it is
-        List<Style> styles = new ArrayList<>(List.of(Style.PAIRS, Style.PINCH, Style.CLAW, Style.PALM));
+        List<Style> styles = new ArrayList<>(List.of(Style.PAIRS, Style.PINCH, Style.CLAW, Style.PALM, Style.CRADLE));
         java.util.Collections.shuffle(styles, new java.util.Random(p.local.hashCode() * 31L + p.local.size()));
         for (Style style : styles) {
             boolean done = switch (style) {
-                case PAIRS -> pairs(p, own, take);
+                case PAIRS -> pairs(p, own, frame, take);
                 // a hand pinching it, of its own size if it can, else a great hand big enough to pinch it easily
                 // (well within how wide it opens, where a pinch is clean); only up to some four times a hand's
                 // size: beyond that it looks better clawing, bearing it, or as pairs
-                case PINCH -> pinchable && pinches(p, own, take, new double[]{1, 0.8, 0.65, 0.52, 0.4})
-                        || Math.min(ex, ez) / (widest * 0.6) <= 4 && greatPinch(p, own, take, Math.max(1.2, Math.min(ex, ez) / (widest * 0.6)));
-                case CLAW -> great(p, own, take, false);
-                case PALM -> great(p, own, take, true);
+                case PINCH -> pinchable && pinches(p, own, frame, take, new double[]{1, 0.8, 0.65, 0.52, 0.4})
+                        || frame.width() / (widest * 0.6) <= 32 && greatPinch(p, own, frame, take, Math.max(1.2, frame.width() / (widest * 0.6)));
+                case CLAW -> great(p, own, frame, take, false);
+                case PALM -> great(p, own, frame, take, true);
+                case CRADLE -> cradle(p, own, frame, take);
             };
             if (done) return;
         }
     }
 
     /** Pinches of it at those sizes (as a share of a hand's): across either way it is thin enough, from either end, either hand. */
-    private static boolean pinches(ClientUproot.Piece p, Contact.Solid own, java.util.function.Predicate<List<Plan>> take, double[] sizes) {
-        double x0 = p.minX, x1 = p.maxX + 1, z0 = p.minZ, z1 = p.maxZ + 1, h = p.maxY + 1;
-        double ex = x1 - x0, ez = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-        Vec3 xAxis = new Vec3(1, 0, 0), zAxis = new Vec3(0, 0, 1);
-        boolean thinX = ex <= ez;
-        double widest = widestPinch();
+    private static boolean pinches(ClientUproot.Piece p, Contact.Solid own, Frame frame, java.util.function.Predicate<List<Plan>> take, double[] sizes) {
+        double h = p.maxY + 1, widest = widestPinch();
         for (double size : sizes)
-            for (int k = 0; k < 2; k++) {
-                boolean acrossX = k == 0 ? thinX : !thinX;
-                double t = acrossX ? ex : ez, length = acrossX ? ez : ex;
+            for (Frame f : new Frame[]{frame, frame.swapped()}) {
+                double t = f.width(), length = f.length();
                 if (t > widest * size) continue;
-                Vec3 thin = acrossX ? xAxis : zAxis, along = acrossX ? zAxis : xAxis;
                 for (int sign = 1; sign >= -1; sign -= 2)
                     for (int side = 1; side >= -1; side -= 2) { // the right hand or the left (only if the right one pinches it at all)
-                        Plan plan = pinch(own, cx, cz, h, t, thin, along.scale(sign), h > Math.max(1.5, length * 1.2), side, size);
+                        Plan plan = pinch(own, f.centre().x, f.centre().z, h, t, f.thin(), f.along().scale(sign), h > Math.max(1.5, length * 1.2), side, size);
                         if (pinchers(own, plan.hold()) >= -0.02 && pads(own, plan.hold()) <= 0.1) {
                             if (take.test(List.of(plan))) return true;
                         } else if (side == 1) break;
@@ -152,35 +198,39 @@ final class UprootHands {
     }
 
     /** One great hand pinching it across the way it is thin, from either end (the right hand, else the left). */
-    private static boolean greatPinch(ClientUproot.Piece p, Contact.Solid own, java.util.function.Predicate<List<Plan>> take, double size) {
-        double x0 = p.minX, x1 = p.maxX + 1, z0 = p.minZ, z1 = p.maxZ + 1, h = p.maxY + 1;
-        double ex = x1 - x0, ez = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-        boolean thinX = ex <= ez;
-        Vec3 thin = thinX ? new Vec3(1, 0, 0) : new Vec3(0, 0, 1), along = thinX ? new Vec3(0, 0, 1) : new Vec3(1, 0, 0);
-        double t = Math.min(ex, ez), length = Math.max(ex, ez);
+    private static boolean greatPinch(ClientUproot.Piece p, Contact.Solid own, Frame f, java.util.function.Predicate<List<Plan>> take, double size) {
+        double h = p.maxY + 1;
+        // across it where its weight's middle is (as the great hands hold), by how wide it is there
+        // across the whole of it, where its weight is along it: its two faces that way between finger and thumb
+        Vec3 grip = balance(p);
+        double[] ext = span(p, f.thin(), grip);
+        Vec3 centre = grip.add(f.thin().scale((ext[0] + ext[1]) / 2));
+        double width = ext[1] - ext[0];
         for (int sign = 1; sign >= -1; sign -= 2) {
-            Plan plan = pinch(own, cx, cz, h, t, thin, along.scale(sign), h > Math.max(1.5, length * 1.2), sign, size);
+            Plan plan = pinch(own, centre.x, centre.z, h, width, f.thin(), f.along().scale(sign), h > Math.max(1.5, f.length() * 1.2), sign, size);
             if (pinchers(own, plan.hold()) >= -0.02 && pads(own, plan.hold()) <= 0.1 && take.test(List.of(plan))) return true;
         }
         return false;
     }
 
     /** Pairs of hands along its long sides, or its other two. */
-    private static boolean pairs(ClientUproot.Piece p, Contact.Solid own, java.util.function.Predicate<List<Plan>> take) {
-        double x0 = p.minX, x1 = p.maxX + 1, z0 = p.minZ, z1 = p.maxZ + 1, h = p.maxY + 1;
-        double ex = x1 - x0, ez = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-        Vec3 xAxis = new Vec3(1, 0, 0), zAxis = new Vec3(0, 0, 1);
-        boolean thinX = ex <= ez;
-        for (int k = 0; k < 2; k++) {
-            boolean acrossX = k == 0 ? thinX : !thinX;
-            double length = acrossX ? ez : ex;
-            Vec3 thin = acrossX ? xAxis : zAxis, along = acrossX ? zAxis : xAxis;
-            double len = Math.max(2.5, Math.min(HAND, Math.max(h * 1.5, 2.5)));
+    private static boolean pairs(ClientUproot.Piece p, Contact.Solid own, Frame frame, java.util.function.Predicate<List<Plan>> take) {
+        double h = p.maxY + 1;
+        for (Frame f : new Frame[]{frame, frame.swapped()}) {
+            double length = f.length();
+            Vec3 thin = f.thin(), along = f.along();
+            // a hand as tall as it wants, and no more than three pairs of them: a great piece is taken by pairs
+            // of hands to match it, not by a crowd of small ones
+            // (each hand as big as the side it presses on: as tall as that, though no more than about twice as
+            // big as the piece is thick, so a thin column is not pressed by two great hands; and as long as its
+            // share of it)
+            double len = Math.max(2.5, Math.min(HAND * 16, Math.max(Math.min(HAND, h * 1.5),
+                    Math.max(Math.min(h * 1.2, 2 * f.width()), length / (3 * 1.1)))));
             int pairs = Math.max(1, (int) Math.ceil(length / (len * 1.1)));
             List<Plan> plans = new ArrayList<>();
             for (int i = 0; i < pairs; i++) {
                 double offset = ((i + 0.5) / pairs - 0.5) * length;
-                Vec3 slice = new Vec3(cx, 0, cz).add(along.scale(offset));
+                Vec3 slice = f.centre().add(along.scale(offset));
                 // where the piece really is in that slice of it (an L, a ring: not its bounds)
                 double[] reach = extent(p, thin, along, slice, len * 0.3);
                 if (reach == null) continue;
@@ -194,40 +244,50 @@ final class UprootHands {
     }
 
     /**
-     * One great hand, from above along either way of it, from either end: as a claw, its palm flat on the
-     * top and its fingers spread and closed down over the far side, the thumb over the near one; or (in
-     * its palm) the same hand gone round under it, palm up, the fingers closed up round it.
+     * One great hand, from above, across it (over its width, at the middle of its length, as one takes a
+     * plank by its middle; or across its other way), from either side: as a claw, its palm laid on the top
+     * (on what is highest under it) and its fingers closed down over the far edge, the thumb by the near
+     * one; or (in its palm) the same hand gone round under it, palm up, raised until the palm bears it,
+     * the fingers closed up round it. As big as it must be to reach across it, no more.
      */
-    private static boolean great(ClientUproot.Piece p, Contact.Solid own, java.util.function.Predicate<List<Plan>> take, boolean palm) {
-        double x0 = p.minX, x1 = p.maxX + 1, z0 = p.minZ, z1 = p.maxZ + 1, h = p.maxY + 1;
-        double ex = x1 - x0, ez = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    private static boolean great(ClientUproot.Piece p, Contact.Solid own, Frame frame, java.util.function.Predicate<List<Plan>> take, boolean palm) {
+        double h = p.maxY + 1;
         Vec3 up = new Vec3(0, 1, 0);
-        for (int k = 0; k < 2; k++) {
-            boolean longX = k == 0 ? ex >= ez : ex < ez;
-            Vec3 along = longX ? new Vec3(1, 0, 0) : new Vec3(0, 0, 1);
-            double length = longX ? ex : ez, across = longX ? ez : ex;
-            // big enough for its palm and knuckles to span it, and for its fingers to spread across it
-            double len = Math.max(length / 0.43, across / 0.4);
+        // where it is held: at its weight's middle (or the nearest of it there is, for a piece with a hole or a
+        // fork there), as one lifts a thing so it hangs level, not by whichever end its outline puts in the middle
+        Vec3 grip = balance(p);
+        double first = 0;
+        for (Frame f : new Frame[]{frame, frame.swapped()}) {
+            // held across it through where its weight is, from one side of the whole of it to the other (an
+            // antipodal grip on the piece, not on the slice of it there): the hand as big as that span needs
+            double[] ext = span(p, f.thin(), grip);
+            double across = ext[1] - ext[0];
+            Vec3 centre = grip;
+            double len = greatLength(across, h);
+            // the other way round only if that needs no much bigger a hand
+            if (f == frame) first = len;
+            else if (len > first * 1.3) break;
             for (int sign = 1; sign >= -1; sign -= 2) {
-                Vec3 a = along.scale(sign), centre = new Vec3(cx, 0, cz);
-                Vec3 wrist = centre.subtract(a.scale(length / 2)).add(0, h + 0.042 * len + 0.01, 0);
-                HandShape.Pose claw = settle(own, new HandShape.Pose(wrist, a, up, sign, len, new double[]{0.2, 0.2, 0.2, 0.2, 0.3}, 0.3), up);
+                Vec3 a = f.thin().scale(sign);
+                double far = sign > 0 ? ext[1] : -ext[0];
+                // its knuckles over the far edge where it is that narrow, its palm over the middle where it is wider
+                double reach = Math.min(far, 0.41 * len);
+                Vec3 wrist = centre.add(a.scale(reach - 0.41 * len)).add(0, h + 0.042 * len + 0.01, 0);
+                // (its thumb stretched out flat beside the palm, so the palm and not the ball of the thumb comes down on it)
+                HandShape.Pose claw = new HandShape.Pose(wrist, a, up, sign, len, new double[]{0.2, 0.2, 0.2, 0.2, THUMB_OUT}, 0.3);
+                // down onto it until the palm lies on what is highest under it
+                claw = toPalm(own, claw, up.scale(-1), h + 1);
+                claw = settle(own, claw, up);
                 Vec3 top = centre.add(0, h, 0);
                 Plan plan;
                 if (!palm) plan = new Plan(claw, claw, top, top, Style.CLAW);
                 else {
-                    // round under it, about the line along it through its middle: palm up below it
+                    // the same hand under it, palm up: rolled over about its own length (its wrist on the same
+                    // side, as one turns a hand over to slide it under a table), then up until it bears it
                     Vec3 pivot = centre.add(0, h / 2, 0);
-                    HandShape.Pose under = turned(claw, a, pivot, Math.PI);
-                    // up under it until it bears it (under something not flat, as a tree, what is lowest there)
-                    // (raised a little at a time to the first touch: raised the whole way, it would go up through it)
-                    for (double rise = 0; rise <= h + 2; rise += 0.05) {
-                        HandShape.Pose raised = under.moved(up.scale(rise));
-                        if (Contact.Shape.of(new HandShape.Pose[]{raised}).clearance(own, Vec3.ZERO) <= 0.02) {
-                            under = raised;
-                            break;
-                        }
-                    }
+                    // (opened again first, its thumb out flat: as the hand on top left them they would hold the palm off it)
+                    HandShape.Pose open = with(claw, new double[]{0.2, 0.2, 0.2, 0.2, THUMB_OUT});
+                    HandShape.Pose under = toPalm(own, turned(open, a, pivot, Math.PI), up, h + 2);
                     under = settle(own, under, up.scale(-1));
                     plan = new Plan(claw, under, top, centre, Style.PALM, a, pivot, Math.PI);
                 }
@@ -235,6 +295,227 @@ final class UprootHands {
             }
         }
         return false;
+    }
+
+    /**
+     * Several hands under it, palms up, spread over the whole of it (as a wide, thin thing is carried: a
+     * table by the people round it, a tray on the fingers of both hands), each under its own share of it,
+     * the fingers toward its middle: two, three, four or six of them, each as big as its share needs. Each
+     * comes down on its share from above first (to tear it out), then goes round under it as the great
+     * palm does.
+     */
+    private static boolean cradle(ClientUproot.Piece p, Contact.Solid own, Frame frame, java.util.function.Predicate<List<Plan>> take) {
+        // its columns seen from above, each weighed by how many blocks it has
+        java.util.Map<Long, int[]> count = new java.util.HashMap<>();
+        for (long packed : p.local) {
+            long col = net.minecraft.core.BlockPos.asLong(net.minecraft.core.BlockPos.getX(packed), 0, net.minecraft.core.BlockPos.getZ(packed));
+            count.computeIfAbsent(col, k -> new int[1])[0]++;
+        }
+        int n = count.size();
+        double[][] cols = new double[n][3];
+        int i = 0;
+        for (var e : count.entrySet()) {
+            cols[i][0] = net.minecraft.core.BlockPos.getX(e.getKey()) + 0.5;
+            cols[i][1] = net.minecraft.core.BlockPos.getZ(e.getKey()) + 0.5;
+            cols[i][2] = e.getValue()[0];
+            i++;
+        }
+        double h = p.maxY + 1;
+        Vec3 up = new Vec3(0, 1, 0);
+        for (int hands : new int[]{2, 3, 4, 6}) {
+            if (hands > n) break;
+            double[][] centres = shares(cols, hands);
+            List<Plan> plans = new ArrayList<>();
+            for (int c = 0; c < hands; c++) {
+                double cx = centres[c][0], cz = centres[c][1], r = 0.7;
+                for (double[] col : cols)
+                    if (nearest(centres, col) == c) r = Math.max(r, Math.hypot(col[0] - cx, col[1] - cz) + 0.7);
+                double len = Math.max(HAND * 0.6, Math.min(HAND * 16, r / 0.5));
+                Vec3 to = new Vec3(frame.centre().x - cx, 0, frame.centre().z - cz);
+                Vec3 fwd = to.lengthSqr() < 0.25 ? frame.along() : to.normalize();
+                // its palm's middle over its share's, a little out from it toward the edge (its fingers reach in)
+                Vec3 middle = new Vec3(cx, 0, cz).subtract(fwd.scale(len * 0.15));
+                int side = c % 2 == 0 ? 1 : -1;
+                Vec3 wrist = middle.subtract(fwd.scale(len * 0.22)).add(0, h + 0.042 * len + 0.01, 0);
+                HandShape.Pose claw = new HandShape.Pose(wrist, fwd, up, side, len, new double[]{0.2, 0.2, 0.2, 0.2, THUMB_OUT}, 0.3);
+                claw = toPalm(own, claw, up.scale(-1), h + 1);
+                claw = settle(own, claw, up);
+                Vec3 pivot = middle.add(0, h / 2, 0);
+                HandShape.Pose open = with(claw, new double[]{0.2, 0.2, 0.2, 0.2, THUMB_OUT});
+                HandShape.Pose under = toPalm(own, turned(open, fwd, pivot, Math.PI), up, h + 2);
+                under = settle(own, under, up.scale(-1));
+                // (a hand that cannot lie under its share without going into it, a trunk in its way: not so many hands)
+                if (!clear(own, under, -0.04) || !clear(own, claw, -0.04)) {
+                    plans = null;
+                    break;
+                }
+                plans.add(new Plan(claw, under, middle.add(0, h, 0), middle, Style.CRADLE, fwd, pivot, Math.PI));
+            }
+            if (plans != null && take.test(plans)) return true;
+        }
+        return false;
+    }
+
+    /** Its columns shared out among so many hands (the middles of the shares), each share as near together as can be. */
+    static double[][] shares(double[][] cols, int k) {
+        // first middles as far apart as they come (the first the farthest from the middle of all), then settled
+        double mx = 0, mz = 0, w = 0;
+        for (double[] c : cols) {
+            mx += c[0] * c[2];
+            mz += c[1] * c[2];
+            w += c[2];
+        }
+        mx /= w;
+        mz /= w;
+        double[][] centres = new double[k][2];
+        double best = -1;
+        for (double[] c : cols) {
+            double d = Math.hypot(c[0] - mx, c[1] - mz);
+            if (d > best) {
+                best = d;
+                centres[0] = new double[]{c[0], c[1]};
+            }
+        }
+        for (int j = 1; j < k; j++) {
+            double far = -1;
+            for (double[] c : cols) {
+                double d = Double.MAX_VALUE;
+                for (int q = 0; q < j; q++) d = Math.min(d, Math.hypot(c[0] - centres[q][0], c[1] - centres[q][1]));
+                if (d > far) {
+                    far = d;
+                    centres[j] = new double[]{c[0], c[1]};
+                }
+            }
+        }
+        for (int round = 0; round < 12; round++) {
+            double[][] sum = new double[k][3];
+            for (double[] c : cols) {
+                int q = nearest(centres, c);
+                sum[q][0] += c[0] * c[2];
+                sum[q][1] += c[1] * c[2];
+                sum[q][2] += c[2];
+            }
+            for (int q = 0; q < k; q++) if (sum[q][2] > 0) centres[q] = new double[]{sum[q][0] / sum[q][2], sum[q][1] / sum[q][2]};
+        }
+        return centres;
+    }
+
+    private static int nearest(double[][] centres, double[] c) {
+        int best = 0;
+        double d = Double.MAX_VALUE;
+        for (int q = 0; q < centres.length; q++) {
+            double e = (c[0] - centres[q][0]) * (c[0] - centres[q][0]) + (c[1] - centres[q][1]) * (c[1] - centres[q][1]);
+            if (e < d) {
+                d = e;
+                best = q;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * How long a great hand is: its palm over the width where it holds, no smaller than the height wants, and
+     * grown with how much there is of it (as the root of the ground it covers: a great slab or a mountain's
+     * worth of ground is borne by a hand to match it, a path by one its own size).
+     */
+    private static double greatLength(double across, double h) {
+        return Math.max(HAND * 0.6, Math.min(HAND * 32, Math.max(across / 0.41, h * 1.4)));
+    }
+
+    /**
+     * Where the whole piece begins and ends along a way (level), measured from a point: the faces a grip
+     * across it that way must reach (each column's square counted whole, as far as it reaches that way).
+     */
+    static double[] span(ClientUproot.Piece p, Vec3 way, Vec3 from) {
+        double lo = 0, hi = 0, half = 0.5 * (Math.abs(way.x) + Math.abs(way.z));
+        for (long packed : p.columns()) {
+            double d = (net.minecraft.core.BlockPos.getX(packed) + 0.5 - from.x) * way.x + (net.minecraft.core.BlockPos.getZ(packed) + 0.5 - from.z) * way.z;
+            lo = Math.min(lo, d - half);
+            hi = Math.max(hi, d + half);
+        }
+        return new double[]{lo, hi};
+    }
+
+    /** How many columns of it there are, seen from above. */
+    private static int columns(ClientUproot.Piece p) {
+        return p.columns().size();
+    }
+
+    /** The middle of its weight, on the level, moved to the middle of the nearest column of it if none is there. */
+    static Vec3 balance(ClientUproot.Piece p) {
+        double mx = 0, mz = 0;
+        for (long packed : p.local) {
+            mx += net.minecraft.core.BlockPos.getX(packed) + 0.5;
+            mz += net.minecraft.core.BlockPos.getZ(packed) + 0.5;
+        }
+        mx /= p.local.size();
+        mz /= p.local.size();
+        double best = Double.MAX_VALUE, bx = mx, bz = mz;
+        for (long packed : p.local) {
+            double x = net.minecraft.core.BlockPos.getX(packed) + 0.5, z = net.minecraft.core.BlockPos.getZ(packed) + 0.5;
+            double d = (x - mx) * (x - mx) + (z - mz) * (z - mz);
+            if (d < best) {
+                best = d;
+                bx = x;
+                bz = z;
+            }
+        }
+        return new Vec3(bx, 0, bz);
+    }
+
+    /** A hand moved a little at a time along a way until its palm touches the piece (its palm, not a finger first). */
+    private static HandShape.Pose toPalm(Contact.Solid own, HandShape.Pose pose, Vec3 way, double far) {
+        // stepped on by as far as it is from the piece, which never takes it past the surface (a sphere
+        // traced along the way); one that starts in it (turned round under it, say) is first backed out
+        HandShape.Pose there = pose;
+        double moved = 0;
+        for (int step = 0; step < 128; step++) {
+            double gap = palmClearance(own, there);
+            if (gap >= 0 && gap <= 0.015) return there;
+            double by = gap < 0 ? Math.min(gap, -0.01) : Math.max(gap - 0.005, 0.005);
+            if (gap >= 0.29) {
+                // nothing near enough to be measured: as far as a ball round the whole palm (and the ball of
+                // the thumb) is clear by, so a great hand far from it gets there in a few long steps
+                HandShape.Palm pm = HandShape.palm(there);
+                Vec3 c = pm.centre();
+                double round = pm.across().length() + pm.along().length() + pm.thick().length();
+                for (double t = 32; t >= 0.5; t /= 2)
+                    if (Contact.clearance(own, c.x, c.y, c.z, round + t) >= 0) {
+                        by = Math.max(by, t);
+                        break;
+                    }
+            }
+            moved += by;
+            if (moved > far) return pose;
+            there = there.moved(way.scale(by));
+        }
+        return there;
+    }
+
+    /**
+     * How far the palm is from the piece: the palm itself and the ball of the thumb, which stands below it
+     * (a hand laid flat rests on that ball and the heel, not on the hollow between them).
+     */
+    static double palmClearance(Contact.Solid own, HandShape.Pose pose) {
+        HandShape.Palm palm = HandShape.palm(pose);
+        double[] pts = HandShape.palmPoints(palm, false);
+        double least = Double.MAX_VALUE;
+        for (int i = 0; i < pts.length; i += 3) least = Math.min(least, Contact.clearance(own, pts[i], pts[i + 1], pts[i + 2], 0));
+        // and its face, at points near enough together that no block slips between them (the outline of a
+        // great hand's palm is further apart than a block is wide)
+        Vec3 face = palm.centre().subtract(palm.thick()), across = palm.across(), along = palm.along();
+        int nu = Math.min(24, (int) Math.ceil(across.length() * 2 / 0.5)), nv = Math.min(24, (int) Math.ceil(along.length() * 2 / 0.5));
+        for (int i = 0; i <= nu; i++)
+            for (int j = 0; j <= nv; j++) {
+                double u = -0.9 + 1.8 * i / Math.max(1, nu), v = -0.9 + 1.8 * j / Math.max(1, nv);
+                least = Math.min(least, Contact.clearance(own, face.x + across.x * u + along.x * v, face.y + across.y * u + along.y * v,
+                        face.z + across.z * u + along.z * v, 0));
+            }
+        double[] thumb = new double[HandShape.FINGER_POINTS * 3], radius = new double[HandShape.FINGER_POINTS];
+        HandShape.finger(pose, 4, thumb, radius);
+        for (int i = 0; i < 2; i++)
+            least = Math.min(least, Contact.clearance(own, thumb[i * 3], thumb[i * 3 + 1], thumb[i * 3 + 2], radius[i]));
+        return least;
     }
 
     /** A pose turned so far about a line (`axis`, through `pivot`), rigidly: the hand going round. */
@@ -335,8 +616,13 @@ final class UprootHands {
         Vec3 above = along.scale(0.35).add(0, 1, 0).normalize();
         double inside = Math.max(0.05, t - 0.7);
         HandShape.Pose pull = pinchPose(top, thin, above, inside, side, size);
-        for (int k = 0; k < 20 && pinchers(own, pull) < -0.01; k++) {
-            top = top.add(up.scale(0.04));
+        // (raised until the finger and the thumb are clear of it, all along them, not only their pads: a great
+        // hand's finger lying on the top would otherwise be in it between its pads and its knuckle)
+        for (int k = 0; k < 16; k++) {
+            double into = Math.min(pinchers(own, pull), Math.min(Contact.clearance(own, pull, 0), Contact.clearance(own, pull, 4)));
+            if (into >= -0.01) break;
+            // (up by as far as it is in: a few steps, however great the hand)
+            top = top.add(up.scale(Math.max(0.04, -into + 0.01)));
             pull = pinchPose(top, thin, above, inside, side, size);
         }
         pull = others(own, pull);
@@ -533,14 +819,16 @@ final class UprootHands {
             double[] curls = pose.curl().clone();
             for (int f = 0; f < 5; f++) {
                 HandShape.Pose now = with(pose, curls);
-                // opened as far as a finger opens: a little past straight (laid flat, a finger straightens out
-                // of the bend it has at rest, and the little ones bend most at rest)
-                while (curls[f] > STRAIGHT && Contact.clearance(own, now, f) < 0) {
-                    curls[f] = Math.max(STRAIGHT, curls[f] - 0.05);
+                // opened as far as a finger opens: past straight (laid flat, a finger straightens out of the bend
+                // it has at rest, and the little ones bend most at rest; under something rounded, bent back
+                // along it rather than the whole hand held off it)
+                double most = opens(f) - 0.25;
+                while (curls[f] > most && Contact.clearance(own, now, f) < 0) {
+                    curls[f] = Math.max(most, curls[f] - 0.05);
                     now = with(pose, curls);
                 }
             }
-            pose = closed(own, with(pose, curls));
+            pose = closed(own, with(pose, curls), true);
             double into = Contact.Shape.of(new HandShape.Pose[]{pose}).clearance(own, Vec3.ZERO);
             if (into >= -0.005) break;
             pose = pose.moved(off.scale(-into + 0.01));
@@ -558,17 +846,46 @@ final class UprootHands {
      * curled right round under what it holds.
      */
     private static HandShape.Pose closed(Contact.Solid own, HandShape.Pose pose) {
+        return closed(own, pose, false);
+    }
+
+    /**
+     * The same; and, wrapping, a finger that has closed as far as that and touches nothing goes on closing
+     * round under what it holds until it does (a hand holding a board by its edge curls its fingers under
+     * it), and back to as far as it would have gone if it never does (not a fist made in the air).
+     */
+    private static HandShape.Pose closed(Contact.Solid own, HandShape.Pose pose, boolean wrap) {
         double[] curls = pose.curl().clone();
         for (int f = 0; f < 5; f++) {
             double most = f == 4 ? 0.6 : 0.75;
+            boolean touched = false;
             while (curls[f] < most) {
                 curls[f] += 0.04;
                 HandShape.Pose next = new HandShape.Pose(pose.wrist(), pose.forward(), pose.back(), pose.side(), pose.len(), curls, pose.spread());
                 if (Contact.clearance(own, next, f) < 0) {
                     curls[f] -= 0.04;
+                    touched = true;
                     break;
                 }
             }
+            if (!wrap || touched) continue;
+            double stop = curls[f], round = f == 4 ? 1.3 : 1.6;
+            boolean found = false;
+            while (curls[f] < round) {
+                curls[f] += 0.04;
+                HandShape.Pose next = new HandShape.Pose(pose.wrist(), pose.forward(), pose.back(), pose.side(), pose.len(), curls, pose.spread());
+                double gap = Contact.clearance(own, next, f);
+                if (gap < 0) {
+                    curls[f] -= 0.04;
+                    found = true;
+                    break;
+                }
+                if (gap < 0.02) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) curls[f] = stop;
         }
         return new HandShape.Pose(pose.wrist(), pose.forward(), pose.back(), pose.side(), pose.len(), curls, pose.spread());
     }
@@ -613,7 +930,7 @@ final class UprootHands {
             if (p.planning == null) {
                 ClientUproot.Piece copy = copy(p);
                 java.util.function.Supplier<Contact.Solid> look = lookAround;
-                Contact.Solid there = look == null ? world : look.get();
+                Contact.Solid there = world instanceof io.github.miguellopesdel.rangi.arms.SpatialContact.World indexed ? indexed.fork() : look == null ? world : look.get();
                 p.planning = java.util.concurrent.CompletableFuture.supplyAsync(() -> choose(copy, at, there), net.minecraft.Util.backgroundExecutor());
             }
             if (!p.planning.isDone()) return out;
@@ -625,7 +942,7 @@ final class UprootHands {
             // nothing worked out (or it failed): pairs of hands, which there always are
             if (p.plans == null || p.plans.isEmpty()) {
                 List<List<Plan>> fallback = new ArrayList<>();
-                pairs(p, own(p), way -> fallback.add(way));
+                pairs(p, own(p), frame(p), way -> fallback.add(way));
                 p.plans = fallback.isEmpty() ? List.of() : fallback.get(0);
             }
             if (p.plans.isEmpty()) return out;
@@ -656,17 +973,28 @@ final class UprootHands {
             HandShape.Pose hand;
             Vec3 keep;
             if (plan.swing() != 0) {
-                // going round the piece (never through it): turned about it as far as it has got, its fingers
-                // closing as they will be at the end
+                // from on top of it to under it as a hand goes from on a table to under it: drawn back off it,
+                // turned over beside it (about its own length) as it goes down, and slid in under it; it needs
+                // room beside the piece, not a hand's length of room under it
                 double round = p.holdFree ? 1 : p.holdFrom < 0 ? 0 : Math.min(1, (now - p.holdFrom) / ROUND);
-                round = Math.min(round, back); // (back round on top, to be set down)
+                round = Math.min(round, back); // (back on top, to be set down)
                 round = round * round * (3 - 2 * round);
-                HandShape.Pose going = turned(plan.pull(), plan.axis(), plan.pivot(), plan.swing() * round);
-                double[] curls = new double[5];
-                for (int f = 0; f < 5; f++) curls[f] = plan.pull().curl()[f] + (plan.hold().curl()[f] - plan.pull().curl()[f]) * round;
-                // (and settled onto it as it is at the end, little by little on the way)
-                Vec3 shift = plan.hold().wrist().subtract(turned(plan.pull(), plan.axis(), plan.pivot(), plan.swing()).wrist()).scale(round);
-                hand = placed(at, with(going.moved(shift), curls));
+                // going on only where it is free to (beside something held low it would go into the ground): it
+                // waits where it is until it can go on, and goes on from there at its own pace
+                if (round > p.round) {
+                    round = Math.min(round, p.round + Math.max(0, now - p.roundAt) / ROUND * 0.7);
+                    // (not set out at all unless the whole way is free: it stays on top, holding, rather than
+                    // stopping half way beside the piece with nowhere to turn over)
+                    if (p.round <= 0) {
+                        for (double r = 0.1; r <= 1.0001 && round > 0; r += 0.15)
+                            if (Contact.Shape.of(new HandShape.Pose[]{placed(at, around(p, plan, r))}).clearance(world, Vec3.ZERO, -0.02) < -0.02) round = 0;
+                    }
+                    HandShape.Pose ahead = placed(at, around(p, plan, round));
+                    if (round > 0 && Contact.Shape.of(new HandShape.Pose[]{ahead}).clearance(world, Vec3.ZERO, -0.02) < -0.02) round = p.round;
+                }
+                p.round = round;
+                p.roundAt = now;
+                hand = placed(at, around(p, plan, round));
                 keep = plan.pullKeep().lerp(plan.keep(), round);
             } else {
                 hand = blend(placed(at, plan.pull()), placed(at, plan.hold()), over);
@@ -674,10 +1002,75 @@ final class UprootHands {
             }
             // against the world: a finger that would go into something opens (as a hand setting something down
             // lets go), and only if that is not enough is the hand kept out otherwise
-            hand = Contact.keepOut(world, open(world, hand), at.world(keep.subtract(0.5, 0, 0.5)));
+            // (worked out again only if the hand or the world has changed since the last drawing: a piece still in
+            // the ground, its hands reaching for it, is the same from one drawing to the next)
+            int i = out.size();
+            long seen = io.github.miguellopesdel.rangi.arms.SpatialContact.Changes.seen();
+            if (p.fitIn == null || p.fitIn.length != p.plans.size()) {
+                p.fitIn = new HandShape.Pose[p.plans.size()];
+                p.fitOut = new HandShape.Pose[p.plans.size()];
+            }
+            if (p.fitWorld == world && p.fitSeen == seen && same(p.fitIn[i], hand)) hand = p.fitOut[i];
+            else {
+                HandShape.Pose in = hand;
+                hand = Contact.keepOut(world, open(world, hand), at.world(keep.subtract(0.5, 0, 0.5)));
+                p.fitIn[i] = in;
+                p.fitOut[i] = hand;
+            }
+            p.fitWorld = world;
+            p.fitSeen = seen;
             out.add(steady(p, out.size(), hand));
         }
         return out;
+    }
+
+    /**
+     * A hand on its way from on top of the piece (its pull) to under it (its hold), part way (0 to 1): drawn
+     * back along itself until it is off the piece (its fingertips past the edge it lay across from), opened;
+     * then, beside it, turned over about its own length while it goes down to where it will be under it;
+     * then slid in under it, closing as it comes to bear it.
+     */
+    static HandShape.Pose around(ClientUproot.Piece p, Plan plan, double round) {
+        HandShape.Pose top = plan.pull(), under = plan.hold();
+        Vec3 way = new Vec3(top.forward().x, 0, top.forward().z);
+        way = way.lengthSqr() < 1e-6 ? new Vec3(1, 0, 0) : way.normalize();
+        // as far back as its fingertips must come to be off it: the piece ahead of the wrist, all of the hand's length
+        double[] ahead = span(p, way, top.wrist());
+        double off = Math.max(0, ahead[1] > 0 ? 0.95 * top.len() + 0.5 : 0);
+        double lift = 0.1 * top.len();
+        double[] open = {0.2, 0.2, 0.2, 0.2, THUMB_OUT};
+        if (round <= 1.0 / 3) {
+            double t = ease(round * 3);
+            return with(top.moved(way.scale(-off * t).add(0, lift * t, 0)), mix(top.curl(), open, t));
+        }
+        if (round <= 2.0 / 3) {
+            double t = ease(round * 3 - 1);
+            HandShape.Pose from = with(top.moved(way.scale(-off).add(0, lift, 0)), open);
+            HandShape.Pose to = with(under.moved(way.scale(-off)), open);
+            // turned over about its own length (through its palm), and brought down to where it will slide in
+            HandShape.Pose turning = turned(from, way, HandShape.palm(from).centre(), Math.PI * t);
+            HandShape.Pose turnedAll = turned(from, way, HandShape.palm(from).centre(), Math.PI);
+            return turning.moved(to.wrist().subtract(turnedAll.wrist()).scale(t));
+        }
+        double t = ease(round * 3 - 2);
+        return with(under.moved(way.scale(-off * (1 - t))), mix(open, under.curl(), t));
+    }
+
+    private static double ease(double t) {
+        t = Math.max(0, Math.min(1, t));
+        return t * t * (3 - 2 * t);
+    }
+
+    private static double[] mix(double[] a, double[] b, double t) {
+        double[] out = new double[5];
+        for (int f = 0; f < 5; f++) out[f] = a[f] + (b[f] - a[f]) * t;
+        return out;
+    }
+
+    /** Whether two poses of a hand are the very same. */
+    private static boolean same(HandShape.Pose a, HandShape.Pose b) {
+        return a != null && b != null && a.wrist().equals(b.wrist()) && a.forward().equals(b.forward()) && a.back().equals(b.back())
+                && a.side() == b.side() && a.len() == b.len() && a.spread() == b.spread() && java.util.Arrays.equals(a.curl(), b.curl());
     }
 
     /**
@@ -691,8 +1084,8 @@ final class UprootHands {
         double[] curls = hand.curl().clone();
         boolean changed = false;
         for (int f = 0; f < 5; f++) {
-            while (curls[f] > STRAIGHT && Contact.clearance(world, with(hand, curls), f) < 0) {
-                curls[f] = Math.max(STRAIGHT, curls[f] - 0.05);
+            while (curls[f] > opens(f) && Contact.clearance(world, with(hand, curls), f) < 0) {
+                curls[f] = Math.max(opens(f), curls[f] - 0.05);
                 changed = true;
             }
         }
@@ -710,7 +1103,8 @@ final class UprootHands {
         if (last != null) {
             double[] curls = hand.curl().clone();
             // (closing and growing gently; opening and shrinking, to get out of the way of something, at once)
-            for (int f = 0; f < 5; f++) curls[f] = last.curl()[f] + Math.min(0.08, curls[f] - last.curl()[f]);
+            // (opening fast, out of the way of something, but not at once: a finger does not jump open in a frame)
+            for (int f = 0; f < 5; f++) curls[f] = last.curl()[f] + Math.max(-0.2, Math.min(0.08, curls[f] - last.curl()[f]));
             double len = last.len() + Math.max(-0.2 * last.len(), Math.min(0.04 * last.len(), hand.len() - last.len()));
             // (smaller or larger about where it holds on: the wrist moves with the size by as much as it changed)
             Vec3 wrist = hand.wrist().add(hand.forward().scale((hand.len() - len) * 0.3));
@@ -745,7 +1139,10 @@ final class UprootHands {
      */
     private static List<Plan> choose(ClientUproot.Piece p, ClientUproot.Pose at, Contact.Solid world) {
         Contact.Solid own = own(p);
-        Object[] best = {null, -Double.MAX_VALUE};
+        GripQuality.Mass mass = GripQuality.Mass.of(p);
+        Object[] nearest = {null, -Double.MAX_VALUE};
+        List<List<Plan>> fits = new ArrayList<>();
+        List<Double> worth = new ArrayList<>();
         each(p, way -> {
             double worst = Double.MAX_VALUE;
             List<Plan> fitted = new ArrayList<>(way.size());
@@ -756,7 +1153,12 @@ final class UprootHands {
                 // (a pinch only opens what would go into something; the others then close again until they touch;
                 // none is moved off what it holds)
                 HandShape.Pose laid = open(world, pose);
-                if (plan.style() != Style.PINCH) laid = closed(world, laid);
+                if (plan.style() == Style.CLAW || plan.style() == Style.PALM || plan.style() == Style.CRADLE)
+                    // a hand laid on top rests on what is there besides the piece too (the ground beside something
+                    // buried, the ball of its thumb on it): settled on all of it, raised off it as a hand would be,
+                    // not made smaller
+                    laid = settle(world, pose, pose.back());
+                else if (plan.style() != Style.PINCH) laid = closed(world, laid);
                 HandShape.Pose kept = Contact.keepOut(world, laid, at.world(plan.pullKeep().subtract(0.5, 0, 0.5)));
                 double free = Contact.Shape.of(new HandShape.Pose[]{kept}).clearance(world, Vec3.ZERO);
                 double onIt = Contact.Shape.of(new HandShape.Pose[]{local(at, kept)}).clearance(own, Vec3.ZERO);
@@ -766,29 +1168,86 @@ final class UprootHands {
                 worst = Math.min(worst, score);
                 fitted.add(new Plan(local(at, kept), plan.hold(), plan.pullKeep(), plan.keep(), plan.style(), plan.axis(), plan.pivot(), plan.swing()));
             }
-            if (best[0] == null || worst > (double) best[1]) {
-                best[0] = fitted;
-                best[1] = worst;
+            if (nearest[0] == null || worst > (double) nearest[1]) {
+                nearest[0] = fitted;
+                nearest[1] = worst;
             }
-            return worst >= 0; // the first that works is the one
+            // (a block alone: the first that works, a pinch if one does)
+            if (worst >= 0 && p.local.size() == 1) {
+                fits.add(fitted);
+                worth.add(1.0);
+                return true;
+            }
+            if (worst >= 0) {
+                // how well it holds it, held up (as it will be held, by every hand of it)
+                List<HandShape.Pose> holding = new ArrayList<>(fitted.size());
+                for (Plan plan : fitted) holding.add(plan.hold());
+                fits.add(fitted);
+                worth.add(GripQuality.of(p, own, mass, holding).total());
+            }
+            return false; // (every way looked at: the one that holds it best is the one)
         });
-        @SuppressWarnings("unchecked") List<Plan> chosen = (List<Plan>) best[0];
-        return chosen;
+        if (fits.isEmpty()) {
+            @SuppressWarnings("unchecked") List<Plan> chosen = (List<Plan>) nearest[0];
+            return chosen;
+        }
+        return best(fits, worth, p.local.hashCode() * 31L + p.local.size());
+    }
+
+    /**
+     * The way that holds it best; of those that hold it nearly as well, one drawn by lot (the same for everyone
+     * who sees it, drawn from what it is), so the same kind of thing is not always taken the same way.
+     */
+    static <T> T best(List<T> ways, List<Double> worth, long seed) {
+        double top = 0;
+        for (double w : worth) top = Math.max(top, w);
+        List<T> near = new ArrayList<>();
+        for (int i = 0; i < ways.size(); i++) if (worth.get(i) >= top * 0.92) near.add(ways.get(i));
+        return near.get(new java.util.Random(seed).nextInt(near.size()));
     }
 
     static void append(ClientArms.Frame frame, ClientUproot.Piece p, ClientUproot.Pose at, double grown, double clock, Vec3 cam,
                        Contact.Solid world, long now) {
         int index = 0;
-        for (HandShape.Pose hand : poses(p, at, world, now)) arm(frame, hand, grown, clock, index++, cam, world);
+        for (HandShape.Pose hand : poses(p, at, world, now)) arm(frame, hand, grown, clock, index++, cam, world, out(p, at, hand));
+    }
+
+    /**
+     * How far back along a hand (level, behind its wrist) its arm must go to be clear of the ground the piece
+     * covers: a hand under it or at its side has its arm come out from under it before it rises.
+     */
+    private static double out(ClientUproot.Piece p, ClientUproot.Pose at, HandShape.Pose hand) {
+        Vec3 back = new Vec3(-hand.forward().x, 0, -hand.forward().z);
+        if (back.lengthSqr() < 1e-6) return 0;
+        back = back.normalize();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet columns = p.columns();
+        double step = 0.5 * at.scale(), last = 0;
+        for (double d = 0; d < 256 * at.scale(); d += step) {
+            Vec3 l = at.local(hand.wrist().add(back.scale(d))).add(0.5, 0, 0.5);
+            if (columns.contains(net.minecraft.core.BlockPos.asLong((int) Math.floor(l.x), 0, (int) Math.floor(l.z)))) last = d + step;
+            else if (d - last > 3 * at.scale()) break;
+        }
+        return last;
     }
 
     /** Its arm, out of the air above and behind it, coming into the wrist along the hand, round whatever is in the way. */
-    private static void arm(ClientArms.Frame frame, HandShape.Pose hand, double grown, double clock, int index, Vec3 cam, Contact.Solid world) {
+    static void arm(ClientArms.Frame frame, HandShape.Pose hand, double grown, double clock, int index, Vec3 cam, Contact.Solid world, double out) {
         double len = hand.len();
         Vec3 wrist = hand.wrist(), forward = hand.forward(), back = hand.back();
         Vec3 root = wrist.add(back.scale(len * 0.9)).add(0, len * 0.9, 0).subtract(forward.scale(len * 0.3));
         Vec3 c = wrist.subtract(forward.scale(len * 0.35));
         Vec3 b = root.lerp(c, 0.5).add(0, len * 0.2, 0);
+        if (back.y < 0.5) {
+            // a hand palm up (bearing it from under) or at its side: the arm comes along under it, level with
+            // the hand, until it is out from under the piece, and rises only there (not up through the piece,
+            // nor down into the ground under it)
+            Vec3 level = new Vec3(forward.x, 0, forward.z);
+            level = level.lengthSqr() < 1e-6 ? new Vec3(0, 0, 0) : level.normalize();
+            Vec3 clear = wrist.subtract(level.scale(Math.max(out, len * 0.35) + len * 0.25));
+            c = wrist.subtract(forward.scale(len * 0.35));
+            b = clear;
+            root = clear.subtract(level.scale(len * 0.3)).add(0, len * 1.2, 0);
+        }
         Vec3[] way = Contact.clearArm(world, root, b, c, wrist, 0.03 * len, 0.85);
         ClientArms.arm(frame, way[0], way[1], way[2], wrist, len / 0.3, clock, index * 1.7, grown, cam);
         ClientArms.hand(frame, hand, grown, way[0], cam);

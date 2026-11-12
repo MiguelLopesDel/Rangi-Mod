@@ -65,8 +65,9 @@ final class HandShapeReference {
         if (finger == 4) {
             lengthAndThickness[0] = len * 0.5;
             lengthAndThickness[1] = len * 0.038;
-            Vec3 base = p.wrist().add(f.scale(len * 0.07)).add(across.scale(len * 0.1)).subtract(back.scale(len * 0.02));
-            Vec3 dir = f.scale(0.8).add(across.scale(0.55)).subtract(back.scale(0.12)).normalize();
+            double flat = HandShape.thumbFlat(p.curl()[4]);
+            Vec3 base = p.wrist().add(f.scale(len * 0.07)).add(across.scale(len * 0.1)).subtract(back.scale(len * (0.02 - 0.035 * flat)));
+            Vec3 dir = f.scale(0.8).add(across.scale(0.55)).subtract(back.scale(0.12 * (1 - flat))).normalize();
             return new Vec3[]{base, dir};
         }
         double offset = (1.5 - finger) * len * 0.08; // the index finger next to the thumb

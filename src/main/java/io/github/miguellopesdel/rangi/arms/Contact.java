@@ -30,13 +30,16 @@ public final class Contact {
     /** Hands, as they are: their palms' surfaces and their fingers' lines (with their thickness). */
     public static final class Shape {
         final List<double[]> palms = new ArrayList<>();
+        final List<HandShape.Palm> slabs = new ArrayList<>();
         final int rings = HandShape.rings(false), sides = HandShape.sides(false);
         final List<double[]> fingers = new ArrayList<>(), radii = new ArrayList<>();
 
         public static Shape of(HandShape.Pose... hands) {
             Shape s = new Shape();
             for (HandShape.Pose p : hands) {
-                s.palms.add(HandShape.palmPoints(HandShape.palm(p), false));
+                HandShape.Palm palm = HandShape.palm(p);
+                s.palms.add(HandShape.palmPoints(palm, false));
+                s.slabs.add(palm);
                 for (int f = 0; f < 5; f++) {
                     double[] pts = new double[HandShape.FINGER_POINTS * 3], r = new double[HandShape.FINGER_POINTS];
                     HandShape.finger(p, f, pts, r);
@@ -56,21 +59,61 @@ public final class Contact {
         }
 
         /** The same, stopping as soon as some part of them is nearer than `enough` (when only that matters). */
-        double clearance(Solid world, Vec3 by, double enough) {
+        public double clearance(Solid world, Vec3 by, double enough) {
             double least = Double.POSITIVE_INFINITY;
             for (double[] pts : palms)
                 for (int i = 0; i < pts.length / 3; i += 2) {
                     least = Math.min(least, Contact.clearance(world, pts[i * 3] + by.x, pts[i * 3 + 1] + by.y, pts[i * 3 + 2] + by.z, 0));
                     if (least < enough) return least;
                 }
+            for (HandShape.Palm palm : slabs) {
+                least = slab(world, palm, by, least, enough);
+                if (least < enough) return least;
+            }
             for (int f = 0; f < fingers.size(); f++) {
-                double[] pts = fingers.get(f), r = radii.get(f);
-                for (int k = 0; k < r.length; k++) {
-                    least = Math.min(least, Contact.clearance(world, pts[k * 3] + by.x, pts[k * 3 + 1] + by.y, pts[k * 3 + 2] + by.z, r[k]));
-                    if (least < enough) return least;
-                }
+                least = line(world, fingers.get(f), radii.get(f), by.x, by.y, by.z, least, enough);
+                if (least < enough) return least;
             }
             return least;
+        }
+
+        /**
+         * The inside of a palm too big for its outline alone (a block could lie between its points): halved
+         * and halved again, each part first asked as a whole (a ball round it) and gone into only if something
+         * is near enough to matter, down to parts half a block across, asked at their middles through the
+         * palm's thickness. A palm lying on something is gone into where it lies; one in the air, not at all.
+         */
+        private static double slab(Solid world, HandShape.Palm palm, Vec3 by, double least, double enough) {
+            double hu = palm.across().length(), hv = palm.along().length(), t = palm.thick().length();
+            if (Math.max(hu, hv) <= 0.5 || t <= 0) return least;
+            // (only where a ball round a part is asked about cheaply: indexed, not block by block)
+            if (!(world instanceof Voxels || world instanceof SpatialContact || world instanceof SpatialContact.World)) return least;
+            Vec3 u = palm.across().scale(1 / hu), v = palm.along().scale(1 / hv), n = palm.thick().scale(1 / t);
+            return cell(world, palm.centre().add(by), u, v, n, hu, hv, t, least, enough);
+        }
+
+        private static double cell(Solid world, Vec3 c, Vec3 u, Vec3 v, Vec3 n, double hu, double hv, double t, double least, double enough) {
+            double reach = Math.sqrt(hu * hu + hv * hv + t * t);
+            double bound = Contact.clearance(world, c.x, c.y, c.z, reach);
+            // nothing in this part nearer than what is found already, or than matters at all
+            if (bound >= least) return least;
+            if (bound >= NEAR - 1e-9) return Math.min(least, NEAR);
+            if (hu <= 0.25 && hv <= 0.25) {
+                int layers = t > 0.5 ? 2 : 1;
+                for (int k = -layers; k <= layers; k++) {
+                    double d = t * k / layers;
+                    least = Math.min(least, Contact.clearance(world, c.x + n.x * d, c.y + n.y * d, c.z + n.z * d, 0));
+                }
+                return least;
+            }
+            if (hu >= hv) {
+                Vec3 d = u.scale(hu / 2);
+                least = cell(world, c.subtract(d), u, v, n, hu / 2, hv, t, least, enough);
+                return least < enough ? least : cell(world, c.add(d), u, v, n, hu / 2, hv, t, least, enough);
+            }
+            Vec3 d = v.scale(hv / 2);
+            least = cell(world, c.subtract(d), u, v, n, hu, hv / 2, t, least, enough);
+            return least < enough ? least : cell(world, c.add(d), u, v, n, hu, hv / 2, t, least, enough);
         }
 
         /** The top of the hands right over a point, or NaN if nothing is under it. */
@@ -207,6 +250,8 @@ public final class Contact {
     }
 
     public static double clearance(Solid world, double x, double y, double z, double r) {
+        if (world instanceof SpatialContact indexed) return indexed.clearance(x,y,z,r);
+        if (world instanceof SpatialContact.World indexed) return indexed.clearance(x,y,z,r);
         if (world instanceof Voxels voxels) return voxels.clearance(x, y, z, r);
         double best = r + NEAR;
         int x0 = (int) Math.floor(x - r - NEAR), x1 = (int) Math.floor(x + r + NEAR);
@@ -267,8 +312,34 @@ public final class Contact {
     public static double clearance(Solid world, HandShape.Pose hand, int finger) {
         double[] pts = new double[HandShape.FINGER_POINTS * 3], r = new double[HandShape.FINGER_POINTS];
         HandShape.finger(hand, finger, pts, r);
-        double least = Double.POSITIVE_INFINITY;
-        for (int k = 0; k < r.length; k++) least = Math.min(least, clearance(world, pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2], r[k]));
+        return line(world, pts, r, 0, 0, 0, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY);
+    }
+
+    /**
+     * How far a finger's line (its points, each with its thickness) is from what is solid, moved by so much;
+     * between points further apart than its thickness keeps whole (two balls far apart for their size leave a
+     * waist between them a block's corner could come into: by about s²/8r, held under 0.06 here), at more
+     * points between them. Stops once nearer than `enough`.
+     */
+    static double line(Solid world, double[] pts, double[] r, double bx, double by, double bz, double least, double enough) {
+        for (int k = 0; k < r.length; k++) {
+            least = Math.min(least, clearance(world, pts[k * 3] + bx, pts[k * 3 + 1] + by, pts[k * 3 + 2] + bz, r[k]));
+            if (least < enough) return least;
+            if (k + 1 == r.length) break;
+            double dx = pts[k * 3 + 3] - pts[k * 3], dy = pts[k * 3 + 4] - pts[k * 3 + 1], dz = pts[k * 3 + 5] - pts[k * 3 + 2];
+            // (against a piece's own blocks, where a great hand lies on what it holds; the world about it is
+            // asked at the points alone, as it always was, by the drawing every frame)
+            if (!(world instanceof Voxels)) continue;
+            double span = Math.sqrt(dx * dx + dy * dy + dz * dz), thin = Math.min(r[k], r[k + 1]);
+            if (thin <= 0) continue;
+            int between = Math.min(2, (int) Math.ceil(span / Math.sqrt(0.48 * thin)) - 1);
+            for (int i = 1; i <= between; i++) {
+                double t = i / (double) (between + 1);
+                least = Math.min(least, clearance(world, pts[k * 3] + dx * t + bx, pts[k * 3 + 1] + dy * t + by, pts[k * 3 + 2] + dz * t + bz,
+                        r[k] + (r[k + 1] - r[k]) * t));
+                if (least < enough) return least;
+            }
+        }
         return least;
     }
 

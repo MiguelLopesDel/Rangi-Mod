@@ -295,10 +295,10 @@ class UprootHandsTest {
             Vec3 there = new Vec3(40.5, 64, 40.5);
             Contact.Solid world = (x, y, z) -> y < 64 ? List.of(new AABB(x, y, z, x + 1, y + 1, z + 1)) : List.of();
             // (carried there first, as the server says: a hand under it goes back round on top meanwhile)
-            p.last = new io.github.miguellopesdel.rangi.network.UprootMovePacket(0, there, 0, 0, 0, 1, 0, -1, UprootHands.STAGE_CARRY, 1, false);
+            p.last = new io.github.miguellopesdel.rangi.network.UprootMovePacket(0, there, 0, 0, 0, 1, 0, -1, UprootHands.STAGE_CARRY, 1, false, -1, 0);
             poses(p, new ClientUproot.Pose(there.add(0, 6, 0), 0, 0, 0, 1), world, 5_000);
             poses(p, new ClientUproot.Pose(there.add(0, 6, 0), 0, 0, 0, 1), world, 9_000);
-            p.last = new io.github.miguellopesdel.rangi.network.UprootMovePacket(0, there, 0, 0, 0, 1, 0, -1, UprootHands.STAGE_LOWER, 1, false);
+            p.last = new io.github.miguellopesdel.rangi.network.UprootMovePacket(0, there, 0, 0, 0, 1, 0, -1, UprootHands.STAGE_LOWER, 1, false, -1, 0);
             List<HandShape.Pose> before = null;
             double worstInto = 0, worstWrist = 0, worstSize = 0;
             // (a jump is moving far for the size of the hand: a great hand going round moves far, smoothly)
@@ -346,9 +346,10 @@ class UprootHandsTest {
     }
 
     @Test
-    void inTheWorldTheWayDrawnByLotIsTheWayItIsTaken() {
-        // boxes of all sizes, standing on the ground and buried in it: the lot is not undone by the world
-        int kept = 0, total = 0;
+    void inTheWorldTheWayTakenHoldsItNearlyAsWellAsTheBest() {
+        // boxes of all sizes, standing on the ground and buried in it: what is taken holds it (nearly) as well as
+        // the best way there is, and not always the same way
+        int good = 0, total = 0;
         java.util.Set<UprootHands.Style> used = java.util.EnumSet.noneOf(UprootHands.Style.class);
         for (int w = 2; w <= 12; w += 2)
             for (int d = 2; d <= 8; d += 3)
@@ -358,15 +359,62 @@ class UprootHandsTest {
                         int base = buried == 1 ? 64 - h : 64;
                         for (int x = 0; x < w; x++) for (int z = 0; z < d; z++) for (int y = 0; y < h; y++) blocks.add(new BlockPos(x, base + y, z));
                         ClientUproot.Piece p = piece(new Case(w + "x" + h + "x" + d, blocks));
-                        UprootHands.Style drawn = UprootHands.plan(p).get(0).style();
+                        Contact.Solid own = UprootHands.own(p);
+                        GripQuality.Mass mass = GripQuality.Mass.of(p);
+                        double best = 0;
+                        for (List<UprootHands.Plan> way : UprootHands.ways(p)) best = Math.max(best, worth(p, own, mass, way));
                         ClientUproot.Pose at = new ClientUproot.Pose(Vec3.atBottomCenterOf(p.origin), 0, 0, 0, 1);
                         poses(p, at, ground(p, true), 0);
-                        UprootHands.Style taken = p.plans.get(0).style();
-                        used.add(taken);
+                        used.add(p.plans.get(0).style());
                         total++;
-                        if (taken == drawn) kept++;
+                        if (worth(p, own, mass, p.plans) >= best * 0.85) good++;
                     }
-        assertTrue(kept >= total * 0.95, "the lot kept in only " + kept + " of " + total);
-        assertTrue(used.size() == UprootHands.Style.values().length, "only " + used + " taken");
+        assertTrue(good >= total * 0.9, "taken well in only " + good + " of " + total);
+        assertTrue(used.size() >= 3, "only " + used + " taken");
+    }
+
+    private static double worth(ClientUproot.Piece p, Contact.Solid own, GripQuality.Mass mass, List<UprootHands.Plan> way) {
+        List<HandShape.Pose> holding = new ArrayList<>();
+        for (UprootHands.Plan plan : way) holding.add(plan.hold());
+        return GripQuality.of(p, own, mass, holding).total();
+    }
+
+    /** A path a block wide and twenty long, laid on the diagonal (a stair of blocks), and a wide slab a block thick. */
+    private static List<Case> flats() {
+        List<BlockPos> path = new ArrayList<>(), slab = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            path.add(new BlockPos(i, 64, i));
+            path.add(new BlockPos(i + 1, 64, i));
+        }
+        for (int x = 0; x < 12; x++) for (int z = 0; z < 9; z++) slab.add(new BlockPos(x, 64, z));
+        return List.of(new Case("a path on the diagonal", path), new Case("a wide slab", slab));
+    }
+
+    @Test
+    void aLongThinThingIsSeenAlongItselfAndHeldByAHandItsWidthNotItsLength() {
+        Case path = flats().get(0);
+        UprootHands.Frame frame = UprootHands.frame(piece(path));
+        // its own way, the diagonal, not the world's
+        assertTrue(Math.abs(Math.abs(frame.along().x) - Math.abs(frame.along().z)) < 0.1, "not seen along the diagonal: " + frame.along());
+        assertTrue(frame.width() < 3 && frame.length() > 25, "measured " + frame.length() + " by " + frame.width());
+        for (Case c : flats()) {
+            ClientUproot.Piece p = piece(c);
+            Contact.Solid own = UprootHands.own(p);
+            for (List<UprootHands.Plan> way : UprootHands.ways(p)) {
+                UprootHands.Plan plan = way.get(0);
+                if (plan.style() != UprootHands.Style.CLAW && plan.style() != UprootHands.Style.PALM) continue;
+                HandShape.Pose hold = plan.hold();
+                double reach = UprootHands.frame(p).width();
+                java.util.Set<Long> columns = new java.util.HashSet<>();
+                for (long b : p.local) columns.add(BlockPos.asLong(BlockPos.getX(b), 0, BlockPos.getZ(b)));
+                // a hand as big as it must be to reach across it, or to match how much ground it covers; not
+                // one sized by how long it is
+                double size = Math.max(Math.max(UprootHands.HAND, reach / 0.41), 1.3 * Math.sqrt(columns.size()));
+                assertTrue(hold.len() <= size * 1.05, c.name() + ": a hand " + hold.len() + " long");
+                // and its palm on it (under it, bearing it; or on top of it): not standing off it
+                double palm = UprootHands.palmClearance(own, plan.style() == UprootHands.Style.PALM ? hold : plan.pull());
+                assertTrue(palm <= 0.1 && palm >= -(UprootHands.PRESS + 0.03), c.name() + " (" + plan.style() + "): the palm is " + palm + " from it");
+            }
+        }
     }
 }

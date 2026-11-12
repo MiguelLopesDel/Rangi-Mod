@@ -10,6 +10,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -34,7 +35,9 @@ public final class ArmDestruction {
     private ArmDestruction() { }
 
     public static boolean start(ServerPlayer player, ArmShape shape) {
-        if (JOBS.size() >= MAX_JOBS || JOBS.stream().anyMatch(j -> j.owner.equals(player.getUUID()))) return false;
+        // (a fist is quick: a few may still be cutting their way while the next flies; a sweep, one at a time)
+        long own = JOBS.stream().filter(j -> j.owner.equals(player.getUUID())).count();
+        if (JOBS.size() >= MAX_JOBS || own >= (shape.mode() == 0 ? 3 : 1)) return false;
         JOBS.add(new Job(player, shape));
         return true;
     }
@@ -97,8 +100,21 @@ public final class ArmDestruction {
             // Finishing the terrain queue must not turn an old swing into a persistent damage zone.
             if (age() > shape.duration()) return;
             double progress = Mth.clamp((age() - 4.0) / Math.max(1, shape.duration() - 8.0), 0, 1);
-            if (shape.mode() == 0) progress = Math.min(1, progress * 2);
-            if (age() < 4) return;
+            // a fist: out the whole way in two ticks, once drawn back
+            if (shape.mode() == 0) progress = Mth.clamp((age() - shape.windUp()) / 2.0, 0, 1);
+            if (age() < shape.windUp()) return;
+            if (shape.mode() == 0 && age() == shape.windUp()) launched(player);
+            // whatever shields another (see ArmTargets) is struck as it is, as the blow goes through it
+            for (Entity crystal : level.getEntities((Entity) null, shape.bounds(), e -> ArmTargets.crystal(e) && e.isAlive() && !hit.contains(e.getUUID()))) {
+                Vec3 at = crystal.getBoundingBox().getCenter();
+                if (!shape.contains(at, Math.max(crystal.getBbWidth(), crystal.getBbHeight()) * 0.5)) continue;
+                Vec3 delta = at.subtract(shape.origin());
+                if (shape.mode() == 0 && delta.dot(shape.forward()) > progress * shape.reach() + 3) continue;
+                if (shape.mode() != 0 && Math.atan2(delta.dot(shape.right()), delta.dot(shape.forward()))
+                        > -shape.halfAngle() + 2 * shape.halfAngle() * progress) continue;
+                hit.add(crystal.getUUID());
+                ArmTargets.strikeCrystal(player, crystal, shape.damage());
+            }
             for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, shape.bounds(), e ->
                     e != player && e.isAlive() && !e.isSpectator() && !hit.contains(e.getUUID()))) {
                 if (target instanceof ServerPlayer other && !player.canHarmPlayer(other)) continue;
@@ -109,16 +125,37 @@ public final class ArmDestruction {
                 if (shape.mode() != 0 && Math.atan2(delta.dot(shape.right()), delta.dot(shape.forward()))
                         > -shape.halfAngle() + 2 * shape.halfAngle() * progress) continue;
                 hit.add(target.getUUID());
-                if (ArmLoot.hurt(player, target, shape.damage())) {
-                    Vec3 push = delta.normalize().scale(shape.mode() == 2 ? 4 : 2);
+                target.invulnerableTime = 0;
+                if (ArmLoot.hurt(player, target, shape.damage(target.getMaxHealth()))) {
+                    if (shape.mode() == 0) struck(at);
+                    Vec3 push = delta.normalize().scale(shape.mode() == 2 ? 4 : shape.mode() == 0 ? 3.5 : 2);
                     target.push(push.x, Math.max(0.5, push.y), push.z);
                     target.hurtMarked = true;
                 }
             }
         }
 
+        /** A fist let fly: the air torn along its way (rings of it, one after another), and the crack of it. */
+        void launched(ServerPlayer player) {
+            level.playSound(null, player.blockPosition(), net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_KNOCKBACK, net.minecraft.sounds.SoundSource.PLAYERS, 2.4F, 0.5F);
+            level.playSound(null, player.blockPosition(), net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_SWEEP, net.minecraft.sounds.SoundSource.PLAYERS, 1.6F, 0.45F);
+            for (int i = 1; i <= 5; i++) {
+                Vec3 at = shape.origin().add(shape.forward().scale(shape.reach() * i / 6.0));
+                level.sendParticles(net.minecraft.core.particles.ParticleTypes.SONIC_BOOM, at.x, at.y, at.z, 1, 0, 0, 0, 0);
+            }
+        }
+
+        /** Something struck by a fist: a burst where it was struck, and the blow heard there. */
+        void struck(Vec3 at) {
+            level.sendParticles(net.minecraft.core.particles.ParticleTypes.EXPLOSION, at.x, at.y, at.z, 2, 0.3, 0.3, 0.3, 0);
+            level.sendParticles(net.minecraft.core.particles.ParticleTypes.CLOUD, at.x, at.y, at.z, 24, 0.8, 0.8, 0.8, 0.25);
+            level.sendParticles(net.minecraft.core.particles.ParticleTypes.CRIT, at.x, at.y, at.z, 20, 0.6, 0.6, 0.6, 0.6);
+            level.playSound(null, BlockPos.containing(at), net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_CRIT, net.minecraft.sounds.SoundSource.PLAYERS, 2.0F, 0.6F);
+            level.playSound(null, BlockPos.containing(at), net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE, net.minecraft.sounds.SoundSource.PLAYERS, 1.0F, 1.3F);
+        }
+
         int[] carve(ServerPlayer player, int maxCells, int maxBreaks, long deadline) {
-            if (age() < 4 || !player.mayBuild() || player.isSpectator()) {
+            if (age() < shape.windUp() || !player.mayBuild() || player.isSpectator()) {
                 if (!player.mayBuild() || player.isSpectator()) section = sections.size();
                 return new int[]{0, 0};
             }

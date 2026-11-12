@@ -75,6 +75,10 @@ public final class VoiceOptions {
                 if (a == RangiAbility.ARMS && m == 7) modes.addAll(List.of("arrancar blocos", "arrancar", "arrancar os blocos"));
                 if (a == RangiAbility.ARMS && m == 4) modes.addAll(List.of("agarrar criaturas", "agarrar mob"));
                 if (a == RangiAbility.ARMS && m == 5) modes.add("me carregar");
+                if (a == RangiAbility.ARMS && m == 8) modes.addAll(List.of("aparar", "defender ataques", "bloquear ataques"));
+                if (a == RangiAbility.ARMS && m == 9) modes.addAll(List.of("retaguarda", "proteger as costas", "guardar as costas"));
+                if (a == RangiAbility.ARMS && m == 10) modes.addAll(List.of("espancamento", "espancar", "todos batem"));
+                if (a == RangiAbility.ARMS && m == 11) modes.addAll(List.of("escavar", "cavar", "minerar", "quebrar blocos"));
                 out.add(new VoiceInterpreter.Option(ABILITY, a.ordinal(), m, variant, modes));
             }
         }
@@ -86,7 +90,7 @@ public final class VoiceOptions {
                         name("rangi.uproot." + f.name().toLowerCase(Locale.ROOT)) + " a peca"));
             if (grasp) for (Grasp.Fate f : Grasp.Fate.values())
                 out.add(option(GRASP_FATE, RangiAbility.ARMS.ordinal(), f.ordinal(), name("rangi.grasp." + f.name().toLowerCase(Locale.ROOT)),
-                        switch (f) { case HURL -> "arremessar"; case SLAM -> "cravar"; case BEAT -> "surrar"; case PLACE -> "soltar"; },
+                        switch (f) { case HURL -> "arremessar"; case SLAM -> "cravar"; case BEAT -> "surrar"; case CRUSH -> "esmagar"; case BEATDOWN -> "espancar"; case PLACE -> "soltar"; },
                         name("rangi.grasp." + f.name().toLowerCase(Locale.ROOT)) + " criatura",
                         name("rangi.grasp." + f.name().toLowerCase(Locale.ROOT)) + " o mob"));
         }

@@ -29,6 +29,8 @@ import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.level.BlockEvent;
+import net.minecraftforge.event.level.ChunkEvent;
+import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -57,8 +59,10 @@ import java.util.concurrent.Executors;
  *       gets there, the server thread only swaps the finished sections in. A per-chunk stamp throws
  *       away a copy that went stale meanwhile (another blast, a player's edit), and that chunk is cut
  *       on the spot instead.</li>
- *   <li>Chunks that are not loaded are never generated on the spot (that would stall the server):
- *       they get a ticket, and are cut once they have loaded.</li>
+ *   <li>Chunks that are not loaded are never loaded or generated for it (thousands of them, for a
+ *       crater hundreds of blocks wide, would stall the server): they are cut when they load of
+ *       themselves, whenever that is, someone coming near; craters still waiting on some are kept
+ *       with the world, so a crater is as wide as it is however long it takes to see all of it.</li>
  *   <li>Light is fixed in one batch per tick: once all of the tick's chunks are written, their
  *       heightmaps and light sources are rebuilt, the light engine relights them, and each chunk is
  *       sent once to the players watching it.</li>
@@ -74,7 +78,6 @@ public final class CraterCarver {
     private static final double BUILD_AHEAD = 48;
     private static final int MAX_CHUNKS_PER_TICK = 32;
     private static final int MAX_BUILDS_IN_FLIGHT = 96;
-    private static final int MAX_TICKETS = 64;
     private static final TicketType<ChunkPos> TICKET =
             TicketType.create("rangi_crater", Comparator.comparingLong(ChunkPos::toLong));
     private static final ExecutorService BUILDERS = Executors.newFixedThreadPool(
@@ -86,6 +89,8 @@ public final class CraterCarver {
             });
 
     private static final List<Job> JOBS = new ArrayList<>();
+    /** Chunks that have loaded (by their level and position), to be cut by whichever crater waits on them. */
+    private static final java.util.concurrent.ConcurrentLinkedQueue<Object[]> LOADED = new java.util.concurrent.ConcurrentLinkedQueue<>();
     /** Bumped whenever a chunk's blocks change under a build: a build made before is stale. */
     private static final Map<ResourceKey<Level>, Long2IntOpenHashMap> STAMPS = new HashMap<>();
 
@@ -131,6 +136,23 @@ public final class CraterCarver {
         job.spare = spare == null ? null : spare.get();
         job.spareRadius = spareRadius;
         job.keep = keep;
+        JOBS.add(job);
+        return () -> job.finished;
+    }
+
+    /**
+     * Everything above a floor of one's own choosing taken out of a stretch of ground (a whole mountain,
+     * down to the bedrock): `floor` gives, for a column, the highest block left (Integer.MIN_VALUE: the
+     * column is left alone), opening out from the centre over so many ticks as far as `radius`. Nothing is
+     * scorched; what cannot be broken stays.
+     */
+    public static java.util.function.BooleanSupplier startColumns(ServerLevel level, BlockPos centre, int radius, int waveTicks,
+                                                                  java.util.function.IntBinaryOperator floor) {
+        if (radius <= 0) return () -> true;
+        Job job = new Job(level, centre, radius);
+        job.waveTicks = Math.max(1, waveTicks);
+        job.scorch = false;
+        job.floorOf = floor;
         JOBS.add(job);
         return () -> job.finished;
     }
@@ -181,9 +203,41 @@ public final class CraterCarver {
 
     // ---------------------------------------------------------------- events
 
+    /** A chunk loaded: any crater still waiting on it cuts it (in the next tick, on the server thread). */
+    @SubscribeEvent
+    public static void onChunkLoad(ChunkEvent.Load event) {
+        if (JOBS.isEmpty() || !(event.getLevel() instanceof ServerLevel level) || !(event.getChunk() instanceof LevelChunk chunk)) return;
+        LOADED.add(new Object[]{level.dimension(), chunk.getPos().toLong()});
+    }
+
+    /** A level loaded: the craters it was left with, still waiting on chunks not yet loaded, go on waiting. */
+    @SubscribeEvent
+    public static void onLevelLoad(LevelEvent.Load event) {
+        if (!(event.getLevel() instanceof ServerLevel level)) return;
+        Saved saved = saved(level);
+        for (Saved.Record r : saved.records) {
+            Job job = new Job(level, new BlockPos(r.x, r.y, r.z), r.radius);
+            job.depth = r.depth;
+            job.scorch = r.scorch;
+            job.waveTicks = 1;
+            job.cursor = job.chunks.size();
+            for (long key : r.pending) job.deferred.put(key, false);
+            if (!job.deferred.isEmpty()) JOBS.add(job);
+        }
+        saved.records.clear();
+    }
+
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || JOBS.isEmpty()) return;
+        if (event.phase != TickEvent.Phase.END) return;
+        for (Object[] loaded; (loaded = LOADED.poll()) != null; ) {
+            for (Job job : JOBS)
+                if (job.level.dimension() == loaded[0] && job.deferred.containsKey((Long) loaded[1])) job.ready.add((Long) loaded[1]);
+        }
+        if (JOBS.isEmpty()) return;
+        // (what is waiting kept with the world, now and then, so a save finds it as it is)
+        if (event.getServer().getTickCount() % 100 == 0)
+            for (Job job : JOBS) if (job.keepable()) saved(job.level).setDirty();
         long deadline = System.nanoTime() + BUDGET_NANOS;
         Iterator<Job> iterator = JOBS.iterator();
         while (iterator.hasNext()) {
@@ -209,10 +263,69 @@ public final class CraterCarver {
 
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
-        // what is loaded is finished now so the crater is saved whole; what is not stays as it was
-        for (Job job : JOBS) job.finishLoaded();
+        // what is loaded is finished now so the crater is saved whole; what is not is kept with the world,
+        // to be cut when it loads next time
+        for (Job job : JOBS) {
+            job.finishLoaded();
+            if (job.keepable() && !job.deferred.isEmpty()) {
+                Saved saved = saved(job.level);
+                saved.records.add(Saved.Record.of(job));
+                saved.setDirty();
+            }
+        }
         JOBS.clear();
         STAMPS.clear();
+        LOADED.clear();
+    }
+
+    private static Saved saved(ServerLevel level) {
+        return level.getDataStorage().computeIfAbsent(Saved::load, Saved::new, "rangi_craters");
+    }
+
+    /** The craters a level was left with, still waiting on chunks that have not loaded since. */
+    static final class Saved extends net.minecraft.world.level.saveddata.SavedData {
+        record Record(int x, int y, int z, int radius, double depth, boolean scorch, long[] pending) {
+            static Record of(Job job) {
+                long[] pending = new long[job.deferred.size()];
+                int i = 0;
+                for (long key : job.deferred.keySet()) pending[i++] = key;
+                return new Record(job.cx, job.cy, job.cz, job.radius, job.depth, job.scorch, pending);
+            }
+        }
+
+        final List<Record> records = new ArrayList<>();
+
+        static Saved load(net.minecraft.nbt.CompoundTag tag) {
+            Saved saved = new Saved();
+            for (net.minecraft.nbt.Tag t : tag.getList("craters", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+                net.minecraft.nbt.CompoundTag c = (net.minecraft.nbt.CompoundTag) t;
+                saved.records.add(new Record(c.getInt("x"), c.getInt("y"), c.getInt("z"), c.getInt("radius"), c.getDouble("depth"),
+                        c.getBoolean("scorch"), c.getLongArray("pending")));
+            }
+            return saved;
+        }
+
+        @Override
+        public net.minecraft.nbt.CompoundTag save(net.minecraft.nbt.CompoundTag tag) {
+            net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
+            List<Record> all = new ArrayList<>(records);
+            // the craters running now in the level it is kept for, as they are
+            for (Job job : JOBS)
+                if (job.keepable() && !job.deferred.isEmpty() && saved(job.level) == this) all.add(Record.of(job));
+            for (Record r : all) {
+                net.minecraft.nbt.CompoundTag c = new net.minecraft.nbt.CompoundTag();
+                c.putInt("x", r.x());
+                c.putInt("y", r.y());
+                c.putInt("z", r.z());
+                c.putInt("radius", r.radius());
+                c.putDouble("depth", r.depth());
+                c.putBoolean("scorch", r.scorch());
+                c.putLongArray("pending", r.pending());
+                list.add(c);
+            }
+            tag.put("craters", list);
+            return tag;
+        }
     }
 
     static void bump(LevelAccessor accessor, BlockPos pos) {
@@ -256,6 +369,8 @@ public final class CraterCarver {
         volatile net.minecraft.world.phys.Vec3 spare;
         double spareRadius;
         java.util.function.Predicate<BlockState> keep;
+        /** Where its floor is, column by column, if it is not a bowl (see startColumns). */
+        java.util.function.IntBinaryOperator floorOf;
         final int minY, maxY;
         final BlockState air = Blocks.AIR.defaultBlockState();
         /** Chunks in the order the wave reaches them, with the distance at which it does. */
@@ -268,6 +383,13 @@ public final class CraterCarver {
         final Map<Long, Double> frontier = new LinkedHashMap<>();
         final Long2ObjectOpenHashMap<Build> builds = new Long2ObjectOpenHashMap<>();
         final LongOpenHashSet built = new LongOpenHashSet();
+        /** Chunks it waits on that have loaded since, to be cut in turn. */
+        final java.util.ArrayDeque<Long> ready = new java.util.ArrayDeque<>();
+
+        /** Whether it can be kept with the world while it waits (nothing about it that cannot be written down). */
+        boolean keepable() {
+            return floorOf == null && keep == null && spareSource == null;
+        }
 
         Job(ServerLevel level, BlockPos centre, int radius) {
             this.level = level;
@@ -316,16 +438,17 @@ public final class CraterCarver {
 
             List<LevelChunk> written = new ArrayList<>();
             int budget = MAX_CHUNKS_PER_TICK;
-            // first the chunks that were waiting to load
-            Iterator<Map.Entry<Long, Boolean>> waiting = deferred.entrySet().iterator();
-            while (waiting.hasNext() && budget > 0 && System.nanoTime() < deadline) {
-                Map.Entry<Long, Boolean> entry = waiting.next();
-                ChunkPos pos = new ChunkPos(entry.getKey());
+            // first the chunks that were waiting and have loaded since
+            while (!ready.isEmpty() && budget > 0 && System.nanoTime() < deadline) {
+                long key = ready.poll();
+                Boolean ticketed = deferred.get(key);
+                if (ticketed == null) continue;
+                ChunkPos pos = new ChunkPos(key);
                 LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
-                if (chunk == null) continue;
+                if (chunk == null) continue; // (gone again before its turn: it waits for the next time)
                 if (write(chunk, wave)) written.add(chunk);
-                if (entry.getValue()) level.getChunkSource().removeRegionTicket(TICKET, pos, 0, pos);
-                waiting.remove();
+                if (ticketed) level.getChunkSource().removeRegionTicket(TICKET, pos, 0, pos);
+                deferred.remove(key);
                 budget--;
             }
             // Revisit only the thin moving rim. Reserve half the chunk budget for new chunks.
@@ -356,7 +479,6 @@ public final class CraterCarver {
                 budget--;
             }
             relightAndResend(level, written);
-            ticketDeferred();
         }
 
         /** Copies the sections of loaded chunks the wave is about to reach and cuts them on worker threads. */
@@ -464,7 +586,10 @@ public final class CraterCarver {
             boolean any = false;
             for (int x = 0; x < 16; x++)
                 for (int z = 0; z < 16; z++) {
-                    int f = floorAtWave(cx, cy, cz, radius, depth, wave, pos.getMinBlockX() + x, pos.getMinBlockZ() + z);
+                    int wx = pos.getMinBlockX() + x, wz = pos.getMinBlockZ() + z;
+                    int f;
+                    if (floorOf == null) f = floorAtWave(cx, cy, cz, radius, depth, wave, wx, wz);
+                    else f = Math.hypot(wx - cx, wz - cz) <= wave ? floorOf.applyAsInt(wx, wz) : Integer.MIN_VALUE;
                     if (f != Integer.MIN_VALUE) {
                         f = Math.max(f, minY);
                         any = true;
@@ -581,21 +706,6 @@ public final class CraterCarver {
         }
 
         /** Asks the server to load the chunks the wave is waiting on, a bounded number at a time. */
-        private void ticketDeferred() {
-            int held = 0;
-            for (Map.Entry<Long, Boolean> entry : deferred.entrySet()) {
-                if (entry.getValue()) held++;
-            }
-            for (Map.Entry<Long, Boolean> entry : deferred.entrySet()) {
-                if (held >= MAX_TICKETS) break;
-                if (entry.getValue()) continue;
-                ChunkPos pos = new ChunkPos(entry.getKey());
-                level.getChunkSource().addRegionTicket(TICKET, pos, 0, pos);
-                entry.setValue(true);
-                held++;
-            }
-        }
-
         void finish() {
             finished = true;
             for (Build build : builds.values()) build.job().cancel(false);
@@ -655,8 +765,13 @@ public final class CraterCarver {
 
     /**
      * The batched light fix for the chunks written this tick: heightmaps and sky-light sources are
-     * rebuilt for all of them, the light engine is asked to relight them (its changes reach the
-     * players by themselves as it settles), and each chunk is sent once to whoever watches it.
+     * rebuilt for all of them, each chunk is sent at once to whoever watches it (so the crater shows
+     * straight away), the light engine is asked to relight them, and once it has, their light is sent
+     * again. The server's light engine works on its own thread, so the light in the first packet is
+     * still the old light (dark where the ground was); and the server only sends later light changes to
+     * players at the edge of their view (the rest are expected to work light out themselves from the
+     * blocks changing, which a whole chunk sent does not make them do): without the second packet the
+     * carved ground stays dark for them until the chunk is loaded again.
      */
     static void relightAndResend(ServerLevel level, List<LevelChunk> chunks) {
         if (chunks.isEmpty()) return;
@@ -666,11 +781,20 @@ public final class CraterCarver {
             chunk.initializeLightSources();
             chunk.setUnsaved(true);
         }
-        for (LevelChunk chunk : chunks) light.propagateLightSources(chunk.getPos());
         for (LevelChunk chunk : chunks) {
             ClientboundLevelChunkWithLightPacket packet = new ClientboundLevelChunkWithLightPacket(chunk, light, null, null);
             for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false))
                 player.connection.send(packet);
         }
+        for (LevelChunk chunk : chunks) {
+            net.minecraft.world.level.ChunkPos pos = chunk.getPos();
+            light.lightChunk(chunk, false).thenRunAsync(() -> {
+                if (level.getChunkSource().getChunkNow(pos.x, pos.z) == null) return;
+                var lit = new net.minecraft.network.protocol.game.ClientboundLightUpdatePacket(pos, light, null, null);
+                for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(pos, false))
+                    player.connection.send(lit);
+            }, level.getServer());
+        }
+        light.tryScheduleUpdate();
     }
 }

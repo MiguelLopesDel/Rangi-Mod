@@ -6,7 +6,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class RangiNetwork {
-    private static final String VERSION = "37";
+    private static final String VERSION = "43";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             Rangi.id("main"), () -> VERSION, VERSION::equals, VERSION::equals);
 
@@ -33,10 +33,10 @@ public final class RangiNetwork {
 
     public static void register() {
         registerManagement();
-        CHANNEL.messageBuilder(VoiceCommandPacket.class, 56, NetworkDirection.PLAY_TO_SERVER)
+        CHANNEL.messageBuilder(VoiceCommandPacket.class, 59, NetworkDirection.PLAY_TO_SERVER)
                 .encoder(VoiceCommandPacket::encode).decoder(VoiceCommandPacket::decode)
                 .consumerMainThread(guard(VoiceCommandPacket::handle)).add();
-        CHANNEL.messageBuilder(VoiceResultPacket.class, 57, NetworkDirection.PLAY_TO_CLIENT)
+        CHANNEL.messageBuilder(VoiceResultPacket.class, 60, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(VoiceResultPacket::encode).decoder(VoiceResultPacket::decode)
                 .consumerMainThread(guard(VoiceResultPacket::handle)).add();
         CHANNEL.messageBuilder(ArmsPacket.class, 48, NetworkDirection.PLAY_TO_CLIENT)
@@ -237,6 +237,12 @@ public final class RangiNetwork {
                 .encoder(UprootReachPacket::encode).decoder(UprootReachPacket::decode).consumerMainThread(guard(UprootReachPacket::handle)).add();
         CHANNEL.messageBuilder(UprootMovePacket.class, 54, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(UprootMovePacket::encode).decoder(UprootMovePacket::decode).consumerMainThread(guard(UprootMovePacket::handle)).add();
+        CHANNEL.messageBuilder(UprootMountainPacket.class, 56, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(UprootMountainPacket::encode).decoder(UprootMountainPacket::decode).consumerMainThread(guard(UprootMountainPacket::handle)).add();
+        CHANNEL.messageBuilder(UprootImpactPacket.class, 57, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(UprootImpactPacket::encode).decoder(UprootImpactPacket::decode).consumerMainThread(guard(UprootImpactPacket::handle)).add();
+        CHANNEL.messageBuilder(ArmsHiddenPacket.class, 58, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ArmsHiddenPacket::encode).decoder(ArmsHiddenPacket::decode).consumerMainThread(guard(ArmsHiddenPacket::handle)).add();
         CHANNEL.messageBuilder(LegionClusterPacket.class, 50, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(LegionClusterPacket::encode).decoder(LegionClusterPacket::decode).consumerMainThread(guard(LegionClusterPacket::handle)).add();
         CHANNEL.messageBuilder(PathPacket.class, 24)

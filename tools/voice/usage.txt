@@ -48,7 +48,7 @@ Exemplo dentro de "aliases": "modo construtor": "usar sombras modo arrancar".
 Mudanças manuais nesse arquivo são lidas ao reiniciar o cliente.
 
 Runtime, dependências e modelos: tools/voice/.runtime/ (fora do git).
-Cliente e servidor devem usar o mesmo protocolo do mod (37 nesta versão).
+Cliente e servidor devem usar o mesmo protocolo do mod (43 nesta versão).
 Nenhum script deste diretório inicia Minecraft ou executa Gradle.
 
 Inicialização automática: autoStartService em config/rangi-voice.json.

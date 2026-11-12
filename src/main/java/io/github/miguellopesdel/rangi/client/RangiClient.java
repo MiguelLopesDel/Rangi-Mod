@@ -103,6 +103,8 @@ public final class RangiClient {
     public static final class ForgeBus {
         /** Whether the use key was already held last tick (see onClientTick). */
         private static boolean useWasDown;
+        /** The shape digging takes next (the server is told whenever it changes). */
+        private static int digShape;
         /** Ticks B has been held (-1: the variant wheel already opened for this press). */
         private static int modeHeld;
         /** Holding B this long opens the variant wheel; a shorter tap steps to the next variant. */
@@ -131,11 +133,17 @@ public final class RangiClient {
             }
             var ability = ClientAbilityState.selected();
             // with the legion standing, B (tapped or held) bids it instead of changing the technique
-            boolean legion = ability == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS && ClientLegion.ownActive();
+            // (each only in its own technique: in any other, B is the techniques' own wheel, the legion or the
+            // hand going on meanwhile, so another technique can be used with them)
+            int armsMode = Math.floorMod(ClientAbilityState.mode(io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS),
+                    io.github.miguellopesdel.rangi.arms.ManifestArms.MODES);
+            boolean arms = ability == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS;
+            boolean legion = arms && ClientLegion.ownActive() && (armsMode == io.github.miguellopesdel.rangi.arms.ManifestArms.LEGION
+                    || armsMode == io.github.miguellopesdel.rangi.arms.ManifestArms.REARGUARD || armsMode == io.github.miguellopesdel.rangi.arms.ManifestArms.BEATDOWN);
             // with the hand holding something, B chooses what it does with it
-            boolean grasp = ability == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS && ClientGrasp.ownHolding();
+            boolean grasp = arms && ClientGrasp.ownHolding() && armsMode == 4;
             // with a piece of the world held, B chooses what is done with it
-            boolean uproot = ability == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS && ClientUproot.ownHolding();
+            boolean uproot = arms && ClientUproot.ownHolding() && armsMode == 7;
             boolean wheel = uproot || grasp || legion || io.github.miguellopesdel.rangi.ability.AbilityGroup.of(ability).choices(ClientAbilityState.grantedMask()).size() >= 2;
             boolean down = RangiKeys.CYCLE_MODE.isDown();
             if (!wheel) {
@@ -212,6 +220,17 @@ public final class RangiClient {
                 // prospecting: what to go after is chosen on the search screen
                 if (mc.screen == null && choosesProspect(mc)) {
                     mc.setScreen(RevelationScreen.prospecting());
+                    continue;
+                }
+                // digging: in what shape
+                if (mc.screen == null && ClientAbilityState.selected() == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS
+                        && Math.floorMod(ClientAbilityState.mode(io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS),
+                        io.github.miguellopesdel.rangi.arms.ManifestArms.MODES) == io.github.miguellopesdel.rangi.arms.ManifestArms.EXCAVATE) {
+                    digShape = (digShape + 1) % io.github.miguellopesdel.rangi.arms.Excavate.Shape.values().length;
+                    RangiNetwork.CHANNEL.sendToServer(new io.github.miguellopesdel.rangi.network.SelectVariantPacket(
+                            io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal(), 600 + digShape));
+                    mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("rangi.excavate.shape",
+                            io.github.miguellopesdel.rangi.arms.Excavate.name(digShape)).withStyle(net.minecraft.ChatFormatting.DARK_PURPLE), true);
                     continue;
                 }
                 // tearing up the world: how much is taken (holding a piece, R turns it instead, on the server)

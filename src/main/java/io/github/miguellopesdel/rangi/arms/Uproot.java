@@ -64,7 +64,7 @@ import java.util.UUID;
  * it drops, driven down into the ground, or put back where it was.
  */
 public final class Uproot {
-    public enum Scope { BLOCK, SET, STRUCTURE }
+    public enum Scope { BLOCK, SET, STRUCTURE, MOUNTAIN }
     public enum Fate { PLACE, HURL, CRUSH, SLAM, RETURN }
     private enum Stage { REACH, TEAR, RISE, HOLD, CARRY, LOWER, WIND, FLY, SQUEEZE, RAISE, DROP, DONE }
 
@@ -102,10 +102,20 @@ public final class Uproot {
         final List<Vec3> riderAt = new ArrayList<>();
         /** The blocks it will be torn from, while the hands are still coming (world positions). */
         List<BlockPos> chosen;
+        /**
+         * A whole mountain, if that is what was taken: then `states` and `local` hold only a few of its blocks
+         * (for its dust and crumbs), and it is torn out, flown and broken as a whole, never block by block.
+         */
+        Mountain mountain;
+        /** Being crushed: which way ({@link Crush}), the order its blocks break in, and how many have so far. */
+        int crush = -1, crushed;
+        int[] order;
 
     }
 
     private static final Map<UUID, Piece> PIECES = new HashMap<>();
+    /** The way each owner's arms last crushed something. */
+    private static final Map<UUID, Integer> LAST_CRUSH = new HashMap<>();
     private static boolean listening;
 
     private Uproot() {
@@ -236,6 +246,10 @@ public final class Uproot {
             return;
         }
         Scope scope = scope(player);
+        if (scope == Scope.MOUNTAIN) {
+            takeMountain(player, level, ((net.minecraft.world.phys.BlockHitResult) hit).getBlockPos());
+            return;
+        }
         List<BlockPos> found = select(level, hit.getBlockPos(), scope, MOST);
         // never what its owner stands in or on
         AABB body = player.getBoundingBox().expandTowards(0, -0.6, 0);
@@ -270,6 +284,209 @@ public final class Uproot {
         }
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.of(player.getId(), piece.origin, states, local));
         level.playSound(null, hit.getBlockPos(), SoundEvents.WARDEN_EMERGE, SoundSource.PLAYERS, 1.6F, 0.7F);
+    }
+
+    /**
+     * A whole mountain taken, from just above the bedrock to its top: found as the clients will find it, laid
+     * out by its bounds, a few of its blocks kept for its dust, and the clients told where it was taken.
+     */
+    private static void takeMountain(ServerPlayer player, ServerLevel level, BlockPos at) {
+        Mountain m = Mountain.find(level, at);
+        if (m.empty()) {
+            player.displayClientMessage(Component.translatable("rangi.uproot.nothing").withStyle(ChatFormatting.GRAY), true);
+            return;
+        }
+        Piece piece = new Piece();
+        piece.mountain = m;
+        piece.born = level.getGameTime();
+        piece.fate = Fate.HURL;
+        piece.origin = m.origin();
+        piece.minX = m.minX - piece.origin.getX(); piece.maxX = m.maxX - piece.origin.getX();
+        piece.minY = 0; piece.maxY = m.top - m.base;
+        piece.minZ = m.minZ - piece.origin.getZ(); piece.maxZ = m.maxZ - piece.origin.getZ();
+        double hx = (piece.maxX - piece.minX + 1) * 0.5, hy = (piece.maxY + 1) * 0.5, hz = (piece.maxZ - piece.minZ + 1) * 0.5;
+        piece.radius = Math.sqrt(hx * hx + hy * hy + hz * hz);
+        piece.pos = Vec3.atBottomCenterOf(piece.origin);
+        piece.start = piece.pos;
+        // a few of it, all over it (its top, where it cracks as the hands take it; and some of what it is made of)
+        int[] columns = m.columnList();
+        int count = columns.length / 4, step = Math.max(1, count / 160);
+        piece.chosen = new ArrayList<>();
+        for (int i = 0; i < count; i += step) {
+            int x = columns[i * 4], z = columns[i * 4 + 1], lo = columns[i * 4 + 2], hi = columns[i * 4 + 3];
+            BlockPos top = new BlockPos(x, hi, z);
+            piece.chosen.add(top);
+            for (int y : new int[]{hi, lo + (hi - lo) / 2, lo}) {
+                BlockState s = level.getBlockState(new BlockPos(x, y, z));
+                if (s.isAir() || s.getBlock() instanceof LiquidBlock) continue;
+                piece.states.add(s);
+                piece.local.add(new BlockPos(x, y, z).subtract(piece.origin));
+            }
+        }
+        if (piece.states.isEmpty()) piece.states.add(Blocks.STONE.defaultBlockState());
+        if (piece.local.isEmpty()) piece.local.add(BlockPos.ZERO);
+        piece.stage = Stage.REACH;
+        // (time for the clients to copy what they will draw of it before it is torn out of their world)
+        piece.timer = 40;
+        PIECES.put(player.getUUID(), piece);
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                new io.github.miguellopesdel.rangi.network.UprootMountainPacket(player.getId(), at.immutable(), columns));
+        level.playSound(null, at, SoundEvents.WARDEN_EMERGE, SoundSource.PLAYERS, 4.0F, 0.4F);
+        level.playSound(null, at, SoundEvents.WITHER_SPAWN, SoundSource.PLAYERS, 2.0F, 0.5F);
+    }
+
+    /** Tearing a whole mountain out: everything above the bedrock in its columns taken out, opening from its middle. */
+    private static void tearMountain(ServerLevel level, ServerPlayer player, Piece p) {
+        Mountain m = p.mountain;
+        BlockPos centre = new BlockPos((m.minX + m.maxX) >> 1, m.base, (m.minZ + m.maxZ) >> 1);
+        int reach = (int) Math.ceil(Math.hypot((m.maxX - m.minX) * 0.5, (m.maxZ - m.minZ) * 0.5)) + 2;
+        io.github.miguellopesdel.rangi.firmament.CraterCarver.startColumns(level, centre, reach, 30, (x, z) -> {
+            int low = m.low(x, z);
+            return low == Integer.MIN_VALUE ? Integer.MIN_VALUE : low - 1;
+        });
+        for (int n = 0; n < 128; n++) level.destroyBlockProgress(-1000 - n - (p.origin.hashCode() & 0xffff) * 128, p.origin, -1);
+        // the ground gives all over it at once: earth and dust bursting up along it, and the shock of it
+        if (p.chosen != null)
+            for (BlockPos top : p.chosen) {
+                BlockState s = level.getBlockState(top);
+                if (s.isAir()) s = p.states.get(level.random.nextInt(p.states.size()));
+                level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, s), top.getX() + 0.5, top.getY() + 1, top.getZ() + 0.5, 24, 3, 2, 3, 0.6);
+                level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, top.getX() + 0.5, top.getY() + 1, top.getZ() + 0.5, 3, 3, 1, 3, 0.03);
+            }
+        ring(level, Vec3.atBottomCenterOf(centre), reach, p.states.get(0), 200);
+        p.chosen = null;
+        level.playSound(null, p.origin, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 6.0F, 0.3F);
+        level.playSound(null, p.origin, SoundEvents.WARDEN_DIG, SoundSource.PLAYERS, 6.0F, 0.4F);
+        level.playSound(null, p.origin, SoundEvents.ENDER_DRAGON_GROWL, SoundSource.PLAYERS, 4.0F, 0.4F);
+        p.kick = 4.0F;
+    }
+
+    /**
+     * A thrown mountain in flight: too big to break its way through anything block by block, it flies as a
+     * body falls (it is far too heavy for the air to slow), turning over, until its underside meets the
+     * ground under it (or it leaves the world that is loaded), and there it strikes all at once.
+     */
+    private static void flyMountain(ServerLevel level, ServerPlayer player, Piece p, long now) {
+        p.velocity = p.velocity.add(0, -Ballistics.G, 0);
+        p.pos = p.pos.add(p.velocity);
+        p.pitch += p.spin;
+        Vec3 middle = middle(p);
+        double below = Math.min(p.radius, (p.maxY + 1) * 0.5) * 0.7, reach = Math.min(p.radius, Math.max(p.maxX - p.minX, p.maxZ - p.minZ) * 0.5) * 0.6;
+        // struck only when its underside meets the ground under it (over land not loaded, the ground as the
+        // world would make it there): thrown up into the sky, it comes down again before it strikes anything
+        boolean struck = false;
+        if (middle.y - below <= level.getMaxBuildHeight())
+            for (int i = 0; i < 9 && !struck; i++) {
+                double a = i * Math.PI * 2 / 8, r = i == 8 ? 0 : reach;
+                int x = (int) Math.floor(middle.x + Math.cos(a) * r), z = (int) Math.floor(middle.z + Math.sin(a) * r);
+                if (middle.y - below <= groundAt(level, x, z)) struck = true;
+            }
+        if (now % 4 == 0) level.playSound(null, BlockPos.containing(middle), SoundEvents.ELYTRA_FLYING, SoundSource.PLAYERS, 6.0F, 0.5F);
+        // its wake: dust and earth streaming off it, the air behind it torn into cloud
+        Vec3 back = p.velocity.lengthSqr() > 1e-6 ? p.velocity.normalize().scale(-p.radius * 0.5) : Vec3.ZERO;
+        for (int i = 0; i < 6; i++) {
+            Vec3 w = middle.add(back.scale(0.5 + i * 0.3));
+            double spread = p.radius * 0.35;
+            level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, w.x, w.y, w.z, 6, spread, spread, spread, 0.02);
+            level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, p.states.get(level.random.nextInt(p.states.size()))), w.x, w.y, w.z, 10, spread, spread, spread, 0.3);
+        }
+        if (struck) smashMountain(level, player, p, middle, now);
+        // (fallen out of the world, or flying on and on for twenty minutes: gone, and nothing struck)
+        else if (++p.timer > 24000 || middle.y < level.getMinBuildHeight() - 64) vanish(player, p, now);
+    }
+
+    /** How high the ground is at a column: as it is, where it is loaded; as the world would make it, where it is not. */
+    private static int groundAt(ServerLevel level, int x, int z) {
+        if (level.hasChunk(x >> 4, z >> 4)) return level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z);
+        return level.getChunkSource().getGenerator().getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG,
+                level, level.getChunkSource().randomState());
+    }
+
+    /** It is gone without striking anything (out of the world, or never come down): its blocks no longer drawn. */
+    private static void vanish(ServerPlayer player, Piece p, long now) {
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
+        p.stage = Stage.DONE;
+        if (p.handsGone < 0) p.handsGone = now;
+        p.released = true;
+    }
+
+    /**
+     * A mountain strikes: with all it was thrown with (tens of millions of tonnes at the arms' speed: megatons),
+     * the ground opens far about (as wide as the cube root of that energy has it, a crater some hundreds of
+     * blocks across, dug as the falling stars' are, a few chunks a tick), whatever lives within reach of the
+     * blast is struck and flung, and it is gone.
+     */
+    private static void smashMountain(ServerLevel level, ServerPlayer player, Piece p, Vec3 at, long now) {
+        double v = p.velocity.length() * Ballistics.TICK, energy = 0.5 * p.mountain.mass * v * v;
+        int radius = (int) Mth.clamp(0.005 * Math.cbrt(energy), 128, 4096);
+        // the bowl laid from the level of the land about where it struck, not from where it struck (striking
+        // a hillside, a crater from there would only shave what stands above it, and leave the rest standing)
+        int struck = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(at.x), (int) Math.floor(at.z));
+        it.unimi.dsi.fastutil.ints.IntArrayList land = new it.unimi.dsi.fastutil.ints.IntArrayList();
+        for (int dx = -radius; dx <= radius; dx += 16)
+            for (int dz = -radius; dz <= radius; dz += 16) {
+                if (dx * dx + dz * dz > radius * radius) continue;
+                int x = (int) Math.floor(at.x) + dx, z = (int) Math.floor(at.z) + dz;
+                if (level.hasChunk(x >> 4, z >> 4)) land.add(level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z));
+            }
+        int level0 = struck;
+        if (!land.isEmpty()) {
+            int[] heights = land.toIntArray();
+            java.util.Arrays.sort(heights);
+            level0 = Math.min(struck, heights[heights.length / 5]);
+        }
+        BlockPos centre = BlockPos.containing(at.x, level0, at.z);
+        shock(level, new Vec3(at.x, struck, at.z), radius, p.states);
+        io.github.miguellopesdel.rangi.firmament.CraterCarver.startImpact(level, centre, radius);
+        // the blast: all that lives within some way past the rim struck, the nearer the harder, and flung away
+        double reach = radius * 1.6, power = Math.cbrt(energy);
+        for (Entity e : level.getEntities(player, new AABB(at, at).inflate(reach, Math.min(reach, 512), reach), e -> e.isAlive() && e != player)) {
+            double d = e.position().distanceTo(at), near = 1 - Math.min(1, d / reach);
+            if (near <= 0) continue;
+            if (e instanceof LivingEntity living) {
+                living.invulnerableTime = 0;
+                living.hurt(level.damageSources().playerAttack(player), (float) (power / 10 * near));
+            }
+            Vec3 away = e.position().subtract(at).normalize().add(0, 0.8, 0);
+            e.setDeltaMovement(e.getDeltaMovement().add(away.scale(4 * near)));
+            e.hurtMarked = true;
+        }
+        level.playSound(null, centre, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 32.0F, 0.2F);
+        level.playSound(null, centre, SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 24.0F, 0.3F);
+        level.playSound(null, centre, SoundEvents.LIGHTNING_BOLT_THUNDER, SoundSource.PLAYERS, 24.0F, 0.4F);
+        level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, at.x, at.y, at.z, 24, radius * 0.3, 8, radius * 0.3, 0);
+        for (int i = 0; i < 60; i++) {
+            BlockState s = p.states.get(level.random.nextInt(p.states.size()));
+            level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, s), at.x, at.y + 2, at.z, 40, radius * 0.3, 10, radius * 0.3, 1.5);
+        }
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
+        p.pos = at;
+        p.kick = 4.0F;
+        p.stage = Stage.DONE;
+        if (p.handsGone < 0) p.handsGone = now;
+        p.released = true;
+    }
+
+    /**
+     * The sight of a thrown mass striking the ground, made by the clients themselves: earth thrown up, a wave
+     * of dust racing out as wide as the blast, a column of dust over it (rock striking: no fire).
+     */
+    private static void shock(ServerLevel level, Vec3 at, float radius, List<BlockState> made) {
+        int[] states = new int[Math.min(16, made.size())];
+        for (int i = 0; i < states.length; i++) states[i] = Block.getId(made.get(level.random.nextInt(made.size())));
+        RangiNetwork.CHANNEL.send(PacketDistributor.DIMENSION.with(level::dimension),
+                new io.github.miguellopesdel.rangi.network.UprootImpactPacket(at, radius, states));
+    }
+
+    /** A burst of air and dust thrown out in a ring about a point, as wide as so much. */
+    private static void ring(ServerLevel level, Vec3 at, double wide, BlockState dust, int count) {
+        for (int i = 0; i < count; i++) {
+            double a = i * Math.PI * 2 / count, r = wide * (0.6 + level.random.nextDouble() * 0.5);
+            double x = at.x + Math.cos(a) * r, z = at.z + Math.sin(a) * r;
+            level.sendParticles(ParticleTypes.CLOUD, x, at.y, z, 3, 0.5, 0.5, 0.5, 0.15);
+            level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, x, at.y, z, 2, 1.0, 0.5, 1.0, 0.02);
+            if (dust != null) level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, dust), x, at.y, z, 6, 1.0, 0.5, 1.0, 0.4);
+        }
     }
 
     /** B: the next fate. */
@@ -326,8 +543,10 @@ public final class Uproot {
     public static void dismiss(ServerPlayer player) {
         Piece p = PIECES.remove(player.getUUID());
         if (p == null) return;
+        // half crushed: the rest of it goes to what it drops (what broke already is not made whole again)
+        if (p.stage == Stage.SQUEEZE) crumble(player.serverLevel(), player, p, p.order.length);
         // what is still held is not lost: it is put back where it came from
-        if (p.stage.ordinal() >= Stage.RISE.ordinal() && !p.states.isEmpty() && p.stage != Stage.FLY && p.stage != Stage.DONE) {
+        else if (p.mountain == null && p.stage.ordinal() >= Stage.RISE.ordinal() && !p.states.isEmpty() && p.stage != Stage.FLY && p.stage != Stage.DONE) {
             place(player.serverLevel(), player, p, p.origin, 0);
         }
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
@@ -389,11 +608,32 @@ public final class Uproot {
     // ------------------------------------------------------------------ doing it
 
     private static void perform(ServerPlayer player, Piece p, Fate fate) {
+        if (p.mountain != null) fate = Fate.HURL; // a mountain is only ever thrown
         p.fate = fate;
         switch (fate) {
             case PLACE, RETURN -> { p.stage = Stage.CARRY; p.timer = 200; }
             case HURL -> { p.stage = Stage.WIND; p.timer = 10; }
-            case CRUSH -> { p.stage = Stage.SQUEEZE; p.timer = 26; }
+            case CRUSH -> {
+                p.stage = Stage.SQUEEZE;
+                p.timer = Crush.TICKS;
+                p.scale = 1;
+                // a different way each time (never the same twice running)
+                int last = LAST_CRUSH.getOrDefault(player.getUUID(), -1);
+                int style = player.getRandom().nextInt(Crush.STYLES - (last < 0 ? 0 : 1));
+                if (last >= 0 && style >= last) style++;
+                LAST_CRUSH.put(player.getUUID(), style);
+                // across the way its owner sees it, and breaking from where the hands bear on it (as the clients draw it)
+                p.crush = Crush.packFor(style, p.yaw, player.getYRot());
+                p.crushed = 0;
+                int n = p.local.size();
+                int[] xs = new int[n], ys = new int[n], zs = new int[n];
+                for (int i = 0; i < n; i++) {
+                    xs[i] = p.local.get(i).getX();
+                    ys[i] = p.local.get(i).getY();
+                    zs[i] = p.local.get(i).getZ();
+                }
+                p.order = Crush.order(p.crush, xs, ys, zs);
+            }
             case SLAM -> { p.stage = Stage.RAISE; p.timer = 16; p.target = Vec3.atBottomCenterOf(aimed(player, p)); }
         }
     }
@@ -488,12 +728,19 @@ public final class Uproot {
         double yawTo = p.turns * Math.PI / 2;
         switch (p.stage) {
             case REACH -> { // the hands come out of the air and take it by its edges; the ground cracks
-                double t = 1 - p.timer / 14.0;
+                double t = 1 - p.timer / (p.mountain != null ? 40.0 : 14.0);
                 crack(level, p, t);
                 if (now % 3 == 0) level.playSound(null, p.origin, SoundEvents.ROOTED_DIRT_BREAK, SoundSource.PLAYERS, 1.4F, 0.5F + (float) t * 0.3F);
                 if (--p.timer <= 0) p.stage = Stage.TEAR;
             }
             case TEAR -> { // torn out
+                if (p.mountain != null) {
+                    tearMountain(level, player, p);
+                    p.stage = Stage.RISE;
+                    p.timer = 50;
+                    p.start = p.pos;
+                    return;
+                }
                 tear(level, player, p);
                 if (p.states.isEmpty()) {
                     release(p, now);
@@ -504,7 +751,7 @@ public final class Uproot {
                 p.start = p.pos;
             }
             case RISE -> { // lifted up out of its hole and brought before its owner, the earth falling from it
-                double t = 1 - p.timer / 24.0;
+                double t = 1 - p.timer / (p.mountain != null ? 50.0 : 24.0);
                 Vec3 to = heldAt(player, p, now);
                 Vec3 up = p.start.add(0, Math.max(3, (p.maxY + 1) * 0.6), 0);
                 p.pos = t < 0.45 ? p.start.lerp(up, ease(t / 0.45)) : up.lerp(to, ease((t - 0.45) / 0.55));
@@ -570,10 +817,10 @@ public final class Uproot {
                     p.stage = Stage.FLY;
                     p.pos = player.getEyePosition().add(look.scale(3 + p.radius)).add(0, -(p.maxY + 1) * 0.5, 0);
                     // thrown as hard as the arms throw something so heavy, to land where its owner aims
-                    double mass = Ballistics.mass(p.states);
+                    double mass = p.mountain != null ? p.mountain.mass : Ballistics.mass(p.states);
                     Vec3 middle = middle(p);
                     Vec3 velocity = Ballistics.aim(middle, Ballistics.aimedPoint(player), Ballistics.launchSpeed(mass) / Ballistics.TICK);
-                    p.body = new Ballistics.Body(middle, velocity, mass, size(p));
+                    p.body = p.mountain != null ? null : new Ballistics.Body(middle, velocity, mass, size(p));
                     p.velocity = velocity;
                     p.spinAxis = look.cross(new Vec3(0, 1, 0));
                     if (p.spinAxis.lengthSqr() < 1e-4) p.spinAxis = new Vec3(1, 0, 0);
@@ -583,13 +830,20 @@ public final class Uproot {
                     level.playSound(null, player.blockPosition(), SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 3.0F, 0.5F);
                     level.playSound(null, player.blockPosition(), SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.6F, 1.6F);
                     level.sendParticles(ParticleTypes.SONIC_BOOM, p.pos.x, p.pos.y, p.pos.z, 1, 0, 0, 0, 0);
-                    p.kick = 0.6F;
+                    // the air torn apart where it leaves the hand: a ring of it, and dust off it, as wide as it is big
+                    ring(level, middle, Math.max(2, p.radius * 0.8), p.states.get(0), (int) Mth.clamp(p.radius * 6, 24, 240));
+                    level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, middle.x, middle.y, middle.z, (int) Mth.clamp(p.radius / 20, 1, 8),
+                            p.radius * 0.3, p.radius * 0.3, p.radius * 0.3, 0);
+                    p.kick = (float) Mth.clamp(0.6 + p.radius * 0.03, 0.6, 4.0);
                     letGoRiders(p, p.velocity);
                     release(p, now); // the hands let go and fade; the piece flies on
                     p.timer = 120;
                 }
             }
-            case FLY -> fly(level, player, p, now);
+            case FLY -> {
+                if (p.mountain != null) flyMountain(level, player, p, now);
+                else fly(level, player, p, now);
+            }
             case SQUEEZE -> squeeze(level, player, p, now);
             case RAISE -> { // lifted high over where it is to be driven down
                 Vec3 over = Vec3.atBottomCenterOf(BlockPos.containing(p.target)).add(0, 14 + p.radius, 0);
@@ -610,7 +864,7 @@ public final class Uproot {
                 Ballistics.Step step = fly(level, player, p);
                 follow(p);
                 if (step.stopped != null || --p.timer <= 0) {
-                    smash(level, player, p, b.pos, b.energy(), now);
+                    smash(level, player, p, b.pos, b.impact(), now);
                     release(p, now);
                 }
             }
@@ -769,44 +1023,135 @@ public final class Uproot {
 
     // ------------------------------------------------------------------ crushing it
 
+    /**
+     * Crushed in its hands, one of the four ways ({@link Crush}): it gives as it is pressed, its blocks breaking a
+     * share at a time (the most as each blow lands) and what they drop sent off to its owner as they break,
+     * whatever rode on it crushed with it; at {@link Crush#GONE} of the way nothing is left of it, and when the
+     * hands have opened (or risen) they let go and fade.
+     */
     private static void squeeze(ServerLevel level, ServerPlayer player, Piece p, long now) {
-        double t = 1 - p.timer / 26.0;
-        // the hands close in on it as it gives, shaking, smaller and smaller
-        p.scale = Math.max(0.05, 1 - ease(t) * 0.95);
-        p.pitch = Math.sin(now * 1.7) * 0.05 * t;
-        p.roll = Math.cos(now * 2.3) * 0.05 * t;
-        if (p.timer % 3 == 0 && !p.states.isEmpty()) {
-            BlockState s = p.states.get(level.random.nextInt(p.states.size()));
-            level.playSound(null, BlockPos.containing(p.pos), s.getSoundType().getBreakSound(), SoundSource.PLAYERS, 2.0F, 0.5F + (float) t * 0.4F);
-            level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, s), p.pos.x, p.pos.y + (p.maxY + 1) * 0.5 * p.scale, p.pos.z,
-                    (int) (10 + t * 30), p.radius * p.scale * 0.6, p.radius * p.scale * 0.6, p.radius * p.scale * 0.6, 0.1);
+        double before = 1 - p.timer / (double) Crush.TICKS;
+        p.timer--;
+        double t = 1 - p.timer / (double) Crush.TICKS;
+        int style = Crush.style(p.crush);
+        Vec3 middle = middle(p);
+        double broken = Crush.broken(style, t), press = Crush.pressing(style, t);
+        // shaking in the hands, the harder the more it is borne on (a blow held against it, about to give)
+        double shake = t < Crush.GONE && t > .1 ? 0.01 + 0.015 * broken + (press >= 0 ? 0.02 + 0.035 * press : 0) : 0;
+        p.pitch = Math.sin(now * 2.9) * shake;
+        p.roll = Math.cos(now * 3.7) * shake;
+        // a blow landing on it, and (once it has borne on it) what it bore on giving
+        boolean lands = false, blow = false;
+        for (double at : Crush.blows(style)) {
+            lands |= at < Crush.GONE && before < at && t >= at;
+            double gives = at < Crush.GONE ? at + Crush.PRESS : Crush.GONE;
+            blow |= before < gives && t >= gives;
         }
-        for (Entity e : p.riders) if (e instanceof LivingEntity l) l.hurt(level.damageSources().playerAttack(player), 4 + (float) t * 30);
-        p.kick = Math.max(p.kick, (float) (0.1 + t * 0.3));
-        if (--p.timer > 0) return;
-        // gone to what it drops, carried to its owner
-        Vec3 at = p.pos.add(0, (p.maxY + 1) * 0.5 * p.scale, 0);
-        for (int i = 0; i < Math.min(40, p.states.size()); i++) {
-            BlockState s = p.states.get(level.random.nextInt(p.states.size()));
-            level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, s), at.x, at.y, at.z, 12, 0.6, 0.6, 0.6, 0.45);
+        boolean gone = before < Crush.GONE && t >= Crush.GONE;
+        if (lands && !p.states.isEmpty()) {
+            // the hand striking it: a heavy dull blow, the ground shaking with it
+            BlockPos here = BlockPos.containing(middle);
+            BlockState state = p.states.get(level.random.nextInt(p.states.size()));
+            level.playSound(null, here, SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 2.2F, 0.4F);
+            level.playSound(null, here, state.getSoundType().getHitSound(), SoundSource.PLAYERS, 2.5F, 0.5F);
+            p.kick = Math.max(p.kick, (float) Math.min(0.9, 0.25 + p.radius * 0.02));
         }
-        level.playSound(null, BlockPos.containing(at), SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 1.2F, 1.4F);
-        level.playSound(null, BlockPos.containing(at), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, 1.6F);
-        drops(level, player, p, at);
-        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
+        if (press >= 0 && !p.states.isEmpty() && p.timer % 2 == 0) {
+            // borne on, before it gives: knocking at it as a block mined is knocked at, faster and higher as it nears giving
+            BlockState state = p.states.get(level.random.nextInt(p.states.size()));
+            level.playSound(null, BlockPos.containing(middle), state.getSoundType().getHitSound(), SoundSource.PLAYERS, 1.6F, 0.5F + (float) press * 0.4F);
+            p.kick = Math.max(p.kick, (float) (0.06 + 0.12 * press));
+        }
+        // crushed with it: whatever rode on it, held where it gives, hurt by every blow
+        if (t < Crush.GONE) {
+            double k = 1 - 0.7 * broken;
+            for (int i = 0; i < p.riders.size(); i++) {
+                Entity e = p.riders.get(i);
+                if (!e.isAlive()) continue;
+                Vec3 at = middle.add(world(p, p.riderAt.get(i), true).subtract(middle).scale(k));
+                e.teleportTo(at.x, at.y, at.z);
+                e.setDeltaMovement(Vec3.ZERO);
+                e.fallDistance = 0;
+                e.hurtMarked = true;
+                if (blow && e instanceof LivingEntity l) {
+                    l.invulnerableTime = 0;
+                    ArmLoot.hurt(player, l, Math.max(12.0F, l.getMaxHealth() * 0.3F));
+                }
+            }
+        }
+        // as much as has given has broken: what it drops sent off at once, a share at a time
+        if (!p.states.isEmpty() && p.order != null && p.crushed < p.order.length) {
+            int due = (int) Math.ceil(broken * p.order.length);
+            if (gone || blow || due - p.crushed >= Math.max(1, p.order.length / 12)) crumble(level, player, p, due);
+        }
+        if (blow && !p.states.isEmpty()) {
+            float pitch = 0.5F + (float) t * 0.5F;
+            BlockState state = p.states.get(level.random.nextInt(p.states.size()));
+            // what it is made of cracking and giving way (each of a few of its blocks, low: big and heavy), under a dull blow
+            BlockPos here = BlockPos.containing(middle);
+            for (int i = 0; i < 3; i++) {
+                BlockState some = i == 0 ? state : p.states.get(level.random.nextInt(p.states.size()));
+                level.playSound(null, here, some.getSoundType().getBreakSound(), SoundSource.PLAYERS, 2.5F, pitch * (0.85F + level.random.nextFloat() * 0.3F));
+            }
+            level.playSound(null, here, SoundEvents.GRAVEL_BREAK, SoundSource.PLAYERS, 2.0F, 0.5F);
+            level.playSound(null, here, SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 1.8F, 0.45F);
+            level.playSound(null, here, SoundEvents.ZOMBIE_BREAK_WOODEN_DOOR, SoundSource.PLAYERS, 0.5F + (float) Math.min(1, p.radius * 0.05), 0.5F);
+            p.kick = Math.max(p.kick, (float) Math.min(1.6, 0.55 + p.radius * 0.04));
+        } else if (style == Crush.GRIND && t > .15 && t < Crush.GONE && p.timer % 4 == 0) {
+            level.playSound(null, BlockPos.containing(middle), SoundEvents.GRINDSTONE_USE, SoundSource.PLAYERS, 1.4F, 0.5F);
+            p.kick = Math.max(p.kick, 0.12F);
+        }
+        if (gone) {
+            // nothing left of it but what it dropped (its last blocks break on the clients, each where it was)
+            for (Entity e : p.riders) if (e instanceof LivingEntity l && l.isAlive()) {
+                l.invulnerableTime = 0;
+                ArmLoot.hurt(player, l, Math.max(200.0F, l.getMaxHealth() * 2));
+            }
+            RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
+            p.riders.clear();
+            p.riderAt.clear();
+            p.kick = Math.max(p.kick, 0.8F);
+        }
+        if (p.timer > 0) return;
         p.states.clear();
-        p.riders.clear();
-        p.kick = 0.8F;
         release(p, now);
     }
 
-    /** What all of it drops, broken as with its owner's tool if that is right for it (else as with the best pickaxe), and what it held. */
-    private static void drops(ServerLevel level, ServerPlayer player, Piece p, Vec3 at) {
+    /**
+     * Its blocks broken up to so many (in the order they break in: from where the hands bear on it inward,
+     * as the clients break them too), and what they drop (and what they held) sent off to its owner from just
+     * before it on its owner's side, level with where they broke: where the hands are not, in sight, for the
+     * hand that comes for them to be seen taking them.
+     */
+    private static void crumble(ServerLevel level, ServerPlayer player, Piece p, int upTo) {
+        if (p.order == null) return;
+        upTo = Math.min(upTo, p.order.length);
+        if (upTo <= p.crushed) return;
+        int[] some = java.util.Arrays.copyOfRange(p.order, p.crushed, upTo);
+        p.crushed = upTo;
+        double y = 0, along = 0;
+        boolean alongX = Crush.axis(p.crush) == 0;
+        for (int i : some) {
+            BlockPos l = p.local.get(i);
+            y += l.getY();
+            along += alongX ? l.getX() : l.getZ();
+        }
+        y = y / some.length + 0.5;
+        along /= some.length;
+        int away = Crush.away(p.crush);
+        // (the near face of it, on its owner's side, and a little out from it)
+        double near = away > 0 ? (alongX ? p.minZ : p.minX) - 1.4 : (alongX ? p.maxZ : p.maxX) + 1.4;
+        Vec3 local = alongX ? new Vec3(along, y, near) : new Vec3(near, y, along);
+        drops(level, player, p, world(p, local, true), some);
+    }
+
+    /** What some of its blocks drop, broken as with its owner's tool if that is right for it (else as with the best pickaxe), and what they held. */
+    private static void drops(ServerLevel level, ServerPlayer player, Piece p, Vec3 at, int[] which) {
         ItemStack own = player.getMainHandItem();
         List<ItemStack> merged = new ArrayList<>();
         int experience = 0;
         BlockPos here = BlockPos.containing(at);
-        for (int i = 0; i < p.states.size(); i++) {
+        for (int i : which) {
             BlockState s = p.states.get(i);
             ItemStack tool = !own.isEmpty() && own.isCorrectToolForDrops(s) ? own : new ItemStack(Items.NETHERITE_PICKAXE);
             for (ItemStack stack : Block.getDrops(s, level, here, null, player, tool)) merge(merged, stack);
@@ -848,24 +1193,29 @@ public final class Uproot {
         p.pitch += p.spin; // end over end
         Vec3 at = p.body.pos;
         if (now % 2 == 0) {
-            level.sendParticles(ParticleTypes.CLOUD, at.x, at.y, at.z, 4, 0.3, 0.3, 0.3, 0.02);
+            double spread = Math.max(0.3, p.body.radius * 0.5);
+            level.sendParticles(ParticleTypes.CLOUD, at.x, at.y, at.z, (int) Mth.clamp(4 + p.body.radius * 2, 4, 40), spread, spread, spread, 0.02);
             level.sendParticles(ParticleTypes.SWEEP_ATTACK, at.x, at.y, at.z, 1, 0, 0, 0, 0);
         }
         // the air torn louder the faster it goes
         if (now % 6 == 0) level.playSound(null, BlockPos.containing(at), SoundEvents.ELYTRA_FLYING, SoundSource.PLAYERS,
                 (float) Math.min(3, 0.5 + p.body.speed() / 40), 1.8F);
         if (step.stopped != null) {
-            smash(level, player, p, p.body.pos, p.body.energy(), now);
+            smash(level, player, p, p.body.pos, p.body.impact(), now);
             return;
         }
-        if (p.body.ticks > 600 || at.y < level.getMinBuildHeight() - 16) smash(level, player, p, at, p.body.energy(), now);
+        // (fallen out of the world, or flying on and on: gone, and nothing struck)
+        if (p.body.ticks > 24000 || at.y < level.getMinBuildHeight() - 64) vanish(player, p, now);
     }
 
     /** A tick of its flight as a body, the piece moved with it; what it breaks through bursting about it. */
     private static Ballistics.Step fly(ServerLevel level, ServerPlayer player, Piece p) {
         Vec3 before = p.body.pos;
+        double was = p.body.radius;
         Ballistics.Step step = Ballistics.step(level, player, p.body, e -> e == player || p.riders.contains(e));
         p.pos = p.pos.add(p.body.pos.subtract(before));
+        // worn away as it goes through things: seen smaller as it is
+        if (p.body.radius < was) p.scale *= p.body.radius / was;
         p.velocity = p.body.velocity;
         p.travelled = p.body.travelled;
         if (!step.broke.isEmpty()) {
@@ -875,6 +1225,10 @@ public final class Uproot {
                         at.x, at.y, at.z, 10, p.body.radius * 0.6, p.body.radius * 0.6, p.body.radius * 0.6, 0.3);
             level.playSound(null, BlockPos.containing(at), step.broke.get(0).getSoundType().getBreakSound(), SoundSource.PLAYERS,
                     (float) Math.min(3, 1 + step.broke.size() * 0.05), 0.6F);
+            // a few of what it broke thrown out of its way as rubble (a few a tick, and no more about at once
+            // than the server is spared: the rest is dust)
+            Grasp.spew(level, at, step.broke, Math.min(3, 1 + step.broke.size() / 8),
+                    p.body.velocity.scale(0.12).add(0, 0.5, 0), 0.6 + Math.min(1.5, p.body.radius * 0.1));
         }
         return step;
     }
@@ -885,10 +1239,13 @@ public final class Uproot {
         return world(p, centre, true);
     }
 
-    /** How big it is, as a ball that strikes what it strikes: as big as its bounds, all of it. */
+    /**
+     * How big it is, as a ball that strikes what it strikes: of as much as there is of it (its blocks, not its
+     * bounds: a thin slab strikes as the ball its blocks would make, not one as wide as it is).
+     */
     private static double size(Piece p) {
-        double volume = (p.maxX - p.minX + 1) * (double) (p.maxY + 1) * (p.maxZ - p.minZ + 1);
-        return Math.max(0.5, 0.5 * Math.cbrt(volume)) * p.scale;
+        double volume = Math.max(1, p.states.size());
+        return Math.max(0.5, Math.cbrt(3 * volume / (4 * Math.PI))) * p.scale;
     }
 
     /** It strikes: the ground bursts open, what is near is thrown off, and it breaks up into the air. */
@@ -898,6 +1255,8 @@ public final class Uproot {
         // as wide as the energy it has left opens it; what is about it struck by that energy
         int radius = (int) Math.round(Ballistics.burst(level, player, at, energy, e -> e == player || p.riders.contains(e)));
         BlockPos centre = BlockPos.containing(at);
+        // (a blast big enough to be seen from afar: its shock races out over the ground)
+        if (radius >= 6) shock(level, at, radius * 1.5F, p.states);
         io.github.miguellopesdel.rangi.firmament.CraterCarver.startImpact(level, centre, radius);
         level.playSound(null, centre, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 4.0F + radius * 0.1F, 0.5F);
         level.playSound(null, centre, SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 3.0F, 0.6F);
@@ -932,7 +1291,7 @@ public final class Uproot {
     // ------------------------------------------------------------------ what rides on it
 
     private static void carryRiders(Piece p) {
-        if (p.riders.isEmpty()) return;
+        if (p.riders.isEmpty() || p.stage == Stage.SQUEEZE) return; // (crushed with it: held where it gives)
         for (int i = 0; i < p.riders.size(); i++) {
             Entity e = p.riders.get(i);
             if (!e.isAlive()) continue;
@@ -958,7 +1317,8 @@ public final class Uproot {
                 : Mth.clamp((now - p.born) / (double) GROW, 0, 1));
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
                 new UprootMovePacket(player.getId(), p.pos, (float) p.yaw, (float) p.pitch, (float) p.roll, (float) p.scale, p.kick,
-                        p.stage == Stage.HOLD ? p.fate.ordinal() : -1, p.stage.ordinal(), grow, p.released));
+                        p.stage == Stage.HOLD ? p.fate.ordinal() : -1, p.stage.ordinal(), grow, p.released,
+                        p.crush, (float) Mth.clamp(1 - p.timer / (double) Crush.TICKS, 0, 1)));
         p.kick = 0;
     }
 

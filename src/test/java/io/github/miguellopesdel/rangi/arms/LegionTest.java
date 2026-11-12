@@ -134,10 +134,16 @@ class LegionTest {
         for (int i = 0; i < Legion.COUNT; i++) {
             Vec3 a = Legion.behind(i);
             double r = Math.hypot(a.x, a.z);
-            assertTrue(r >= .38 && r <= .6, "arm " + i + " comes out " + r + " away");
             // behind, or at most beside the shoulders (never out in front)
             assertTrue(a.z <= -.38, "arm " + i + " comes out in front: " + a);
-            assertTrue(a.y >= .5 && a.y <= 1.6, "arm " + i + " comes out at height " + a.y);
+            if (ArmGeometry.overhead(i)) {
+                // out of the air over and behind the head
+                assertTrue(r <= 1.7, "arm " + i + " comes out " + r + " away");
+                assertTrue(a.y >= 2.2 && a.y <= 3.6, "arm " + i + " comes out at height " + a.y);
+            } else {
+                assertTrue(r >= .38 && r <= .6, "arm " + i + " comes out " + r + " away");
+                assertTrue(a.y >= .5 && a.y <= 1.6, "arm " + i + " comes out at height " + a.y);
+            }
             for (int j = 0; j < i; j++) {
                 assertTrue(a.distanceTo(Legion.behind(j)) > .001, "arms " + i + " and " + j + " come out of the same place");
             }

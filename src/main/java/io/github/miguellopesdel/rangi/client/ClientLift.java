@@ -158,6 +158,7 @@ public final class ClientLift {
         boolean any = false;
         for (Entity e : mc.level.entitiesForRendering()) {
             if (!(e instanceof BorneHands hands)) continue;
+            if (hands.getFirstPassenger() != null && ClientArms.hidden(hands.getFirstPassenger().getId())) continue;
             Vec3 at = hands.getPosition(partial);
             if (at.distanceToSqr(cam) > 200 * 200) continue;
             any = true;

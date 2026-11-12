@@ -24,7 +24,13 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class ManifestArms {
     /** The techniques; the fifth (number 4) is the hand (Grasp), that seizes one creature; the sixth (5), being borne up (Lift). */
-    public static final int MODES = 8;
+    public static final int MODES = 12;
+    /** The ninth (8): parrying (Parry), turned on and off rather than swung. */
+    public static final int PARRY = 8;
+    /** The ninth and tenth: the arms keeping their owner's back; all of them beating one creature down. */
+    public static final int REARGUARD = 9, BEATDOWN = 10;
+    /** The eleventh: a hand digging out what is looked at, in a chosen shape. */
+    public static final int EXCAVATE = 11;
     /** The fourth technique: the legion of arms (Legion), summoned and bidden rather than swung. */
     public static final int LEGION = 3;
     private static final String HIDDEN = "rangiArmsHidden";
@@ -41,6 +47,22 @@ public final class ManifestArms {
         if (player.isShiftKeyDown()) { dismiss(player); return; }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == LEGION) {
             if (!Legion.executeVoiceOrder(player)) Legion.toggle(player);
+            return;
+        }
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == PARRY) {
+            Parry.toggle(player);
+            return;
+        }
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == REARGUARD) {
+            Legion.keepBack(player);
+            return;
+        }
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == BEATDOWN) {
+            Legion.beatDown(player);
+            return;
+        }
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == EXCAVATE) {
+            Excavate.use(player);
             return;
         }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == 4) {
@@ -98,7 +120,35 @@ public final class ManifestArms {
         ArmsPacket old = ACTIVE.get(player.getUUID());
         if (old != null) publish(player, new ArmsPacket(old.owner(), true, !hidden,
                 old.mode(), old.started(), old.origin(), old.direction()));
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                new io.github.miguellopesdel.rangi.network.ArmsHiddenPacket(player.getId(), hidden));
         player.displayClientMessage(Component.translatable(hidden ? "rangi.arms.hidden" : "rangi.arms.visible"), true);
+    }
+
+    /** Whether a player's arms are hidden (none of them drawn, whatever they do, by anyone). */
+    public static boolean hidden(net.minecraft.world.entity.player.Player player) {
+        return player.getPersistentData().getBoolean(HIDDEN);
+    }
+
+    @SubscribeEvent
+    public static void loggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        tellHidden(event.getEntity());
+    }
+
+    @SubscribeEvent
+    public static void respawned(PlayerEvent.PlayerRespawnEvent event) {
+        tellHidden(event.getEntity());
+    }
+
+    @SubscribeEvent
+    public static void changedWorld(PlayerEvent.PlayerChangedDimensionEvent event) {
+        tellHidden(event.getEntity());
+    }
+
+    /** A player whose arms are hidden, in a world new to their client: told so again (the client forgets with the world). */
+    private static void tellHidden(net.minecraft.world.entity.player.Player player) {
+        if (player instanceof ServerPlayer p && hidden(p))
+            RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new io.github.miguellopesdel.rangi.network.ArmsHiddenPacket(p.getId(), true));
     }
 
     public static void cycleMode(ServerPlayer player) {
@@ -123,6 +173,7 @@ public final class ManifestArms {
     public static void tick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer p)) return;
         Ward.listen();
+        Parry.listen();
         Lift.listen();
         SoftLanding.listen();
         Prospect.listen();
@@ -130,6 +181,21 @@ public final class ManifestArms {
         ArmsPacket state = ACTIVE.get(p.getUUID());
         if (state != null && (!p.isAlive() || p.isSpectator() || state.owner() != p.getId()
                 || !RangiPowers.can(p, RangiAbility.ARMS))) dismiss(p);
+        if (p.isAlive() && RangiPowers.can(p, RangiAbility.ARMS)) see(p);
+    }
+
+    /**
+     * Whoever has the arms sees all there is, dark or not: lit as if by day in caves and at night, and
+     * nothing that darkens the eyes (a warden's darkness, blindness) takes hold of them. Kept up quietly
+     * (no swirls about them, no mark on the screen), renewed well before it would start to flicker, and
+     * never cutting short a longer sight of the same kind they had already.
+     */
+    private static void see(ServerPlayer p) {
+        var sight = p.getEffect(net.minecraft.world.effect.MobEffects.NIGHT_VISION);
+        if (sight == null || sight.getDuration() < 260 && !sight.isInfiniteDuration())
+            p.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.NIGHT_VISION, 440, 0, true, false, false));
+        if (p.hasEffect(net.minecraft.world.effect.MobEffects.DARKNESS)) p.removeEffect(net.minecraft.world.effect.MobEffects.DARKNESS);
+        if (p.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS)) p.removeEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
     }
 
     @SubscribeEvent
@@ -137,6 +203,8 @@ public final class ManifestArms {
         if (!(event.getEntity() instanceof ServerPlayer viewer)) return;
         ArmsPacket state = ACTIVE.get(event.getTarget().getUUID());
         if (state != null) RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), state);
+        if (event.getTarget() instanceof ServerPlayer target && hidden(target))
+            RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new io.github.miguellopesdel.rangi.network.ArmsHiddenPacket(target.getId(), true));
     }
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {

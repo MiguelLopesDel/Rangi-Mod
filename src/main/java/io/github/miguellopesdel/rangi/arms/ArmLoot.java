@@ -71,7 +71,14 @@ public final class ArmLoot {
         Claim previous = CLAIMS.put(victim, new Claim(player.getUUID(), ticks + CLAIM_TICKS));
         UUID outer = ATTACKER.get(); ATTACKER.set(player.getUUID());
         boolean accepted = false;
-        try { accepted = victim.hurt(player.damageSources().playerAttack(player), damage); return accepted; }
+        try {
+            // (what turns ordinary blows aside, by its kind, is reached by the arms' blow that nothing turns aside)
+            if (ArmTargets.breaksThrough(victim) && player.level() instanceof ServerLevel level) {
+                ArmTargets.credit(player, victim);
+                accepted = victim.hurt(ArmTargets.blow(level), damage);
+            } else accepted = victim.hurt(player.damageSources().playerAttack(player), damage);
+            return accepted;
+        }
         finally {
             if (outer == null) ATTACKER.remove(); else ATTACKER.set(outer);
             if (!accepted && victim.isAlive()) {

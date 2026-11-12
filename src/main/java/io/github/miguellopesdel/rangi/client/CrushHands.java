@@ -76,21 +76,88 @@ final class CrushHands {
         int n = p.crushOrder.length;
         int due = (int) Math.ceil(Crush.broken(Crush.style(p.last.crush()), t) * n);
         if (due > p.crushShown) {
-            int from = p.crushShown, many = due - from;
+            int from = p.crushShown, many = due - from, style = Crush.style(p.last.crush());
             var particles = net.minecraft.client.Minecraft.getInstance().particleEngine;
+            double[] c = p.crushContact != null ? p.crushContact : what(p);
+            Vec3 middle = new Vec3(c[CX], c[CY], c[CZ]), across = across(p), through = through(p), up = new Vec3(0, 1, 0);
+            double size = Math.max(p.maxX - p.minX, Math.max(p.maxZ - p.minZ, p.maxY - p.minY)) + 1;
+            var random = CrushDebris.random();
+            double sx = 0, sy = 0, sz = 0;
             for (int k = from; k < due; k++) {
                 int i = p.crushOrder[k];
                 p.crushGone.set(i);
+                Vec3 local = new Vec3(p.cells[i].getX(), p.cells[i].getY() + 0.5, p.cells[i].getZ());
+                sx += local.x;
+                sy += local.y;
+                sz += local.z;
                 // (spread over the whole of those breaking, if there are more than are shown bursting)
-                if (level != null && (many <= BURSTS || (k - from) % Math.max(1, many / BURSTS) == 0)) {
-                    Vec3 centre = at.world(new Vec3(p.cells[i].getX(), p.cells[i].getY() + 0.5, p.cells[i].getZ()));
-                    particles.destroy(BlockPos.containing(centre), p.states[i]);
+                if (level == null || many > BURSTS && (k - from) % Math.max(1, many / BURSTS) != 0) continue;
+                Vec3 centre = at.world(local);
+                particles.destroy(BlockPos.containing(centre), p.states[i]);
+                // a lump or two of it squeezed out the way it is not pressed from: out of a clap's two sides (to
+                // its front and back, and up), out from under a fist all round, out from under a palm or a fist
+                // pressing down, sideways all round
+                for (int lump = 0; lump < 2; lump++) {
+                    Vec3 out = switch (style) {
+                        case Crush.CLAP -> through.scale(random.nextBoolean() ? 1 : -1).add(up.scale(0.3 + random.nextDouble()))
+                                .add(across.scale((random.nextDouble() - 0.5) * 0.6));
+                        case Crush.FIST -> local.subtract(middle).normalize().add(up.scale(0.4));
+                        default -> new Vec3(local.x - middle.x, 0, local.z - middle.z).normalize().add(up.scale(0.2 + 0.6 * random.nextDouble()));
+                    };
+                    out = out.add((random.nextDouble() - 0.5) * 0.5, (random.nextDouble() - 0.5) * 0.3, (random.nextDouble() - 0.5) * 0.5);
+                    if (out.lengthSqr() < 1e-6) out = up;
+                    double speed = 4 + random.nextDouble() * 5 + Math.sqrt(size) * 0.6;
+                    CrushDebris.throwOff(p.states[i], centre, at.turn(out.normalize().scale(speed)), 0.2F + random.nextFloat() * 0.28F);
                 }
+            }
+            // a puff of its dust where it gave
+            if (level != null && many > 0) {
+                Vec3 burst = at.world(new Vec3(sx / many, sy / many, sz / many));
+                int puffs = Math.min(24, 4 + many / 3);
+                for (int k = 0; k < puffs; k++)
+                    level.addParticle(net.minecraft.core.particles.ParticleTypes.POOF, burst.x + (random.nextDouble() - 0.5) * 2, burst.y + (random.nextDouble() - 0.5) * 2,
+                            burst.z + (random.nextDouble() - 0.5) * 2, (random.nextDouble() - 0.5) * 0.4, random.nextDouble() * 0.25, (random.nextDouble() - 0.5) * 0.4);
             }
             p.crushShown = due;
             ClientUproot.remesh(p);
         }
         measure(p, false);
+    }
+
+    /**
+     * What a blow bears on, cracking as it is borne on (as a block being mined cracks, the cracks spreading as
+     * it nears giving): the blocks that give next, drawn over with the cracks of how far along it is. Drawn in
+     * its own space (the pose as its blocks are drawn).
+     */
+    static void cracks(PoseStack pose, ClientUproot.Piece p, double t) {
+        if (p.crushOrder == null || p.cells.length == 0) return;
+        int style = Crush.style(p.last.crush());
+        double press = Crush.pressing(style, t);
+        if (press < 0) return;
+        int n = p.crushOrder.length, from = p.crushShown;
+        int to = Math.min(Math.min(n, from + 600), (int) Math.ceil(Crush.broken(style, Crush.nextBreak(style, t)) * n));
+        if (to <= from) return;
+        int stage = Math.min(9, (int) (press * 10));
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        var buffers = mc.renderBuffers().crumblingBufferSource();
+        var dispatcher = mc.getBlockRenderer();
+        var type = net.minecraft.client.resources.model.ModelBakery.DESTROY_TYPES.get(stage);
+        var alone = ClientUproot.alone(p.origin);
+        for (int k = from; k < to; k++) {
+            int i = p.crushOrder[k];
+            if (p.crushGone.get(i)) continue;
+            pose.pushPose();
+            pose.translate(p.cells[i].getX(), p.cells[i].getY(), p.cells[i].getZ());
+            var last = pose.last();
+            var cracking = new com.mojang.blaze3d.vertex.SheetedDecalTextureGenerator(buffers.getBuffer(type), last.pose(), last.normal(), 1.0F);
+            try {
+                dispatcher.renderBreakingTexture(p.states[i], p.cells[i], alone, pose, cracking, net.minecraftforge.client.model.data.ModelData.EMPTY);
+            } catch (RuntimeException odd) {
+                // (a block whose cracks will not be drawn so)
+            }
+            pose.popPose();
+        }
+        buffers.endBatch();
     }
 
     /** Marks it broken as far as by then, all at once and unseen (for working out where the hands go). */

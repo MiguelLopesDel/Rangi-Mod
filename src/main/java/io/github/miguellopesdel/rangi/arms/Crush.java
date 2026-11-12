@@ -45,6 +45,31 @@ public final class Crush {
         return style == GRIND || style == POUND;
     }
 
+    /**
+     * How long a blow bears on it before what it bears on gives (a share of the whole crushing): the hand
+     * stopped against it, pressing, the piece shaking harder and cracking (as a block being mined cracks),
+     * and then it breaks. What makes a blow felt (the moment held), not one that only passes through.
+     */
+    public static final double PRESS = 0.075;
+
+    /** How far through bearing on it a blow is (0 as it lands, 1 as it gives), or -1 if none is bearing on it now. */
+    public static double pressing(int style, double t) {
+        if (t >= GONE) return -1;
+        if (style == GRIND) return t < .2 ? -1 : ((t - .2) / (GONE - .2) * 16) % 1; // (worn away all the while)
+        for (double blow : blows(style)) if (blow < GONE && t >= blow && t < blow + PRESS) return (t - blow) / PRESS;
+        return -1;
+    }
+
+    /** When what the blows bear on next gives (or GONE). */
+    public static double nextBreak(int style, double t) {
+        if (style == GRIND) return Math.min(GONE, t + PRESS);
+        for (double blow : blows(style)) {
+            double at = blow < GONE ? blow + PRESS : GONE;
+            if (at > t) return at;
+        }
+        return GONE;
+    }
+
     /** How much of it has broken by each blow (the rest of it goes as it is gone). */
     private static final double[][] BREAKS = {{.35, .8, 1}, {.3, .55, .8, 1}, {}, {.25, .5, .72, .92, 1}};
 
@@ -57,7 +82,8 @@ public final class Crush {
         if (style == GRIND) return t < .2 ? 0 : smooth((t - .2) / (GONE - .2));
         double[] at = blows(style), share = BREAKS[style];
         double b = 0;
-        for (int i = 0; i < at.length; i++) if (t >= at[i]) b = share[i];
+        // (each share once the blow has borne on it, not as it lands)
+        for (int i = 0; i < at.length; i++) if (t >= (at[i] < GONE ? at[i] + PRESS : GONE)) b = share[i];
         return b;
     }
 
@@ -171,6 +197,8 @@ public final class Crush {
     public static double poundLift(double t) {
         double from = 0;
         for (double blow : POUND_BLOWS) {
+            // (kept down on it while it bears on it, then raised again)
+            if (t >= blow && t < blow + PRESS) return 0;
             if (t < blow) {
                 double k = (t - from) / (blow - from);
                 // raised for the first part of the stroke, then driven down faster and faster
@@ -178,7 +206,7 @@ public final class Crush {
                 double down = (k - 0.6) / 0.4;
                 return 0.9 * (1 - down * down);
             }
-            from = blow;
+            from = blow + PRESS;
         }
         return 0.9 * smooth((t - from) / (1 - from));
     }

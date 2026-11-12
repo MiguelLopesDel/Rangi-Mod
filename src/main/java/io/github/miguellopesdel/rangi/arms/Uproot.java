@@ -1012,14 +1012,33 @@ public final class Uproot {
         double t = 1 - p.timer / (double) Crush.TICKS;
         int style = Crush.style(p.crush);
         Vec3 middle = middle(p);
-        double broken = Crush.broken(style, t);
-        // shaking in the hands as it gives
-        double shake = t < Crush.GONE && t > .1 ? 0.012 + 0.02 * broken : 0;
-        p.pitch = Math.sin(now * 1.7) * shake;
-        p.roll = Math.cos(now * 2.3) * shake;
-        boolean blow = false;
-        for (double at : Crush.blows(style)) blow |= before < at && t >= at;
+        double broken = Crush.broken(style, t), press = Crush.pressing(style, t);
+        // shaking in the hands, the harder the more it is borne on (a blow held against it, about to give)
+        double shake = t < Crush.GONE && t > .1 ? 0.01 + 0.015 * broken + (press >= 0 ? 0.02 + 0.035 * press : 0) : 0;
+        p.pitch = Math.sin(now * 2.9) * shake;
+        p.roll = Math.cos(now * 3.7) * shake;
+        // a blow landing on it, and (once it has borne on it) what it bore on giving
+        boolean lands = false, blow = false;
+        for (double at : Crush.blows(style)) {
+            lands |= at < Crush.GONE && before < at && t >= at;
+            double gives = at < Crush.GONE ? at + Crush.PRESS : Crush.GONE;
+            blow |= before < gives && t >= gives;
+        }
         boolean gone = before < Crush.GONE && t >= Crush.GONE;
+        if (lands && !p.states.isEmpty()) {
+            // the hand striking it: a heavy dull blow, the ground shaking with it
+            BlockPos here = BlockPos.containing(middle);
+            BlockState state = p.states.get(level.random.nextInt(p.states.size()));
+            level.playSound(null, here, SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 2.2F, 0.4F);
+            level.playSound(null, here, state.getSoundType().getHitSound(), SoundSource.PLAYERS, 2.5F, 0.5F);
+            p.kick = Math.max(p.kick, (float) Math.min(0.9, 0.25 + p.radius * 0.02));
+        }
+        if (press >= 0 && !p.states.isEmpty() && p.timer % 2 == 0) {
+            // borne on, before it gives: knocking at it as a block mined is knocked at, faster and higher as it nears giving
+            BlockState state = p.states.get(level.random.nextInt(p.states.size()));
+            level.playSound(null, BlockPos.containing(middle), state.getSoundType().getHitSound(), SoundSource.PLAYERS, 1.6F, 0.5F + (float) press * 0.4F);
+            p.kick = Math.max(p.kick, (float) (0.06 + 0.12 * press));
+        }
         // crushed with it: whatever rode on it, held where it gives, hurt by every blow
         if (t < Crush.GONE) {
             double k = 1 - 0.7 * broken;
@@ -1054,7 +1073,7 @@ public final class Uproot {
             level.playSound(null, here, SoundEvents.GRAVEL_BREAK, SoundSource.PLAYERS, 2.0F, 0.5F);
             level.playSound(null, here, SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 1.8F, 0.45F);
             level.playSound(null, here, SoundEvents.ZOMBIE_BREAK_WOODEN_DOOR, SoundSource.PLAYERS, 0.5F + (float) Math.min(1, p.radius * 0.05), 0.5F);
-            p.kick = Math.max(p.kick, (float) Math.min(1.2, 0.35 + p.radius * 0.03));
+            p.kick = Math.max(p.kick, (float) Math.min(1.6, 0.55 + p.radius * 0.04));
         } else if (style == Crush.GRIND && t > .15 && t < Crush.GONE && p.timer % 4 == 0) {
             level.playSound(null, BlockPos.containing(middle), SoundEvents.GRINDSTONE_USE, SoundSource.PLAYERS, 1.4F, 0.5F);
             p.kick = Math.max(p.kick, 0.12F);

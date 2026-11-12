@@ -556,6 +556,11 @@ public final class ClientUproot {
         upload(piece, meshOf(packet.origin(), states, at, null, BUILDERS));
     }
 
+    /** Something for a block of a piece to stand in alone (every side of it shows): for drawing over it. */
+    static BlockAndTintGetter alone(BlockPos origin) {
+        return new Blocks(origin);
+    }
+
     /** A mesh made handed to the card, in place of the one before. */
     private static void upload(Piece piece, Map<RenderType, BufferBuilder.RenderedBuffer> made) {
         for (VertexBuffer b : piece.meshes.values()) b.close();
@@ -740,6 +745,7 @@ public final class ClientUproot {
                     if (CrushHands.crushing(p)) CrushHands.twist(pose, p, CrushHands.progress(p, now));
                     pose.translate(-0.5, 0, -0.5);
                     Matrix4f matrix = pose.last().pose();
+                    boolean crushing = CrushHands.crushing(p);
                     for (Map.Entry<RenderType, VertexBuffer> e : p.meshes.entrySet()) {
                         RenderType type = e.getKey();
                         type.setupRenderState();
@@ -753,9 +759,16 @@ public final class ClientUproot {
                         type.clearRenderState();
                         restore(target, depth);
                     }
+                    if (crushing) {
+                        CrushHands.cracks(pose, p, CrushHands.progress(p, now));
+                        restore(target, depth);
+                    }
                     pose.popPose();
                 }
             }
+            // what crushed pieces threw off, flying and falling
+            CrushDebris.render(pose, camera);
+            restore(target, depth);
             outline(pose, cam, mc);
         } finally {
             restore(target, depth);

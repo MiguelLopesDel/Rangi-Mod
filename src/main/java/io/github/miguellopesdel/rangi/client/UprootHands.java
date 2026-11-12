@@ -55,7 +55,7 @@ final class UprootHands {
      * hands against its sides; by one great hand from above, as a claw takes things; or lying in one
      * great hand's palm (taken from above as by the claw, the hand going round under it as it comes up).
      */
-    enum Style { PINCH, PAIRS, CLAW, PALM }
+    enum Style { PINCH, PAIRS, CLAW, PALM, CRADLE }
 
     /** The server's stages a piece goes through (as it numbers them) that take it down: carried and let down, raised and driven down. */
     static final int STAGE_CARRY = 4, STAGE_LOWER = 5, STAGE_RAISE = 9, STAGE_DROP = 10;
@@ -161,7 +161,7 @@ final class UprootHands {
         // more than a block (a set, a structure): by lot (the same for everyone who sees it, drawn from what
         // it is), pinched (by a hand as big as it needs), pairs of hands, or one great hand clawing it or
         // bearing it in its palm; the others after, in case the one drawn does not fit where it is
-        List<Style> styles = new ArrayList<>(List.of(Style.PAIRS, Style.PINCH, Style.CLAW, Style.PALM));
+        List<Style> styles = new ArrayList<>(List.of(Style.PAIRS, Style.PINCH, Style.CLAW, Style.PALM, Style.CRADLE));
         java.util.Collections.shuffle(styles, new java.util.Random(p.local.hashCode() * 31L + p.local.size()));
         for (Style style : styles) {
             boolean done = switch (style) {
@@ -173,6 +173,7 @@ final class UprootHands {
                         || frame.width() / (widest * 0.6) <= 32 && greatPinch(p, own, frame, take, Math.max(1.2, frame.width() / (widest * 0.6)));
                 case CLAW -> great(p, own, frame, take, false);
                 case PALM -> great(p, own, frame, take, true);
+                case CRADLE -> cradle(p, own, frame, take);
             };
             if (done) return;
         }
@@ -294,6 +295,122 @@ final class UprootHands {
             }
         }
         return false;
+    }
+
+    /**
+     * Several hands under it, palms up, spread over the whole of it (as a wide, thin thing is carried: a
+     * table by the people round it, a tray on the fingers of both hands), each under its own share of it,
+     * the fingers toward its middle: two, three, four or six of them, each as big as its share needs. Each
+     * comes down on its share from above first (to tear it out), then goes round under it as the great
+     * palm does.
+     */
+    private static boolean cradle(ClientUproot.Piece p, Contact.Solid own, Frame frame, java.util.function.Predicate<List<Plan>> take) {
+        // its columns seen from above, each weighed by how many blocks it has
+        java.util.Map<Long, int[]> count = new java.util.HashMap<>();
+        for (long packed : p.local) {
+            long col = net.minecraft.core.BlockPos.asLong(net.minecraft.core.BlockPos.getX(packed), 0, net.minecraft.core.BlockPos.getZ(packed));
+            count.computeIfAbsent(col, k -> new int[1])[0]++;
+        }
+        int n = count.size();
+        double[][] cols = new double[n][3];
+        int i = 0;
+        for (var e : count.entrySet()) {
+            cols[i][0] = net.minecraft.core.BlockPos.getX(e.getKey()) + 0.5;
+            cols[i][1] = net.minecraft.core.BlockPos.getZ(e.getKey()) + 0.5;
+            cols[i][2] = e.getValue()[0];
+            i++;
+        }
+        double h = p.maxY + 1;
+        Vec3 up = new Vec3(0, 1, 0);
+        for (int hands : new int[]{2, 3, 4, 6}) {
+            if (hands > n) break;
+            double[][] centres = shares(cols, hands);
+            List<Plan> plans = new ArrayList<>();
+            for (int c = 0; c < hands; c++) {
+                double cx = centres[c][0], cz = centres[c][1], r = 0.7;
+                for (double[] col : cols)
+                    if (nearest(centres, col) == c) r = Math.max(r, Math.hypot(col[0] - cx, col[1] - cz) + 0.7);
+                double len = Math.max(HAND * 0.6, Math.min(HAND * 16, r / 0.5));
+                Vec3 to = new Vec3(frame.centre().x - cx, 0, frame.centre().z - cz);
+                Vec3 fwd = to.lengthSqr() < 0.25 ? frame.along() : to.normalize();
+                // its palm's middle over its share's, a little out from it toward the edge (its fingers reach in)
+                Vec3 middle = new Vec3(cx, 0, cz).subtract(fwd.scale(len * 0.15));
+                int side = c % 2 == 0 ? 1 : -1;
+                Vec3 wrist = middle.subtract(fwd.scale(len * 0.22)).add(0, h + 0.042 * len + 0.01, 0);
+                HandShape.Pose claw = new HandShape.Pose(wrist, fwd, up, side, len, new double[]{0.2, 0.2, 0.2, 0.2, THUMB_OUT}, 0.3);
+                claw = toPalm(own, claw, up.scale(-1), h + 1);
+                claw = settle(own, claw, up);
+                Vec3 pivot = middle.add(0, h / 2, 0);
+                HandShape.Pose open = with(claw, new double[]{0.2, 0.2, 0.2, 0.2, THUMB_OUT});
+                HandShape.Pose under = toPalm(own, turned(open, fwd, pivot, Math.PI), up, h + 2);
+                under = settle(own, under, up.scale(-1));
+                // (a hand that cannot lie under its share without going into it, a trunk in its way: not so many hands)
+                if (!clear(own, under, -0.04) || !clear(own, claw, -0.04)) {
+                    plans = null;
+                    break;
+                }
+                plans.add(new Plan(claw, under, middle.add(0, h, 0), middle, Style.CRADLE, fwd, pivot, Math.PI));
+            }
+            if (plans != null && take.test(plans)) return true;
+        }
+        return false;
+    }
+
+    /** Its columns shared out among so many hands (the middles of the shares), each share as near together as can be. */
+    static double[][] shares(double[][] cols, int k) {
+        // first middles as far apart as they come (the first the farthest from the middle of all), then settled
+        double mx = 0, mz = 0, w = 0;
+        for (double[] c : cols) {
+            mx += c[0] * c[2];
+            mz += c[1] * c[2];
+            w += c[2];
+        }
+        mx /= w;
+        mz /= w;
+        double[][] centres = new double[k][2];
+        double best = -1;
+        for (double[] c : cols) {
+            double d = Math.hypot(c[0] - mx, c[1] - mz);
+            if (d > best) {
+                best = d;
+                centres[0] = new double[]{c[0], c[1]};
+            }
+        }
+        for (int j = 1; j < k; j++) {
+            double far = -1;
+            for (double[] c : cols) {
+                double d = Double.MAX_VALUE;
+                for (int q = 0; q < j; q++) d = Math.min(d, Math.hypot(c[0] - centres[q][0], c[1] - centres[q][1]));
+                if (d > far) {
+                    far = d;
+                    centres[j] = new double[]{c[0], c[1]};
+                }
+            }
+        }
+        for (int round = 0; round < 12; round++) {
+            double[][] sum = new double[k][3];
+            for (double[] c : cols) {
+                int q = nearest(centres, c);
+                sum[q][0] += c[0] * c[2];
+                sum[q][1] += c[1] * c[2];
+                sum[q][2] += c[2];
+            }
+            for (int q = 0; q < k; q++) if (sum[q][2] > 0) centres[q] = new double[]{sum[q][0] / sum[q][2], sum[q][1] / sum[q][2]};
+        }
+        return centres;
+    }
+
+    private static int nearest(double[][] centres, double[] c) {
+        int best = 0;
+        double d = Double.MAX_VALUE;
+        for (int q = 0; q < centres.length; q++) {
+            double e = (c[0] - centres[q][0]) * (c[0] - centres[q][0]) + (c[1] - centres[q][1]) * (c[1] - centres[q][1]);
+            if (e < d) {
+                d = e;
+                best = q;
+            }
+        }
+        return best;
     }
 
     /**
@@ -865,7 +982,7 @@ final class UprootHands {
                 // going on only where it is free to (beside something held low it would go into the ground): it
                 // waits where it is until it can go on, and goes on from there at its own pace
                 if (round > p.round) {
-                    round = Math.min(round, p.round + Math.max(0, now - p.roundAt) / ROUND * 1.5);
+                    round = Math.min(round, p.round + Math.max(0, now - p.roundAt) / ROUND * 0.7);
                     // (not set out at all unless the whole way is free: it stays on top, holding, rather than
                     // stopping half way beside the piece with nowhere to turn over)
                     if (p.round <= 0) {
@@ -1022,7 +1139,10 @@ final class UprootHands {
      */
     private static List<Plan> choose(ClientUproot.Piece p, ClientUproot.Pose at, Contact.Solid world) {
         Contact.Solid own = own(p);
-        Object[] best = {null, -Double.MAX_VALUE};
+        GripQuality.Mass mass = GripQuality.Mass.of(p);
+        Object[] nearest = {null, -Double.MAX_VALUE};
+        List<List<Plan>> fits = new ArrayList<>();
+        List<Double> worth = new ArrayList<>();
         each(p, way -> {
             double worst = Double.MAX_VALUE;
             List<Plan> fitted = new ArrayList<>(way.size());
@@ -1033,7 +1153,7 @@ final class UprootHands {
                 // (a pinch only opens what would go into something; the others then close again until they touch;
                 // none is moved off what it holds)
                 HandShape.Pose laid = open(world, pose);
-                if (plan.style() == Style.CLAW || plan.style() == Style.PALM)
+                if (plan.style() == Style.CLAW || plan.style() == Style.PALM || plan.style() == Style.CRADLE)
                     // a hand laid on top rests on what is there besides the piece too (the ground beside something
                     // buried, the ball of its thumb on it): settled on all of it, raised off it as a hand would be,
                     // not made smaller
@@ -1048,14 +1168,42 @@ final class UprootHands {
                 worst = Math.min(worst, score);
                 fitted.add(new Plan(local(at, kept), plan.hold(), plan.pullKeep(), plan.keep(), plan.style(), plan.axis(), plan.pivot(), plan.swing()));
             }
-            if (best[0] == null || worst > (double) best[1]) {
-                best[0] = fitted;
-                best[1] = worst;
+            if (nearest[0] == null || worst > (double) nearest[1]) {
+                nearest[0] = fitted;
+                nearest[1] = worst;
             }
-            return worst >= 0; // the first that works is the one
+            // (a block alone: the first that works, a pinch if one does)
+            if (worst >= 0 && p.local.size() == 1) {
+                fits.add(fitted);
+                worth.add(1.0);
+                return true;
+            }
+            if (worst >= 0) {
+                // how well it holds it, held up (as it will be held, by every hand of it)
+                List<HandShape.Pose> holding = new ArrayList<>(fitted.size());
+                for (Plan plan : fitted) holding.add(plan.hold());
+                fits.add(fitted);
+                worth.add(GripQuality.of(p, own, mass, holding).total());
+            }
+            return false; // (every way looked at: the one that holds it best is the one)
         });
-        @SuppressWarnings("unchecked") List<Plan> chosen = (List<Plan>) best[0];
-        return chosen;
+        if (fits.isEmpty()) {
+            @SuppressWarnings("unchecked") List<Plan> chosen = (List<Plan>) nearest[0];
+            return chosen;
+        }
+        return best(fits, worth, p.local.hashCode() * 31L + p.local.size());
+    }
+
+    /**
+     * The way that holds it best; of those that hold it nearly as well, one drawn by lot (the same for everyone
+     * who sees it, drawn from what it is), so the same kind of thing is not always taken the same way.
+     */
+    static <T> T best(List<T> ways, List<Double> worth, long seed) {
+        double top = 0;
+        for (double w : worth) top = Math.max(top, w);
+        List<T> near = new ArrayList<>();
+        for (int i = 0; i < ways.size(); i++) if (worth.get(i) >= top * 0.92) near.add(ways.get(i));
+        return near.get(new java.util.Random(seed).nextInt(near.size()));
     }
 
     static void append(ClientArms.Frame frame, ClientUproot.Piece p, ClientUproot.Pose at, double grown, double clock, Vec3 cam,

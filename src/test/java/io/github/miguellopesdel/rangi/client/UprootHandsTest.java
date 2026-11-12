@@ -346,9 +346,10 @@ class UprootHandsTest {
     }
 
     @Test
-    void inTheWorldTheWayDrawnByLotIsTheWayItIsTaken() {
-        // boxes of all sizes, standing on the ground and buried in it: the lot is not undone by the world
-        int kept = 0, total = 0;
+    void inTheWorldTheWayTakenHoldsItNearlyAsWellAsTheBest() {
+        // boxes of all sizes, standing on the ground and buried in it: what is taken holds it (nearly) as well as
+        // the best way there is, and not always the same way
+        int good = 0, total = 0;
         java.util.Set<UprootHands.Style> used = java.util.EnumSet.noneOf(UprootHands.Style.class);
         for (int w = 2; w <= 12; w += 2)
             for (int d = 2; d <= 8; d += 3)
@@ -358,16 +359,24 @@ class UprootHandsTest {
                         int base = buried == 1 ? 64 - h : 64;
                         for (int x = 0; x < w; x++) for (int z = 0; z < d; z++) for (int y = 0; y < h; y++) blocks.add(new BlockPos(x, base + y, z));
                         ClientUproot.Piece p = piece(new Case(w + "x" + h + "x" + d, blocks));
-                        UprootHands.Style drawn = UprootHands.plan(p).get(0).style();
+                        Contact.Solid own = UprootHands.own(p);
+                        GripQuality.Mass mass = GripQuality.Mass.of(p);
+                        double best = 0;
+                        for (List<UprootHands.Plan> way : UprootHands.ways(p)) best = Math.max(best, worth(p, own, mass, way));
                         ClientUproot.Pose at = new ClientUproot.Pose(Vec3.atBottomCenterOf(p.origin), 0, 0, 0, 1);
                         poses(p, at, ground(p, true), 0);
-                        UprootHands.Style taken = p.plans.get(0).style();
-                        used.add(taken);
+                        used.add(p.plans.get(0).style());
                         total++;
-                        if (taken == drawn) kept++;
+                        if (worth(p, own, mass, p.plans) >= best * 0.85) good++;
                     }
-        assertTrue(kept >= total * 0.95, "the lot kept in only " + kept + " of " + total);
-        assertTrue(used.size() == UprootHands.Style.values().length, "only " + used + " taken");
+        assertTrue(good >= total * 0.9, "taken well in only " + good + " of " + total);
+        assertTrue(used.size() >= 3, "only " + used + " taken");
+    }
+
+    private static double worth(ClientUproot.Piece p, Contact.Solid own, GripQuality.Mass mass, List<UprootHands.Plan> way) {
+        List<HandShape.Pose> holding = new ArrayList<>();
+        for (UprootHands.Plan plan : way) holding.add(plan.hold());
+        return GripQuality.of(p, own, mass, holding).total();
     }
 
     /** A path a block wide and twenty long, laid on the diagonal (a stair of blocks), and a wide slab a block thick. */

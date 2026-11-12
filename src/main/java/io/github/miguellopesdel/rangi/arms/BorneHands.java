@@ -194,7 +194,12 @@ public class BorneHands extends Entity {
                         () -> () -> io.github.miguellopesdel.rangi.client.ClientLift.steer(this));
                 steer(player);
             }
-            noPhysics = false;
+            // landing, held up on the way down (leaves under them, with no gap near): they push through to the
+            // ground chosen, rather than stand on top of it forever
+            if (landing() && getDeltaMovement().y < -0.02 && Math.abs(getY() - lastY) < 0.01) held++;
+            else held = 0;
+            lastY = getY();
+            noPhysics = landing() && held > 10;
             move(MoverType.SELF, getDeltaMovement());
         } else if (lerpSteps > 0) {
             // as others see them: on their way to where they were last told
@@ -228,7 +233,7 @@ public class BorneHands extends Entity {
      */
     private void plan(Entity rider) {
         if (spot == null || (tickCount % 20 == 0 && !safe(level(), spot))) {
-            spot = searched++ < 3 ? safeGround(level(), position().add(0, PALMS, 0), SEARCH) : null;
+            spot = searched++ < 3 ? reachable(safeGround(level(), position().add(0, PALMS, 0), SEARCH, 12)) : null;
             if (spot == null) {
                 entityData.set(SPOT, java.util.Optional.empty());
                 if (searched >= 3) {
@@ -277,6 +282,23 @@ public class BorneHands extends Entity {
     }
 
     private int landingSince;
+    /** How long, landing, they have been held up going down (by leaves, say), on the rider's side. */
+    private int held;
+    private double lastY;
+
+    /**
+     * Of safe places to set down, the nearest they can come straight down onto from the height they
+     * cross at (in a wood, a gap in the leaves, not a floor under them that they would stop on top of);
+     * the nearest of all if none.
+     */
+    private BlockPos reachable(java.util.List<BlockPos> places) {
+        for (BlockPos p : places) {
+            double cross = crossing(p);
+            Vec3 above = new Vec3(p.getX() + 0.5, Math.max(cross, p.getY()), p.getZ() + 0.5);
+            if (clear(above, new Vec3(p.getX() + 0.5, p.getY(), p.getZ() + 0.5))) return p;
+        }
+        return places.isEmpty() ? null : places.get(0);
+    }
 
     /** The height to cross at toward a spot: the lowest from here up at which nothing is in the way across (the hands and their rider both). */
     private double crossing(BlockPos spot) {
@@ -352,14 +374,20 @@ public class BorneHands extends Entity {
 
     /** The nearest safe place to stand under and about a point (lower ones a little less near), or null. */
     static BlockPos safeGround(Level level, Vec3 from, int radius) {
-        BlockPos best = null;
-        double bestD = Double.MAX_VALUE;
+        java.util.List<BlockPos> some = safeGround(level, from, radius, 1);
+        return some.isEmpty() ? null : some.get(0);
+    }
+
+    /** So many of the nearest safe places to stand under and about a point, nearest first. */
+    static java.util.List<BlockPos> safeGround(Level level, Vec3 from, int radius, int most) {
+        java.util.List<BlockPos> places = new java.util.ArrayList<>();
+        java.util.List<Double> nearness = new java.util.ArrayList<>();
         int fx = Mth.floor(from.x), fz = Mth.floor(from.z), fy = Mth.floor(from.y);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dz = -radius; dz <= radius; dz++) {
                 double across = dx * dx + dz * dz;
-                if (across > radius * radius || across >= bestD) continue;
+                if (across > radius * radius) continue;
                 int x = fx + dx, z = fz + dz;
                 if (!level.isLoaded(pos.set(x, fy, z))) continue;
                 // the first floor below (under any roof: within reach down from the hands)
@@ -370,16 +398,18 @@ public class BorneHands extends Entity {
                     if (below.isAir()) continue;
                     pos.set(x, y, z);
                     if (safe(level, pos)) {
-                        double d = across + (fy - y) * 0.15;
-                        if (d < bestD) {
-                            bestD = d;
-                            best = pos.immutable();
-                        }
+                        places.add(pos.immutable());
+                        nearness.add(across + (fy - y) * 0.15);
                     }
                     break; // only the first floor down this column
                 }
             }
         }
-        return best;
+        Integer[] order = new Integer[places.size()];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        java.util.Arrays.sort(order, java.util.Comparator.comparingDouble(nearness::get));
+        java.util.List<BlockPos> out = new java.util.ArrayList<>();
+        for (int i = 0; i < Math.min(most, order.length); i++) out.add(places.get(order[i]));
+        return out;
     }
 }

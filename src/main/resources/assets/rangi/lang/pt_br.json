@@ -828,5 +828,7 @@
   "rangi.excavate.shape.escape": "escada de fuga",
   "rangi.excavate.shape.wall": "parede",
   "rangi.excavate.nothing": "Nada que dê para escavar ali",
-  "rangi.excavate.done": "%s blocos escavados"
+  "rangi.excavate.done": "%s blocos escavados",
+  "rangi.legion.techniques": "Técnicas…",
+  "rangi.legion.techniques.desc": "Volta para a roda de técnicas dos braços: escolha outra (a legião e a mão continuam o que estavam fazendo)."
 }

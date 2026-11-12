@@ -828,5 +828,7 @@
   "rangi.excavate.shape.escape": "escape stair",
   "rangi.excavate.shape.wall": "wall",
   "rangi.excavate.nothing": "Nothing to dig there",
-  "rangi.excavate.done": "%s blocks dug"
+  "rangi.excavate.done": "%s blocks dug",
+  "rangi.legion.techniques": "Techniques…",
+  "rangi.legion.techniques.desc": "Back to the arms' techniques wheel: choose another (the legion and the hand go on with what they were doing)."
 }

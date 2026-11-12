@@ -18,12 +18,13 @@ public class UprootWheelScreen extends RadialWheelScreen {
     }
 
     private static String key(int index) {
-        return "rangi.uproot." + FATES[index].name().toLowerCase(Locale.ROOT);
+        // (past what can be done with it, a way back to the arms' techniques)
+        return index >= FATES.length ? "rangi.legion.techniques" : "rangi.uproot." + FATES[index].name().toLowerCase(Locale.ROOT);
     }
 
     @Override
     protected int size() {
-        return FATES.length;
+        return FATES.length + 1;
     }
 
     @Override
@@ -53,6 +54,12 @@ public class UprootWheelScreen extends RadialWheelScreen {
 
     @Override
     protected void pick(int index) {
+        if (index >= FATES.length) {
+            // (once this wheel has closed)
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            mc.tell(() -> mc.setScreen(new VariantWheelScreen(io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS)));
+            return;
+        }
         RangiNetwork.CHANNEL.sendToServer(new SelectVariantPacket(RangiAbility.ARMS.ordinal(), 400 + index));
     }
 

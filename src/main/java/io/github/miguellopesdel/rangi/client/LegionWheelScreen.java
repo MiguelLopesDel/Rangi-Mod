@@ -20,13 +20,14 @@ public class LegionWheelScreen extends RadialWheelScreen {
         super(Component.translatable("rangi.legion.wheel"), ClientLegion.ownBehavior());
     }
 
+    /** Past the orders, a way back to the arms' techniques (another one used with the legion standing). */
     private static String key(int index) {
-        return "rangi.legion." + ORDERS[index].name().toLowerCase(Locale.ROOT);
+        return index >= ORDERS.length ? "rangi.legion.techniques" : "rangi.legion." + ORDERS[index].name().toLowerCase(Locale.ROOT);
     }
 
     @Override
     protected int size() {
-        return ORDERS.length;
+        return ORDERS.length + 1;
     }
 
     @Override
@@ -56,6 +57,12 @@ public class LegionWheelScreen extends RadialWheelScreen {
 
     @Override
     protected void pick(int index) {
+        if (index >= ORDERS.length) {
+            // (once this wheel has closed)
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            mc.tell(() -> mc.setScreen(new VariantWheelScreen(io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS)));
+            return;
+        }
         RangiNetwork.CHANNEL.sendToServer(new SelectVariantPacket(RangiAbility.ARMS.ordinal(), SelectVariantPacket.LEGION_ORDERS + index));
     }
 

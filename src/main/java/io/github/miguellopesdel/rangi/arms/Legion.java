@@ -322,6 +322,12 @@ public final class Legion {
         boolean risenToBeat;
         /** What the blows on it have come to since they last told (told all together, now and then: see beatDown). */
         float beatPool;
+        /**
+         * How often each foe (by id) has got away from the arms fighting it (gone too far from them, or out of
+         * reach), the last time it did, and those they are furious with for it.
+         */
+        final Map<Integer, Integer> slips = new HashMap<>();
+        final Map<Integer, Long> slipAt = new HashMap<>();
         /** The things shielding a creature near, standing (by id): gone for first, while any stands. */
         List<Integer> crystals = new ArrayList<>();
 
@@ -929,12 +935,19 @@ public final class Legion {
      */
     private static void command(ServerLevel level, ServerPlayer player, Host host, long now) {
         Screen.command(level, player, host, now);
+        // what keeps getting away is held on to, the more so the more it does (and forgiven, slowly)
+        if (now % 300 == 0) {
+            host.slips.replaceAll((id, n) -> n - 1);
+            host.slips.values().removeIf(n -> n <= 0);
+        }
+        for (Fight f : host.fights.values()) if (level.getEntity(f.target) instanceof LivingEntity foe && foe.isAlive()) slipped(level, host, f, foe, now);
         for (Iterator<Fight> it = host.fights.values().iterator(); it.hasNext(); ) {
             Fight f = it.next();
             Entity foe = level.getEntity(f.target);
             boolean ours = taken(host, foe);
-            // (keeping their owner's back, nothing is chased off out of reach of it)
-            double far = host.behavior == Behavior.REARGUARD ? REAR + 6 : HUNT * 1.5;
+            // (keeping their owner's back, nothing is chased off out of reach of it; what they are furious with is chased further)
+            double far = (host.behavior == Behavior.REARGUARD ? REAR + 6 : HUNT * 1.5) * (foe != null && furious(host, foe) ? 2.5 : 1);
+            if (foe instanceof LivingEntity l && l.isAlive() && !ours && foe.distanceTo(player) > far) slip(level, host, foe, now);
             if (!(foe instanceof LivingEntity l) || !l.isAlive() || (!ours && foe.distanceTo(player) > far)
                     || ArmTargets.shielded(foe) && !host.crystals.isEmpty()) {
                 end(f);
@@ -951,7 +964,45 @@ public final class Legion {
         int index = 0;
         for (Fight f : host.fights.values()) {
             f.level = (int) Math.min(4, (now - f.since) / 80);
+            Entity foe = level.getEntity(f.target);
+            if (foe != null && furious(host, foe)) {
+                // (furious: as fierce as they get, from the first)
+                f.level = 4;
+                f.grabDelay = 0;
+                if (now % 15 == 0)
+                    level.sendParticles(ParticleTypes.ANGRY_VILLAGER, foe.getX(), foe.getY() + foe.getBbHeight() + 0.4, foe.getZ(), 2, 0.4, 0.2, 0.4, 0);
+            }
             script(level, player, host, f, index++, now);
+        }
+    }
+
+    /** How many times something may get away before they are furious with it. */
+    static final int FURY = 3;
+    /** How far from every arm fighting it a foe has got away (blocks), when nothing holds it. */
+    static final double SLIP = 12;
+
+    static boolean furious(Host host, Entity foe) {
+        return host.slips.getOrDefault(foe.getId(), 0) >= FURY;
+    }
+
+    /** Whether a foe has got away from the arms fighting it just now (far from them all, nothing holding it). */
+    private static void slipped(ServerLevel level, Host host, Fight f, LivingEntity foe, long now) {
+        if (taken(host, foe) || f.crew.isEmpty()) return;
+        double nearest = Double.MAX_VALUE;
+        for (Arm a : f.crew) nearest = Math.min(nearest, a.tip.distanceTo(foe.getBoundingBox().getCenter()));
+        if (nearest > SLIP + foe.getBbWidth()) slip(level, host, foe, now);
+    }
+
+    /** It got away once more (once in a while at most: a long flight is one getting away, not many). */
+    private static void slip(ServerLevel level, Host host, Entity foe, long now) {
+        Long last = host.slipAt.get(foe.getId());
+        if (last != null && now - last < 60) return;
+        host.slipAt.put(foe.getId(), now);
+        int n = host.slips.merge(foe.getId(), 1, Integer::sum);
+        if (n == FURY) {
+            // furious with it: they roar, and hold on to it from now on
+            level.playSound(null, foe.blockPosition(), SoundEvents.WARDEN_ROAR, SoundSource.PLAYERS, 2.0F, 0.8F);
+            level.sendParticles(ParticleTypes.ANGRY_VILLAGER, foe.getX(), foe.getY() + foe.getBbHeight() + 0.4, foe.getZ(), 8, 0.6, 0.3, 0.6, 0);
         }
     }
 
@@ -987,7 +1038,8 @@ public final class Legion {
         for (Arm a : host.arms) if (a.duty == Duty.NONE && a.cooldown <= 0 && !a.shell) free++;
         int fighting = free;
         for (Fight f : fights) fighting += f.crew.size();
-        int[] target = share(fights.stream().mapToInt(f -> deserves(foeOf.get(f), f.level)).toArray(), fighting);
+        // (what they are furious with gets twice as many)
+        int[] target = share(fights.stream().mapToInt(f -> Math.min(COUNT, deserves(foeOf.get(f), f.level) * (furious(host, foeOf.get(f)) ? 2 : 1))).toArray(), fighting);
         // crews over their share let go of whoever of them is idle just now (never the one holding it, nor one mid-blow)
         List<Arm> pool = new ArrayList<>();
         for (int k = 0; k < fights.size(); k++) {
@@ -1189,7 +1241,11 @@ public final class Legion {
             case 2 -> { // holding it up for the others
                 h.goal = f.arena != null ? f.arena : arena;
                 h.grip = Grip.HOLD;
-                if (--f.timer <= 0) next(level, player, host, f, h, foe);
+                // (what keeps getting away is not let go of again: held for the others' blows to the end)
+                if (--f.timer <= 0) {
+                    if (furious(host, foe)) f.timer = 40;
+                    else next(level, player, host, f, h, foe);
+                }
             }
             case 5 -> { // beaten into the ground
                 Vec3 below = ground(level, h.tip, h.tip.y);

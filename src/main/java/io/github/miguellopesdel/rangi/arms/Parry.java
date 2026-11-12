@@ -36,19 +36,25 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * The arms parry: a blow on its way to their owner (a creature about to strike them, someone squaring up
- * to them, an arrow or a fireball whose path runs through them) is seen coming, and a hand comes out of
- * the air over their shoulder and goes to stand between them and it. It has to get there: one that has
- * not got there in time lets the blow through. One that has takes it on the palm: the arrow falls, the
- * one who struck is thrown back. Turned on and off (the Parry technique, V); and whatever would kill
+ * The arms parry. No hand is there while nothing strikes: the arms only watch. Something on its way to
+ * their owner (an arrow or a fireball whose path runs through them, something heavy falling on them) is
+ * seen coming, and a hand comes out of the air over their shoulder and goes to stand in its way; one that
+ * has not got there in time lets it through. A blow that comes with nothing in flight (a creature's or a
+ * player's, a beam, a blast) brings a hand out at the very moment it lands, between them and it, to take
+ * it. Taken on the palm, the arrow falls and the one who struck is thrown back. A creature merely near, or
+ * set on them, brings out no hand. Turned on and off (the Parry technique, V); and whatever would kill
  * them outright is parried so whether it is on or not, whenever the arms watch over them.
  */
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class Parry {
     /** How far out blows are watched for; how fast a hand goes (blocks a tick); how near its place it must be to take a blow. */
     static final double WATCH = 48, SPEED = 3.2, READY = 0.7;
-    /** How far before them a hand stands; how near a projectile must pass to be taken on it. */
-    static final double STAND = 1.3, CATCH = 1.2;
+    /**
+     * How far before them a hand stands at the nearest, and how far out it would rather take a blow (out of
+     * their way, not before their eyes) when it can get there in time; how near a projectile must pass to be
+     * taken on it.
+     */
+    static final double STAND = 1.3, FAR = 5.0, CATCH = 1.2;
     /** Hands at once, at most; ticks a hand waits on for a blow that does not come; ticks it lingers after taking one. */
     static final int HANDS = 24, WAIT = 30, LINGER = 4;
     private static final String ON = "rangiParry";
@@ -64,9 +70,8 @@ public final class Parry {
         /** Ticks left before it goes back (after taking a blow); -1 while it waits for one. */
         int linger = -1;
         boolean leaving;
-
-        /** A watchful hand kept about them all the while (its post: see POSTS), or -1: one sent for a blow seen coming. */
-        int post = -1;
+        /** How far out from them it takes what it came for, once it is there (it stays out there; -1 until then). */
+        double out = -1;
 
         Guard(int threat, boolean projectile, Vec3 root, double size) {
             this.threat = threat;
@@ -114,39 +119,14 @@ public final class Parry {
 
     // ------------------------------------------------------------------ seeing blows coming
 
-    /** How hard a creature's blow would land on them (its strength, weapon and all). */
-    static double blow(LivingEntity e) {
-        return e.getAttributes().hasAttribute(Attributes.ATTACK_DAMAGE) ? e.getAttributeValue(Attributes.ATTACK_DAMAGE) : 2;
-    }
-
     /** Whether a blow of so much would kill them outright. */
     static boolean deadly(ServerPlayer player, double damage) {
         return damage >= player.getHealth() + player.getAbsorptionAmount();
     }
 
-    /** A creature about to strike them: set on them (or squaring up to them, a player) and nearly within reach. */
-    static boolean striking(ServerPlayer player, LivingEntity e) {
-        if (e == player || !e.isAlive()) return false;
-        double d = e.distanceTo(player);
-        if (e instanceof Player other) {
-            if (other.isSpectator() || d > 5.5) return false;
-            Vec3 to = player.position().subtract(other.position()).normalize();
-            return other.getLookAngle().dot(to) > 0.85;
-        }
-        if (!(e instanceof Mob mob) || mob.getTarget() != player) return false;
-        double reach = e.getBbWidth() * 0.5 + 1.8 + player.getBbWidth() * 0.5;
-        if (d <= reach + 2.5) return true;
-        // what strikes from afar with nothing thrown (a warden's roar, a guardian's beam, fangs out of the
-        // ground): set on them, near enough, and seeing them, it could strike at any moment
-        return d <= RANGED && mob.hasLineOfSight(player);
-    }
-
-    /** How far off a creature set on them is watched for a blow from afar. */
-    static final double RANGED = 20;
-
     /** When a projectile would pass nearest them, and how near (ticks, blocks); null if it is not coming their way. */
-    static double[] passing(ServerPlayer player, Projectile p) {
-        if (p.getOwner() == player) return null;
+    static double[] passing(ServerPlayer player, Entity p) {
+        if (p instanceof Projectile shot && shot.getOwner() == player) return null;
         Vec3 v = p.getDeltaMovement();
         double speed2 = v.lengthSqr();
         if (speed2 < 0.04) return null;
@@ -178,21 +158,11 @@ public final class Parry {
             return;
         }
         boolean all = on(player);
-        // the watchful hands, kept about them while parrying is on (for what comes unseen); let go when it is off
-        for (int post = 0; post < POSTS.length; post++) {
-            boolean has = false;
-            for (Guard g : guards) if (g.post == post) has = true;
-            if (all && !has) {
-                Guard g = new Guard(Integer.MIN_VALUE + post, false, root(player, post), 1.4);
-                g.post = post;
-                guards.add(g);
-            }
-        }
-        if (!all) for (Guard g : guards) if (g.post >= 0) g.leaving = true;
+
         ServerLevel level = player.serverLevel();
         if (guards == null) guards = new ArrayList<>();
         Vec3 centre = player.position().add(0, player.getBbHeight() * 0.5, 0);
-        // blows coming: each that has no hand yet gets one (all of them if parrying is on; only those that would kill if not)
+        // things in flight coming at them: each that has no hand yet gets one (all of them if parrying is on; only those that would kill if not)
         for (Entity e : level.getEntities(player, player.getBoundingBox().inflate(WATCH))) {
             if (guards.size() >= HANDS) break;
             boolean coming;
@@ -201,40 +171,33 @@ public final class Parry {
                 double[] pass = passing(player, p);
                 coming = pass != null;
                 damage = coming ? hit(p) : 0;
-            } else if (e instanceof LivingEntity l && l.distanceTo(player) < RANGED + 1) {
-                coming = striking(player, l);
-                damage = coming ? blow(l) : 0;
-            } else continue;
+            } else if (e instanceof net.minecraft.world.entity.item.FallingBlockEntity fall) {
+                // something heavy falling on them
+                coming = passing(player, fall) != null;
+                damage = coming ? 10 : 0;
+            } else continue; // (a creature's blow, a beam, a blast: met as it lands, see attacked)
             if (!coming || !(all || deadly(player, damage))) continue;
             boolean has = false;
             for (Guard g : guards) if (g.threat == e.getId()) has = true;
-            if (!has) guards.add(new Guard(e.getId(), e instanceof Projectile, root(player, guards.size()), size(e)));
+            if (!has) guards.add(new Guard(e.getId(), e instanceof Projectile || e instanceof net.minecraft.world.entity.item.FallingBlockEntity,
+                    root(player, guards.size()), size(e)));
         }
         // each hand: to its place in the way of its blow (that place moving as the blow does), and taking it there
         for (Guard g : guards) {
             g.root = root(player, guards.indexOf(g));
-            if (g.post >= 0) {
-                // on watch at its post (turning with them); after taking a blow, back to it
-                if (g.linger >= 0) g.linger--;
-                if (!g.leaving) g.goal = post(player, g.post);
-                else g.goal = g.root;
-                Vec3 to = g.goal.subtract(g.tip);
-                double d = to.length();
-                g.tip = d <= SPEED ? g.goal : g.tip.add(to.scale(SPEED / d));
-                continue;
-            }
             Entity threat = level.getEntity(g.threat);
             if (g.linger >= 0 && --g.linger < 0) g.leaving = true;
             if (threat == null || !threat.isAlive() || threat.isRemoved()) {
                 if (g.linger < 0) g.leaving = true;
             } else if (!g.leaving && g.linger < 0) {
-                g.goal = place(player, centre, threat, g.projectile);
+                g.goal = g.projectile ? meet(centre, threat, g) : place(player, centre, threat, false);
                 if (g.projectile && threat instanceof Projectile p && g.ready()) {
                     // what passes through its palm this tick is taken on it
                     Vec3 from = p.position(), to = from.add(p.getDeltaMovement());
                     if (nearest(g.tip, from, to) <= CATCH) take(level, player, g, p);
                 }
-                if (g.projectile ? threat instanceof Projectile p && passing(player, p) == null : !(threat instanceof LivingEntity l && striking(player, l))) {
+                boolean still = g.projectile && passing(player, threat) != null;
+                if (!still) {
                     if (++g.idle > WAIT) g.leaving = true;
                 } else g.idle = 0;
             }
@@ -263,25 +226,44 @@ public final class Parry {
         return Math.max(1.2, Math.min(8, Math.max(e.getBbHeight(), e.getBbWidth()) * 0.85));
     }
 
-    /**
-     * Where the watchful hands keep (as the body faces: ahead, aside, behind, up): behind them, at each side,
-     * over their head, and one ahead, low (by the waist, out of the way of their seeing). Each covers a wide
-     * reach of ways a blow may come from.
-     */
-    static final double[][] POSTS = {{0, 0.1, -1}, {1, 0.15, 0}, {-1, 0.15, 0}, {0, 1, -0.2}, {0, -0.55, 0.85}};
-
-    static Vec3 post(ServerPlayer player, int post) {
-        Vec3 fwd = Vec3.directionFromRotation(0, player.yBodyRot), right = fwd.cross(new Vec3(0, 1, 0)).normalize();
-        double[] p = POSTS[post];
-        Vec3 way = right.scale(p[0]).add(0, p[1], 0).add(fwd.scale(p[2])).normalize();
-        return player.position().add(0, player.getBbHeight() * 0.55, 0).add(way.scale(STAND + 0.2));
-    }
-
     /** Where a hand comes out of the air: over their shoulder, behind them, a little apart from the others. */
     static Vec3 root(ServerPlayer player, int slot) {
         Vec3 fwd = Vec3.directionFromRotation(0, player.yBodyRot), right = fwd.cross(new Vec3(0, 1, 0));
         double side = ((slot % 2 == 0) ? 1 : -1) * (0.8 + (slot / 2) * 0.7);
         return player.position().add(0, 3.0 + (slot / 2) * 0.4, 0).subtract(fwd.scale(1.2)).add(right.scale(side));
+    }
+
+    /**
+     * Where a hand goes to meet something coming at them: on its way, as far out from them as it can be and
+     * still be there before it (out of their way, never between their eyes and what they see if it can help
+     * it), nearer only if it must. Once there, it stays as far out as it got.
+     */
+    static Vec3 meet(Vec3 centre, Entity threat, Guard g) {
+        Vec3 v = threat.getDeltaMovement();
+        double speed = v.length();
+        if (speed < 1e-3) return place(null, centre, threat, true);
+        Vec3 way = v.scale(1 / speed);
+        Vec3 rel = centre.subtract(threat.position());
+        double along = rel.dot(way);
+        Vec3 nearest = threat.position().add(way.scale(Math.max(0, along)));
+        double miss = centre.distanceTo(nearest);
+        if (!g.ready() || g.out < 0) {
+            double chosen = STAND;
+            for (double out = FAR; out > STAND; out -= 0.5) {
+                if (out <= miss) break;
+                Vec3 spot = nearest.subtract(way.scale(Math.sqrt(out * out - miss * miss)));
+                double ahead = spot.subtract(threat.position()).dot(way);
+                // (it must be there a tick before the thing is)
+                if (ahead > 0 && g.tip.distanceTo(spot) / SPEED + 1 <= ahead / speed) {
+                    chosen = out;
+                    break;
+                }
+            }
+            if (g.ready() || g.out < 0) g.out = chosen;
+            else g.out = Math.min(g.out, chosen);
+        }
+        double out = Math.max(g.out, miss + 0.05);
+        return nearest.subtract(way.scale(Math.sqrt(Math.max(0, out * out - miss * miss))));
     }
 
     /** Where a hand stands to take a blow: before them, toward what strikes (in an arrow's path, where it will pass). */
@@ -334,8 +316,7 @@ public final class Parry {
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void attacked(LivingAttackEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || event.isCanceled()) return;
-        List<Guard> guards = GUARDS.get(player.getUUID());
-        if (guards == null) return;
+        List<Guard> guards = GUARDS.getOrDefault(player.getUUID(), List.of());
         Entity direct = event.getSource().getDirectEntity(), cause = event.getSource().getEntity();
         Vec3 centre = player.position().add(0, player.getBbHeight() * 0.5, 0);
         Vec3 from = direct != null ? direct.position() : cause != null ? cause.position() : null;
@@ -345,8 +326,8 @@ public final class Parry {
         for (Guard g : guards) {
             if (!g.ready() && g.linger < 0) continue;
             boolean that = direct != null && g.threat == direct.getId() || cause != null && g.threat == cause.getId();
-            // (a blast is wide: a hand anywhere on its side takes it; a watchful hand covers a wide reach of ways)
-            boolean between = g.tip.subtract(centre).normalize().dot(way) > (blast ? 0.3 : g.post >= 0 ? 0.5 : 0.7);
+            // (a blast is wide: a hand anywhere on its side takes it)
+            boolean between = g.tip.subtract(centre).normalize().dot(way) > (blast ? 0.3 : 0.7);
             if (!that && !between) continue;
             event.setCanceled(true);
             struck(player.serverLevel(), g);
@@ -358,6 +339,26 @@ public final class Parry {
             if (direct instanceof Projectile p && !(direct == cause)) take(player.serverLevel(), player, g, p);
             return;
         }
+        // no hand there: one comes out of the air as the blow lands, between them and it, and takes it
+        if (!Ward.watching(player) || !(on(player) || deadly(player, event.getAmount()))) return;
+        if (guards.size() >= HANDS) return;
+        Entity threat = direct != null ? direct : cause;
+        Guard g = new Guard(threat.getId(), direct instanceof Projectile, root(player, guards.size()),
+                size(cause instanceof LivingEntity && direct == cause ? cause : threat));
+        // as far out toward whoever struck as there is room for (between them, not at their eyes), at least a hand's stand
+        double room = from.distanceTo(centre) - (cause != null ? cause.getBbWidth() * 0.5 : 0) - 0.4;
+        Vec3 spot = centre.add(way.scale(Math.max(STAND, Math.min(FAR, room * 0.6))));
+        g.goal = spot;
+        // (caught at the last instant: still coming in, it meets the blow on the way)
+        g.tip = spot.add(g.root.subtract(spot).normalize().scale(Math.min(0.8, g.root.distanceTo(spot))));
+        GUARDS.computeIfAbsent(player.getUUID(), k -> new ArrayList<>()).add(g);
+        event.setCanceled(true);
+        struck(player.serverLevel(), g);
+        if (cause instanceof LivingEntity striker && direct == cause) {
+            striker.knockback(0.9, -way.x, -way.z);
+            striker.hurtMarked = true;
+        }
+        if (direct instanceof Projectile p && direct != cause) take(player.serverLevel(), player, g, p);
     }
 
     /** The hands as clients draw them: each out of the air to where it is, palm open toward the blow. */

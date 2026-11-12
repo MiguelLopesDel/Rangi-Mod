@@ -818,5 +818,15 @@
   "rangi.legion.beaten": "Derrubado.",
   "death.attack.rangi.arm_blow": "%1$s foi esmagado pelos braços de sombra",
   "rangi.grasp.beatdown": "Espancar com todos",
-  "rangi.grasp.beatdown.desc": "Todos os braços vêm bater nele enquanto a mão o segura lá fora, longe e de lado, para não tapar sua visão. Escolher de novo: eles param."
+  "rangi.grasp.beatdown.desc": "Todos os braços vêm bater nele enquanto a mão o segura lá fora, longe e de lado, para não tapar sua visão. Escolher de novo: eles param.",
+  "rangi.arms.11": "Escavar",
+  "rangi.arms.11.desc": "V: uma mão sai do seu ombro e quebra os blocos que você mira, no formato escolhido (R troca): o veio inteiro (todos iguais conectados), um túnel pequeno (1×2) ou grande (3×3) de 16 de fundo, uma escada de fuga subindo para onde você olha, ou uma parede 5×5. O que dropa vem até você. V de novo: ela para.",
+  "rangi.excavate.shape": "Escavar: %s",
+  "rangi.excavate.shape.vein": "o veio",
+  "rangi.excavate.shape.small_tunnel": "túnel pequeno",
+  "rangi.excavate.shape.large_tunnel": "túnel grande",
+  "rangi.excavate.shape.escape": "escada de fuga",
+  "rangi.excavate.shape.wall": "parede",
+  "rangi.excavate.nothing": "Nada que dê para escavar ali",
+  "rangi.excavate.done": "%s blocos escavados"
 }

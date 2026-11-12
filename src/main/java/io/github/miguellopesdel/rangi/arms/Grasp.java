@@ -108,6 +108,8 @@ public final class Grasp {
         Vec3 heldAt;
         /** Where it was let go of, thrown in a game of catch. */
         Vec3 tossFrom;
+        /** Where what it holds is kept this tick (put back there once everything has moved: see pin). */
+        Vec3 pinned;
         /** Where it is held instead of before its owner (out in the open, for the arms to beat it there), if anywhere. */
         java.util.function.Supplier<Vec3> holdAt;
         /** How far out before its owner it holds what it took (the mouse wheel sends it out or brings it in). */
@@ -119,6 +121,34 @@ public final class Grasp {
             goal = root;
             born = player.level().getGameTime();
         }
+    }
+
+    /**
+     * What a hand holds is put back where the hand keeps it once everything in the world has moved this
+     * tick: a creature that steers itself (flying of its own will, every tick) would otherwise go on its own
+     * way after the hand set it, and be seen jerking between the two.
+     */
+    @SubscribeEvent
+    public static void pin(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || HANDS.isEmpty()) return;
+        for (Hand hand : HANDS.values()) {
+            Entity e = hand.held;
+            if (e == null || hand.pinned == null || !e.isAlive() || hand.fading >= 0) continue;
+            if (e.position().distanceToSqr(hand.pinned) > 1.0E-4) e.teleportTo(hand.pinned.x, hand.pinned.y, hand.pinned.z);
+            e.setDeltaMovement(Vec3.ZERO);
+            e.fallDistance = 0;
+        }
+    }
+
+    /** Held, it steers nowhere of itself: whatever way it would go is stopped before it goes. */
+    @SubscribeEvent
+    public static void heldStill(net.minecraftforge.event.entity.living.LivingEvent.LivingTickEvent event) {
+        if (HANDS.isEmpty() || event.getEntity().level().isClientSide) return;
+        for (Hand hand : HANDS.values())
+            if (hand.held == event.getEntity() && hand.fading < 0) {
+                event.getEntity().setDeltaMovement(Vec3.ZERO);
+                return;
+            }
     }
 
     /** A creature hurled, as a body in flight (see {@link Ballistics}): boring on through whatever it has the force for. */
@@ -253,14 +283,18 @@ public final class Grasp {
             if (Legion.beating(player, hand.held)) return hand.holdAt.get();
             hand.holdAt = null;
         }
-        return player.getEyePosition().add(flatLook(player).scale(hand.ahead)).add(0, 1.5, 0);
+        // (something huge held well out before them, as far as its size needs, never on top of them)
+        double out = hand.ahead;
+        if (hand.held != null) out = Math.max(out, hand.held.getBbWidth() * 0.6 + hand.held.getBbHeight() * 0.35 + 4);
+        return player.getEyePosition().add(flatLook(player).scale(out)).add(0, 1.5, 0);
     }
 
     /** The mouse wheel, holding something: held farther out (above one) or nearer (below one), by so much. */
     public static void reach(ServerPlayer player, float times) {
         Hand hand = HANDS.get(player.getUUID());
         if (hand == null || hand.held == null || !(times > 0.2F && times < 5F)) return;
-        hand.ahead = Mth.clamp(hand.ahead * times, 3, 64);
+        double least = hand.held.getBbWidth() * 0.6 + hand.held.getBbHeight() * 0.35 + 4;
+        hand.ahead = Mth.clamp(Math.max(hand.ahead, least) * times, Math.max(3, least), 200);
     }
 
     /**
@@ -355,6 +389,7 @@ public final class Grasp {
             if (hand.held != null) {
                 Entity e = hand.held;
                 Vec3 at = hand.heldAt != null ? hand.heldAt : new Vec3(hand.tip.x, hand.tip.y - e.getBbHeight() * 0.5, hand.tip.z);
+                hand.pinned = at;
                 e.teleportTo(at.x, at.y, at.z);
                 e.setDeltaMovement(Vec3.ZERO);
                 e.fallDistance = 0;

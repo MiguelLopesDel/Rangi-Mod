@@ -6,7 +6,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class RangiNetwork {
-    private static final String VERSION = "41";
+    private static final String VERSION = "42";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             Rangi.id("main"), () -> VERSION, VERSION::equals, VERSION::equals);
 

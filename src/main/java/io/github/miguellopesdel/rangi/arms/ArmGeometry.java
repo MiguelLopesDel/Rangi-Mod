@@ -39,11 +39,15 @@ public final class ArmGeometry {
         }
         return result;
     }
+    /** Whether an arm comes out of the air over its owner's head (one in five), rather than out of their back. */
+    public static boolean overhead(int index) { return index%5==2; }
     private static Vec3[] origins() {
         Vec3[] points=new Vec3[Legion.COUNT];
         for(int i=0;i<points.length;i++) {
             double r=Math.sqrt((i+.5)/points.length),a=i*2.399963229728653;
-            points[i]=new Vec3(Math.cos(a)*r*.38,1.1+Math.sin(a)*r*.5,-.38-r*.06);
+            // (one in five out of the air over and behind the head, the rest out of the back)
+            points[i]=overhead(i)?new Vec3(Math.cos(a)*r*1.4,2.9+Math.sin(a)*r*.6,-.6-r*.4)
+                    :new Vec3(Math.cos(a)*r*.38,1.1+Math.sin(a)*r*.5,-.38-r*.06);
         }
         return points;
     }

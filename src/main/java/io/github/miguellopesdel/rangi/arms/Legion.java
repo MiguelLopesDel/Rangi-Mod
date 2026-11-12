@@ -495,10 +495,11 @@ public final class Legion {
     }
 
     /**
-     * The bend of an arm on its way out (where its curve is drawn toward, a third of the way along): up over
-     * the straight way from its tear to its hand, and out to a side of that way of its own (each arm its own
-     * side, round the way, by its number), so many arms out of one back spread and flow apart as they come
-     * out, each bending its own way, rather than all go out together in one straight sheaf.
+     * The bend of an arm on its way out (where its curve is drawn toward, a third of the way along), so that
+     * many arms going out ahead of one leave the middle of their way of seeing open: every one climbs first,
+     * then a quarter go round by the left, a quarter round by the right, a quarter up over in a high arch, a
+     * quarter out aslant; each spread a little round its own way besides (by its number), so they flow
+     * apart rather than go out in one sheaf. The same on the server (what they break) and on every client (how they are drawn).
      */
     public static Vec3 rise(Vec3 root, Vec3 tip, int index) {
         Vec3 way = tip.subtract(root);
@@ -508,8 +509,19 @@ public final class Legion {
         if (u.lengthSqr() < 1e-6) u = new Vec3(1, 0, 0).subtract(dir.scale(dir.x));
         u = u.normalize();
         Vec3 v = dir.cross(u);
-        double a = index * 2.399963229728653, out = Math.min(reach * 0.3, 9) * (0.6 + 0.4 * frac(index * 0.754877666));
-        return root.lerp(tip, 0.3).add(0, Math.min(reach * 0.3, 8) * 0.65, 0).add(u.scale(Math.cos(a) * out)).add(v.scale(Math.sin(a) * out));
+        Vec3 base = root.lerp(tip, 0.35);
+        double f = 0.75 + 0.5 * frac(index * 0.754877666);
+        // (up first, every way: what climbs out over the head before it goes on stays out of sight; a way under
+        // the view always crosses the bottom of it, so none goes that way)
+        Vec3 bend = switch (index % 4) {
+            case 0 -> v.scale(Math.min(reach * 0.5, 18) * f).add(u.scale(Math.min(reach * 0.5, 12)));   // up and round by one side
+            case 1 -> v.scale(-Math.min(reach * 0.5, 18) * f).add(u.scale(Math.min(reach * 0.5, 12)));  // up and round by the other
+            case 2 -> u.scale(Math.min(reach * 0.85, 18) * f);                                            // high up over
+            default -> u.scale(Math.min(reach * 0.6, 12) * f)                                             // up and out aslant
+                    .add(v.scale((index % 8 < 4 ? 1 : -1) * Math.min(reach * 0.4, 10) * f));
+        };
+        double a = index * 2.399963229728653, spread = Math.min(reach * 0.08, 2.5);
+        return base.add(bend).add(u.scale(Math.cos(a) * spread)).add(v.scale(Math.sin(a) * spread));
     }
 
     /**

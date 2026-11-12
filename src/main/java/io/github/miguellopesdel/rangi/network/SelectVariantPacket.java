@@ -30,6 +30,12 @@ public record SelectVariantPacket(int ability, int variant) {
             return;
         }
         int target = ability == -1 ? RangiPowers.selected(player).ordinal() : ability;
+        // digging: in what shape (600 on)
+        if (target == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal() && variant >= 600) {
+            if (RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS))
+                io.github.miguellopesdel.rangi.arms.Excavate.choose(player, variant - 600);
+            return;
+        }
         // tearing up the world: how much is taken (500 on), and what is done with what is held (400 on)
         if (target == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal() && variant >= 400) {
             if (RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS)) {

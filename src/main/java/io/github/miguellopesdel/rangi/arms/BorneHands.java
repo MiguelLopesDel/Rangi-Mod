@@ -43,8 +43,10 @@ public class BorneHands extends Entity {
      * wings and rockets reach), and how quickly they gather it (a share of the most, each tick going on).
      */
     private static final double GATHER = 2.8, GATHERING = 0.01;
-    /** How far they have gathered speed (1 at rest, up to GATHER), on the side steering them. */
-    private double gathered = 1;
+    /** How far they have gathered speed (1 at rest, up to GATHER), on the side steering them; and climbing. */
+    private double gathered = 1, climbing = 1;
+    /** How fast they climb at the most, gathered (blocks a tick). */
+    private static final double CLIMB = 2.4;
     /** How far about they look for safe ground to land on. */
     private static final int SEARCH = 14;
 
@@ -232,8 +234,14 @@ public class BorneHands extends Entity {
         if (forward > 0) gathered = Math.min(GATHER, gathered + GATHERING * (sprinting ? 1.6 : 1) * gathered);
         else gathered = Math.max(1, gathered - 0.08 * gathered);
         double speed = (sprinting ? SPRINT : SPEED) * gathered;
-        Vec3 want = look.scale(forward * speed).add(left.scale(strafe * speed * 0.8)).add(0, rising ? RISE : 0, 0);
-        setDeltaMovement(getDeltaMovement().lerp(want, want.lengthSqr() > 1.0E-4 ? 0.16 : 0.22));
+        // climbing gathers speed too, quickly (up from where one is stuck, or out of a pit, at once)
+        if (rising) climbing = Math.min(CLIMB / RISE, climbing + 0.06 * climbing + 0.05);
+        else climbing = Math.max(1, climbing * 0.85);
+        Vec3 want = look.scale(forward * speed).add(left.scale(strafe * speed * 0.8)).add(0, rising ? RISE * climbing : 0, 0);
+        // (climbing answers at once; going ahead eases into it)
+        Vec3 eased = getDeltaMovement().lerp(want, want.lengthSqr() > 1.0E-4 ? 0.16 : 0.22);
+        if (rising) eased = new Vec3(eased.x, Math.max(eased.y, Mth.lerp(0.5, getDeltaMovement().y, want.y)), eased.z);
+        setDeltaMovement(eased);
         // (struck into something, the speed gathered is lost)
         if (horizontalCollision) gathered = 1;
     }

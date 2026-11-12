@@ -24,11 +24,13 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class ManifestArms {
     /** The techniques; the fifth (number 4) is the hand (Grasp), that seizes one creature; the sixth (5), being borne up (Lift). */
-    public static final int MODES = 11;
+    public static final int MODES = 12;
     /** The ninth (8): parrying (Parry), turned on and off rather than swung. */
     public static final int PARRY = 8;
     /** The ninth and tenth: the arms keeping their owner's back; all of them beating one creature down. */
     public static final int REARGUARD = 9, BEATDOWN = 10;
+    /** The eleventh: a hand digging out what is looked at, in a chosen shape. */
+    public static final int EXCAVATE = 11;
     /** The fourth technique: the legion of arms (Legion), summoned and bidden rather than swung. */
     public static final int LEGION = 3;
     private static final String HIDDEN = "rangiArmsHidden";
@@ -57,6 +59,10 @@ public final class ManifestArms {
         }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == BEATDOWN) {
             Legion.beatDown(player);
+            return;
+        }
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == EXCAVATE) {
+            Excavate.use(player);
             return;
         }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == 4) {

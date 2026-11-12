@@ -818,5 +818,15 @@
   "rangi.legion.beaten": "Beaten down.",
   "death.attack.rangi.arm_blow": "%1$s was beaten down by the shadow arms",
   "rangi.grasp.beatdown": "Beat down with all",
-  "rangi.grasp.beatdown.desc": "Every arm comes to beat it while the hand holds it out in the open, far off and to one side, out of your way of seeing. Chosen again: they stop."
+  "rangi.grasp.beatdown.desc": "Every arm comes to beat it while the hand holds it out in the open, far off and to one side, out of your way of seeing. Chosen again: they stop.",
+  "rangi.arms.11": "Dig",
+  "rangi.arms.11.desc": "V: a hand comes out over your shoulder and breaks the blocks you look at, in the shape chosen (R): the whole vein (all alike that touch), a small (1×2) or large (3×3) tunnel sixteen deep, an escape stair up the way you look, or a 5×5 wall. What drops comes to you. V again: it stops.",
+  "rangi.excavate.shape": "Dig: %s",
+  "rangi.excavate.shape.vein": "the vein",
+  "rangi.excavate.shape.small_tunnel": "small tunnel",
+  "rangi.excavate.shape.large_tunnel": "large tunnel",
+  "rangi.excavate.shape.escape": "escape stair",
+  "rangi.excavate.shape.wall": "wall",
+  "rangi.excavate.nothing": "Nothing to dig there",
+  "rangi.excavate.done": "%s blocks dug"
 }

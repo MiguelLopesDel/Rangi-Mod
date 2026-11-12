@@ -71,9 +71,6 @@ public final class Grasp {
     private static final double SPARE = 5.0;
     /** Blows in a beating; how far down a creature is driven at least, and at most. */
     private static final int BLOWS = 8, DRIVE_MIN = 18, DRIVE_MAX = 30;
-    /** A hurled creature: how fast it leaves the hand, how long and how far it may bore on. */
-    private static final double HURL_SPEED = 3.6, HURL_FAR = 140;
-    private static final int HURL_TICKS = 60;
     /** Blocks thrown into the air at once, all told (each is a thing to move and draw). */
     private static final int DEBRIS_MAX = 96;
 
@@ -100,16 +97,14 @@ public final class Grasp {
         }
     }
 
-    /** A creature hurled, boring on through whatever is in its way. */
+    /** A creature hurled, as a body in flight (see {@link Ballistics}): boring on through whatever it has the force for. */
     private static final class Flung {
         final Entity entity;
-        Vec3 velocity;
-        double travelled;
-        int ticks;
+        final Ballistics.Body body;
 
-        Flung(Entity entity, Vec3 velocity) {
+        Flung(Entity entity, Ballistics.Body body) {
             this.entity = entity;
-            this.velocity = velocity;
+            this.body = body;
         }
     }
 
@@ -363,8 +358,12 @@ public final class Grasp {
                     hand.held = null;
                     if (e != null) {
                         if (e instanceof LivingEntity victim) hurt(player, victim, Math.max(20.0F, victim.getMaxHealth() * 0.12F));
-                        Vec3 v = look.add(0, 0.08, 0).normalize().scale(HURL_SPEED);
-                        FLUNG.computeIfAbsent(player.getUUID(), k -> new ArrayList<>()).add(new Flung(e, v));
+                        // thrown as hard as the arms throw something so heavy, to land where its owner aims
+                        double mass = Ballistics.mass(e);
+                        Vec3 from = e.getBoundingBox().getCenter();
+                        Vec3 v = Ballistics.aim(from, Ballistics.aimedPoint(player), Ballistics.launchSpeed(mass) / Ballistics.TICK);
+                        double size = Math.max(0.4, Math.max(e.getBbWidth(), e.getBbHeight()) * 0.5);
+                        FLUNG.computeIfAbsent(player.getUUID(), k -> new ArrayList<>()).add(new Flung(e, new Ballistics.Body(from, v, mass, size)));
                     }
                     level.playSound(null, BlockPos.containing(hand.tip), SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 3.0F, 0.4F);
                     level.playSound(null, BlockPos.containing(hand.tip), SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.2F, 1.4F);
@@ -501,43 +500,26 @@ public final class Grasp {
                 it.remove();
                 continue;
             }
-            Vec3 from = e.position().add(0, e.getBbHeight() * 0.5, 0);
-            Vec3 step = f.velocity;
-            double r = Math.max(1.3, e.getBbWidth() * 0.7 + 0.5), tall = Math.max(r, e.getBbHeight() * 0.6 + 0.4);
-            int pieces = Math.max(1, (int) Math.ceil(step.length()));
-            List<BlockState> torn = new ArrayList<>();
-            boolean blocked = false;
-            Vec3 at = from;
-            for (int k = 1; k <= pieces; k++) {
-                Vec3 next = from.add(step.scale(k / (double) pieces));
-                if (!level.isLoaded(BlockPos.containing(next)) || level.isOutsideBuildHeight(BlockPos.containing(next))) {
-                    blocked = true;
-                    break;
-                }
-                torn.addAll(bore(level, player, next, r, tall));
-                if (solidAt(level, next)) { // what cannot be broken (or is spared) stops it
-                    blocked = true;
-                    break;
-                }
-                at = next;
-            }
-            if (!torn.isEmpty()) {
-                spew(level, at, torn, 2, f.velocity.scale(0.25).add(0, 0.6, 0), 0.6);
-                level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, torn.get(0)), at.x, at.y, at.z, 12, r * 0.5, r * 0.5, r * 0.5, 0.2);
-                // boring through the ground spends it
-                f.velocity = f.velocity.scale(Math.max(0.6, 1 - torn.size() * 0.004));
+            Ballistics.Body b = f.body;
+            Ballistics.Step step = Ballistics.step(level, player, b, x -> x == e || x == player);
+            Vec3 at = b.pos;
+            if (!step.broke.isEmpty()) {
+                spew(level, at, step.broke, 2, b.velocity.scale(0.25).add(0, 0.6, 0), 0.6);
+                level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, step.broke.get(0)), at.x, at.y, at.z, 12, b.radius, b.radius, b.radius, 0.2);
             }
             e.teleportTo(at.x, at.y - e.getBbHeight() * 0.5, at.z);
             e.setDeltaMovement(Vec3.ZERO);
             e.fallDistance = 0;
             e.hurtMarked = true;
             level.sendParticles(ParticleTypes.CLOUD, at.x, at.y, at.z, 2, 0.3, 0.3, 0.3, 0.01);
-            f.travelled += at.distanceTo(from);
-            f.velocity = f.velocity.scale(0.985).add(0, -0.05, 0);
-            if (blocked || ++f.ticks > HURL_TICKS || f.travelled > HURL_FAR || f.velocity.length() < 0.6) {
-                if (e instanceof LivingEntity victim) hurt(player, victim, Math.max(60.0F, victim.getMaxHealth() * 0.3F));
-                impact(level, player, at.subtract(0, e.getBbHeight() * 0.5, 0), 4.0, e, 22, 1.2);
-                e.setDeltaMovement(f.velocity.scale(0.2));
+            if (step.stopped != null || b.ticks > 600 || at.y < level.getMinBuildHeight() - 16) {
+                double energy = b.energy();
+                // stopped as it was going: hurt by how hard it was stopped
+                if (e instanceof LivingEntity victim) hurt(player, victim, (float) Math.min(5000, energy / (b.mass * 300)));
+                double radius = Ballistics.burst(level, player, at, energy, x -> x == e || x == player);
+                impact(level, player, at.subtract(0, e.getBbHeight() * 0.5, 0), radius, e, (int) Math.min(40, 4 + Math.cbrt(energy) / 25),
+                        Math.min(2.5, 0.6 + radius * 0.08));
+                e.setDeltaMovement(b.velocity.scale(0.1));
                 it.remove();
             }
         }

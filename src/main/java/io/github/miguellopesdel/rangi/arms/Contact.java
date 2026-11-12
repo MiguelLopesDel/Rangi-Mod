@@ -109,26 +109,105 @@ public final class Contact {
 
     /** The world's blocks as they collide, each looked up once (make one for each time it is asked about). */
     public static Solid of(BlockGetter level) {
-        Map<Long, List<AABB>> seen = new HashMap<>();
+        var seen = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<AABB>>();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        return (x, y, z) -> seen.computeIfAbsent(BlockPos.asLong(x, y, z), k -> {
-            pos.set(x, y, z);
-            var shape = level.getBlockState(pos).getCollisionShape(level, pos);
-            return shape.isEmpty() ? List.of() : shape.move(x, y, z).toAabbs();
-        });
+        return (x, y, z) -> {
+            long key=BlockPos.asLong(x,y,z);
+            List<AABB> cached=seen.get(key);
+            if(cached!=null)return cached;
+            pos.set(x,y,z);
+            var shape=level.getBlockState(pos).getCollisionShape(level,pos);
+            List<AABB> boxes=shape.isEmpty()?List.of():shape.move(x,y,z).toAabbs();
+            seen.put(key,boxes);return boxes;
+        };
     }
 
     /** A lookup of blocks, each asked once (as {@link #of} does for the world). */
     public static Solid of0(Solid lookup) {
-        Map<Long, List<AABB>> seen = new HashMap<>();
-        return (x, y, z) -> seen.computeIfAbsent(BlockPos.asLong(x, y, z), k -> lookup.boxes(x, y, z));
+        var seen = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<AABB>>();
+        return (x,y,z)->{
+            long key=BlockPos.asLong(x,y,z);List<AABB> boxes=seen.get(key);
+            if(boxes==null){boxes=lookup.boxes(x,y,z);seen.put(key,boxes);}
+            return boxes;
+        };
     }
 
     /** How near what is solid has to be to be told apart from nothing (farther off, a ball is only "clear"). */
     private static final double NEAR = 0.3;
 
     /** How far a ball (a point with a thickness) is from what is solid: into it, below nothing; clear of anything nearer than NEAR, just that. */
+    /**
+     * Whole blocks, held as a dense grid of bits over their bounds: asked about a place, it answers at
+     * once (no lookup by hash, nothing made), and how far a ball is from them is worked out from the
+     * blocks about it directly. For a piece of the world asked about many thousands of times over.
+     */
+    public static final class Voxels implements Solid {
+        private final int x0, y0, z0, sx, sy, sz;
+        private final long[] bits;
+
+        public Voxels(it.unimi.dsi.fastutil.longs.LongCollection blocks) {
+            int ax = Integer.MAX_VALUE, ay = Integer.MAX_VALUE, az = Integer.MAX_VALUE, bx = Integer.MIN_VALUE, by = Integer.MIN_VALUE, bz = Integer.MIN_VALUE;
+            for (long packed : blocks) {
+                int x = BlockPos.getX(packed), y = BlockPos.getY(packed), z = BlockPos.getZ(packed);
+                ax = Math.min(ax, x); ay = Math.min(ay, y); az = Math.min(az, z);
+                bx = Math.max(bx, x); by = Math.max(by, y); bz = Math.max(bz, z);
+            }
+            if (blocks.isEmpty()) ax = ay = az = bx = by = bz = 0;
+            x0 = ax; y0 = ay; z0 = az;
+            sx = bx - ax + 1; sy = by - ay + 1; sz = bz - az + 1;
+            bits = new long[(int) (((long) sx * sy * sz + 63) >> 6)];
+            for (long packed : blocks) {
+                int i = index(BlockPos.getX(packed), BlockPos.getY(packed), BlockPos.getZ(packed));
+                bits[i >> 6] |= 1L << (i & 63);
+            }
+        }
+
+        private int index(int x, int y, int z) {
+            return ((x - x0) * sy + (y - y0)) * sz + (z - z0);
+        }
+
+        /** Whether there is a block there. */
+        public boolean has(int x, int y, int z) {
+            if (x < x0 || y < y0 || z < z0 || x >= x0 + sx || y >= y0 + sy || z >= z0 + sz) return false;
+            int i = index(x, y, z);
+            return (bits[i >> 6] & 1L << (i & 63)) != 0;
+        }
+
+        @Override
+        public List<AABB> boxes(int x, int y, int z) {
+            return has(x, y, z) ? List.of(new AABB(x, y, z, x + 1, y + 1, z + 1)) : List.of();
+        }
+
+        /** How far a ball is from the blocks (into them, below nothing), as {@link Contact#clearance} gives it. */
+        double clearance(double x, double y, double z, double r) {
+            double reach = r + NEAR;
+            int ax = Math.max(x0, (int) Math.floor(x - reach)), bx = Math.min(x0 + sx - 1, (int) Math.floor(x + reach));
+            int ay = Math.max(y0, (int) Math.floor(y - reach)), by = Math.min(y0 + sy - 1, (int) Math.floor(y + reach));
+            int az = Math.max(z0, (int) Math.floor(z - reach)), bz = Math.min(z0 + sz - 1, (int) Math.floor(z + reach));
+            double best = reach;
+            for (int cx = ax; cx <= bx; cx++)
+                for (int cy = ay; cy <= by; cy++) {
+                    int row = ((cx - x0) * sy + (cy - y0)) * sz - z0;
+                    for (int cz = az; cz <= bz; cz++) {
+                        int i = row + cz;
+                        if ((bits[i >> 6] & 1L << (i & 63)) == 0) continue;
+                        // the unit block's box, signed (as `signed` does, without making one)
+                        double dx = Math.max(cx - x, x - cx - 1), dy = Math.max(cy - y, y - cy - 1), dz = Math.max(cz - z, z - cz - 1);
+                        double d;
+                        if (dx <= 0 && dy <= 0 && dz <= 0) d = Math.max(dx, Math.max(dy, dz));
+                        else {
+                            double ox = Math.max(0, dx), oy = Math.max(0, dy), oz = Math.max(0, dz);
+                            d = Math.sqrt(ox * ox + oy * oy + oz * oz);
+                        }
+                        if (d < best) best = d;
+                    }
+                }
+            return best - r;
+        }
+    }
+
     public static double clearance(Solid world, double x, double y, double z, double r) {
+        if (world instanceof Voxels voxels) return voxels.clearance(x, y, z, r);
         double best = r + NEAR;
         int x0 = (int) Math.floor(x - r - NEAR), x1 = (int) Math.floor(x + r + NEAR);
         int y0 = (int) Math.floor(y - r - NEAR), y1 = (int) Math.floor(y + r + NEAR);
@@ -136,7 +215,10 @@ public final class Contact {
         for (int bx = x0; bx <= x1; bx++)
             for (int by = y0; by <= y1; by++)
                 for (int bz = z0; bz <= z1; bz++)
-                    for (AABB box : world.boxes(bx, by, bz)) best = Math.min(best, signed(box, x, y, z));
+                    {
+                        List<AABB> boxes=world.boxes(bx,by,bz);
+                        for(int i=0;i<boxes.size();i++)best=Math.min(best,signed(boxes.get(i),x,y,z));
+                    }
         return best - r;
     }
 

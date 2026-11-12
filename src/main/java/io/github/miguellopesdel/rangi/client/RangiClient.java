@@ -158,6 +158,12 @@ public final class RangiClient {
             modeHeld = 0;
         }
 
+        /** The wheel, holding a piece of the world: nearer or farther (instead of the hotbar). */
+        @SubscribeEvent
+        public static void onScroll(net.minecraftforge.client.event.InputEvent.MouseScrollingEvent event) {
+            if (ClientUproot.scroll(event.getScrollDelta())) event.setCanceled(true);
+        }
+
         @SubscribeEvent
         public static void onRenderTick(TickEvent.RenderTickEvent event) {
             if (event.phase == TickEvent.Phase.START) {

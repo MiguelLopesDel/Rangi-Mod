@@ -71,8 +71,6 @@ public final class Uproot {
     /** The most blocks one piece is; how far a set or a structure is followed from where it is taken. */
     public static final int MOST = 16384, SPAN = 48, HEIGHT = 64;
     private static final int GROW = 12, HOLD_MAX = 20 * 60 * 5;
-    /** How fast a piece leaves the hand, in blocks a tick (a ball thrown hard), and how far it goes at most. */
-    private static final double HURL_SPEED = 5.5, HURL_FAR = 260;
 
     private static final class Piece {
         final List<BlockState> states = new ArrayList<>();
@@ -96,10 +94,15 @@ public final class Uproot {
         float kick;
         /** Whether its hands have let go of it (they are drawn by the clients, about it, where it is). */
         boolean released;
+        /** How far out along the aim it is held, once its owner has wheeled it (else by its size). */
+        double ahead = Double.NaN;
         final List<Entity> riders = new ArrayList<>();
+        /** In flight (thrown, or driven down): it as a body moving as bodies do. */
+        Ballistics.Body body;
         final List<Vec3> riderAt = new ArrayList<>();
         /** The blocks it will be torn from, while the hands are still coming (world positions). */
         List<BlockPos> chosen;
+
     }
 
     private static final Map<UUID, Piece> PIECES = new HashMap<>();
@@ -138,10 +141,15 @@ public final class Uproot {
 
     // ------------------------------------------------------------------ what is taken
 
-    /** Whether a block could be taken at all (not air or a liquid, not unbreakable, not one kept whole). */
+    /** Whether a block could be taken at all (anything but air, a liquid, or the heart of a living tree; bedrock and the like too). */
     static boolean takeable(BlockGetter level, BlockPos pos, BlockState state) {
+        return takeable(level, pos, state, true);
+    }
+
+    /** The same, unbreakable blocks only if `unbreakable` (they are taken only when aimed at, not along with something else). */
+    static boolean takeable(BlockGetter level, BlockPos pos, BlockState state, boolean unbreakable) {
         if (state.isAir() || state.getBlock() instanceof LiquidBlock) return false;
-        if (state.getDestroySpeed(level, pos) < 0) return false;
+        if (!unbreakable && state.getDestroySpeed(level, pos) < 0) return false;
         var heart = io.github.miguellopesdel.rangi.registry.ModFlora.ANCESTRAL_HEART;
         return !(heart.isPresent() && state.is(heart.get()));
     }
@@ -160,6 +168,9 @@ public final class Uproot {
             out.add(at.immutable());
             return out;
         }
+        // what cannot be broken goes only when it is what is aimed at (a set of bedrock is all bedrock);
+        // along with a structure or a lump of ground, it is left where it is
+        boolean unbreakable = first.getDestroySpeed(level, at) < 0;
         boolean lump = scope == Scope.STRUCTURE && !Legion.built(first);
         if (lump) { // a round lump of the ground, deeper than it is wide
             int r = 4;
@@ -168,7 +179,7 @@ public final class Uproot {
                     for (int dz = -r; dz <= r; dz++) {
                         if (dx * dx + dz * dz + (dy < 0 ? dy * dy * 0.6 : dy * dy * 1.6) > r * r + 1) continue;
                         BlockPos p = at.offset(dx, dy, dz);
-                        if (takeable(level, p, level.getBlockState(p))) out.add(p);
+                        if (takeable(level, p, level.getBlockState(p), unbreakable)) out.add(p);
                     }
             out.sort(java.util.Comparator.comparingDouble(p -> p.distSqr(at)));
             return out.size() > most ? new ArrayList<>(out.subList(0, most)) : out;
@@ -181,7 +192,7 @@ public final class Uproot {
         while (!queue.isEmpty() && out.size() < most) {
             BlockPos p = queue.poll();
             BlockState s = level.getBlockState(p);
-            boolean ok = structure ? Legion.built(s) && takeable(level, p, s) : s.getBlock() == first.getBlock();
+            boolean ok = structure ? Legion.built(s) && takeable(level, p, s, unbreakable) : s.getBlock() == first.getBlock();
             if (!ok) continue;
             out.add(p);
             for (int dx = -1; dx <= 1; dx++)
@@ -387,15 +398,41 @@ public final class Uproot {
     private static Vec3 heldAt(ServerPlayer player, Piece p, long now) {
         Vec3 centre = new Vec3((p.minX+p.maxX)*.5, (p.maxY+1)*.5, (p.minZ+p.maxZ)*.5);
         return heldPosition(player.getEyePosition(), player.getLookAngle(), p.radius, centre,
-                p.yaw,p.pitch,p.roll,p.scale,now);
+                p.yaw,p.pitch,p.roll,p.scale,now, ahead(p));
 
     }
 
     /** The piece's actual centre follows the aim, including asymmetrical even-width selections. */
     static Vec3 heldPosition(Vec3 eye, Vec3 look, double radius, Vec3 centre,
                              double yaw,double pitch,double roll,double scale,double time) {
+        return heldPosition(eye, look, radius, centre, yaw, pitch, roll, scale, time, 5 + radius * 1.3);
+    }
+
+    /** The same, held so far out along the aim. */
+    static Vec3 heldPosition(Vec3 eye, Vec3 look, double radius, Vec3 centre,
+                             double yaw,double pitch,double roll,double scale,double time,double ahead) {
         Vec3 offset=rotY(rotX(rotZ(centre.scale(scale),roll),pitch),yaw);
-        return eye.add(look.scale(5+radius*1.3)).subtract(offset).add(0,Math.sin(time*.07)*.25,0);
+        return eye.add(look.scale(ahead)).subtract(offset).add(0,Math.sin(time*.07)*.25,0);
+    }
+
+    /** The nearest a piece is held (never in its owner), and the farthest (out over the land, to be seen from above). */
+    static double nearest(double radius) {
+        return 2.5 + radius * 0.8;
+    }
+
+    static final double FARTHEST = 96;
+
+    /** How far out along the aim a piece is held: as far as its owner last wheeled it, or else by its size. */
+    private static double ahead(Piece p) {
+        double ahead = Double.isNaN(p.ahead) ? 5 + p.radius * 1.3 : p.ahead;
+        return Mth.clamp(ahead, nearest(p.radius), Math.max(nearest(p.radius), FARTHEST));
+    }
+
+    /** The mouse wheel, holding something: held farther out (above one) or nearer (below one), by so much. */
+    public static void reach(ServerPlayer player, float times) {
+        Piece p = PIECES.get(player.getUUID());
+        if (p == null || p.stage != Stage.HOLD || !(times > 0.2F && times < 5F)) return;
+        p.ahead = Mth.clamp(ahead(p) * times, nearest(p.radius), Math.max(nearest(p.radius), FARTHEST));
     }
 
     @SubscribeEvent
@@ -508,13 +545,17 @@ public final class Uproot {
                 follow(p);
                 if (--p.timer <= 0) { // and let go of at full swing
                     p.stage = Stage.FLY;
-                    double speed = HURL_SPEED * (p.radius > 12 ? 0.75 : 1);
-                    p.velocity = look.scale(speed).add(0, 0.12, 0);
+                    p.pos = player.getEyePosition().add(look.scale(3 + p.radius)).add(0, -(p.maxY + 1) * 0.5, 0);
+                    // thrown as hard as the arms throw something so heavy, to land where its owner aims
+                    double mass = Ballistics.mass(p.states);
+                    Vec3 middle = middle(p);
+                    Vec3 velocity = Ballistics.aim(middle, Ballistics.aimedPoint(player), Ballistics.launchSpeed(mass) / Ballistics.TICK);
+                    p.body = new Ballistics.Body(middle, velocity, mass, size(p));
+                    p.velocity = velocity;
                     p.spinAxis = look.cross(new Vec3(0, 1, 0));
                     if (p.spinAxis.lengthSqr() < 1e-4) p.spinAxis = new Vec3(1, 0, 0);
                     p.spinAxis = p.spinAxis.normalize();
                     p.spin = 0.45 / Math.max(1, Math.sqrt(p.radius));
-                    p.pos = player.getEyePosition().add(look.scale(3 + p.radius)).add(0, -(p.maxY + 1) * 0.5, 0);
                     p.travelled = 0;
                     level.playSound(null, player.blockPosition(), SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 3.0F, 0.5F);
                     level.playSound(null, player.blockPosition(), SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.6F, 1.6F);
@@ -536,16 +577,17 @@ public final class Uproot {
                 if (--p.timer <= 0) {
                     p.stage = Stage.DROP;
                     p.velocity = new Vec3(0, -0.8, 0);
+                    p.body = new Ballistics.Body(middle(p), p.velocity, Ballistics.mass(p.states), size(p));
                     p.timer = 80;
                 }
             }
-            case DROP -> { // driven straight down, faster and faster, the hands on it to the last
-                p.velocity = p.velocity.add(0, -0.45, 0);
-                if (p.velocity.y < -6) p.velocity = new Vec3(0, -6, 0);
-                Vec3 hit = sweep(level, player, p, p.velocity);
+            case DROP -> { // driven straight down by the hands, faster and faster, on into the ground while it has the force for it
+                Ballistics.Body b = p.body;
+                if (b.velocity.y > -6) b.velocity = b.velocity.add(0, -0.45, 0);
+                Ballistics.Step step = fly(level, player, p);
                 follow(p);
-                if (hit != null || --p.timer <= 0) {
-                    smash(level, player, p, hit == null ? p.pos : hit, Math.abs(p.velocity.y) * 1.4, now);
+                if (step.stopped != null || --p.timer <= 0) {
+                    smash(level, player, p, b.pos, b.energy(), now);
                     release(p, now);
                 }
             }
@@ -668,7 +710,7 @@ public final class Uproot {
                 BlockPos to = landing(at, p.local.get(i), turns);
                 if (level.isOutsideBuildHeight(to)) continue;
                 BlockState old = level.getBlockState(to);
-                if (old.getDestroySpeed(level, to) < 0) continue;
+                if (old.getDestroySpeed(level, to) < 0) continue; // set down, it does not overwrite what cannot be broken
                 BlockState s = p.states.get(i).rotate(rotation);
                 if (p.tags.containsKey(i)) {
                     BlockEntity there = level.getBlockEntity(to);
@@ -777,73 +819,61 @@ public final class Uproot {
 
     // ------------------------------------------------------------------ hurling it
 
+    /** Thrown, in flight: falling, held back by the air, breaking through what it has the force for, spinning end over end. */
     private static void fly(ServerLevel level, ServerPlayer player, Piece p, long now) {
-        p.velocity = p.velocity.add(0, -0.035, 0); // a long, flat flight, barely falling
-        Vec3 hit = sweep(level, player, p, p.velocity);
-        p.travelled += p.velocity.length();
-        // spinning end over end, a trail of air torn behind it
+        Ballistics.Step step = fly(level, player, p);
         p.pitch += p.spin; // end over end
+        Vec3 at = p.body.pos;
         if (now % 2 == 0) {
-            level.sendParticles(ParticleTypes.CLOUD, p.pos.x, p.pos.y + (p.maxY + 1) * 0.5, p.pos.z, 4, 0.3, 0.3, 0.3, 0.02);
-            level.sendParticles(ParticleTypes.SWEEP_ATTACK, p.pos.x, p.pos.y + (p.maxY + 1) * 0.5, p.pos.z, 1, 0, 0, 0, 0);
+            level.sendParticles(ParticleTypes.CLOUD, at.x, at.y, at.z, 4, 0.3, 0.3, 0.3, 0.02);
+            level.sendParticles(ParticleTypes.SWEEP_ATTACK, at.x, at.y, at.z, 1, 0, 0, 0, 0);
         }
-        if (now % 6 == 0) level.playSound(null, BlockPos.containing(p.pos), SoundEvents.ELYTRA_FLYING, SoundSource.PLAYERS, 1.5F, 1.8F);
-        if (hit != null) {
-            smash(level, player, p, hit, p.velocity.length(), now);
+        // the air torn louder the faster it goes
+        if (now % 6 == 0) level.playSound(null, BlockPos.containing(at), SoundEvents.ELYTRA_FLYING, SoundSource.PLAYERS,
+                (float) Math.min(3, 0.5 + p.body.speed() / 40), 1.8F);
+        if (step.stopped != null) {
+            smash(level, player, p, p.body.pos, p.body.energy(), now);
             return;
         }
-        if (p.travelled > HURL_FAR || --p.timer <= 0) smash(level, player, p, p.pos, p.velocity.length(), now);
+        if (p.body.ticks > 600 || at.y < level.getMinBuildHeight() - 16) smash(level, player, p, at, p.body.energy(), now);
     }
 
-    /**
-     * Moved so far, a block at a time, until it would run into the ground or something alive (which is
-     * struck hard and thrown aside, and does not stop it); returns where it struck ground, if it did.
-     */
-    private static Vec3 sweep(ServerLevel level, ServerPlayer player, Piece p, Vec3 by) {
-        double length = by.length();
-        int steps = Math.max(1, (int) Math.ceil(length));
-        Vec3 step = by.scale(1.0 / steps);
-        double hx = (p.maxX - p.minX + 1) * 0.5 * p.scale, hz = (p.maxZ - p.minZ + 1) * 0.5 * p.scale, h = (p.maxY + 1) * p.scale;
-        double cx = (p.maxX + p.minX) * 0.5, cz = (p.maxZ + p.minZ) * 0.5;
-        for (int s = 0; s < steps; s++) {
-            Vec3 next = p.pos.add(step);
-            Vec3 centre = next.add(rotY(new Vec3(cx, 0, cz), p.yaw));
-            double r = Math.max(hx, hz);
-            AABB box = new AABB(centre.x - r, next.y, centre.z - r, centre.x + r, next.y + h, centre.z + r);
-            for (Entity e : level.getEntities(player, box.inflate(0.5), e -> e instanceof LivingEntity && e.isAlive() && !p.riders.contains(e))) {
-                LivingEntity l = (LivingEntity) e;
-                l.hurt(level.damageSources().playerAttack(player), (float) (20 + length * 8 + p.radius * 2));
-                l.knockback(2.5 + length * 0.5, -by.x, -by.z);
-                l.hurtMarked = true;
-            }
-            // the ground: the leading underside and the middle of the leading face
-            if (solidIn(level, box.deflate(Math.min(0.45, r * 0.2), Math.min(0.3, h * 0.2), Math.min(0.45, r * 0.2)), step)) return next;
-            p.pos = next;
+    /** A tick of its flight as a body, the piece moved with it; what it breaks through bursting about it. */
+    private static Ballistics.Step fly(ServerLevel level, ServerPlayer player, Piece p) {
+        Vec3 before = p.body.pos;
+        Ballistics.Step step = Ballistics.step(level, player, p.body, e -> e == player || p.riders.contains(e));
+        p.pos = p.pos.add(p.body.pos.subtract(before));
+        p.velocity = p.body.velocity;
+        p.travelled = p.body.travelled;
+        if (!step.broke.isEmpty()) {
+            Vec3 at = p.body.pos;
+            for (int i = 0; i < Math.min(6, step.broke.size()); i++)
+                level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, step.broke.get(level.random.nextInt(step.broke.size()))),
+                        at.x, at.y, at.z, 10, p.body.radius * 0.6, p.body.radius * 0.6, p.body.radius * 0.6, 0.3);
+            level.playSound(null, BlockPos.containing(at), step.broke.get(0).getSoundType().getBreakSound(), SoundSource.PLAYERS,
+                    (float) Math.min(3, 1 + step.broke.size() * 0.05), 0.6F);
         }
-        return null;
+        return step;
     }
 
-    private static boolean solidIn(ServerLevel level, AABB box, Vec3 going) {
-        // a grid over the box's leading side, as fine as a block
-        int nx = Math.max(2, Math.min(9, (int) Math.ceil(box.getXsize()))), ny = Math.max(2, Math.min(9, (int) Math.ceil(box.getYsize()))), nz = Math.max(2, Math.min(9, (int) Math.ceil(box.getZsize())));
-        for (int i = 0; i <= nx; i++)
-            for (int j = 0; j <= ny; j++)
-                for (int k = 0; k <= nz; k++) {
-                    boolean edge = i == 0 || i == nx || j == 0 || j == ny || k == 0 || k == nz;
-                    if (!edge) continue;
-                    double x = box.minX + box.getXsize() * i / nx, y = box.minY + box.getYsize() * j / ny, z = box.minZ + box.getZsize() * k / nz;
-                    BlockPos b = BlockPos.containing(x, y, z);
-                    if (!level.isLoaded(b)) return true;
-                    BlockState s = level.getBlockState(b);
-                    if (!s.getCollisionShape(level, b).isEmpty() && !s.canBeReplaced()) return true;
-                }
-        return false;
+    /** Its middle, where it is now (as it is turned about its pivot). */
+    private static Vec3 middle(Piece p) {
+        Vec3 centre = new Vec3((p.minX + p.maxX) * 0.5, (p.maxY + 1) * 0.5, (p.minZ + p.maxZ) * 0.5);
+        return world(p, centre, true);
+    }
+
+    /** How big it is, as a ball that strikes what it strikes: as big as its bounds, all of it. */
+    private static double size(Piece p) {
+        double volume = (p.maxX - p.minX + 1) * (double) (p.maxY + 1) * (p.maxZ - p.minZ + 1);
+        return Math.max(0.5, 0.5 * Math.cbrt(volume)) * p.scale;
     }
 
     /** It strikes: the ground bursts open, what is near is thrown off, and it breaks up into the air. */
-    private static void smash(ServerLevel level, ServerPlayer player, Piece p, Vec3 at, double speed, long now) {
-        int size = p.states.size();
-        int radius = (int) Mth.clamp(2 + p.radius * 0.9 + Math.cbrt(size) * 0.6 + speed * 0.8, 3, 48);
+    private static void smash(ServerLevel level, ServerPlayer player, Piece p, Vec3 at, double energy, long now) {
+        int size = Math.max(1, p.states.size());
+        if (p.states.isEmpty()) p.states.add(net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState());
+        // as wide as the energy it has left opens it; what is about it struck by that energy
+        int radius = (int) Math.round(Ballistics.burst(level, player, at, energy, e -> e == player || p.riders.contains(e)));
         BlockPos centre = BlockPos.containing(at);
         io.github.miguellopesdel.rangi.firmament.CraterCarver.startImpact(level, centre, radius);
         level.playSound(null, centre, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 4.0F + radius * 0.1F, 0.5F);
@@ -854,18 +884,8 @@ public final class Uproot {
             BlockState s = p.states.get(level.random.nextInt(size));
             level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, s), at.x, at.y + 1, at.z, 14, radius * 0.25, 1.5, radius * 0.25, 0.6);
         }
-        // what is near is thrown off and hurt, the more the nearer
-        double reach = radius * 1.6;
-        for (Entity e : level.getEntities(player, new AABB(at, at).inflate(reach), e -> e instanceof LivingEntity && e.isAlive())) {
-            LivingEntity l = (LivingEntity) e;
-            double d = l.position().distanceTo(at), near = 1 - Math.min(1, d / reach);
-            l.hurt(level.damageSources().playerAttack(player), (float) (12 + 60 * near + speed * 4));
-            Vec3 away = l.position().subtract(at).normalize().add(0, 0.6, 0);
-            l.setDeltaMovement(l.getDeltaMovement().add(away.scale(0.6 + near * 2.5)));
-            l.hurtMarked = true;
-        }
         // its pieces thrown up and out, falling about the crater
-        int thrown = Math.min(48, size);
+        int thrown = (int) Math.min(Math.min(64, size), 4 + Math.cbrt(energy) / 20);
         for (int i = 0; i < thrown; i++) {
             BlockState s = p.states.get(level.random.nextInt(size));
             if (s.hasBlockEntity() || s.isAir()) continue;
@@ -880,7 +900,7 @@ public final class Uproot {
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
         p.states.clear();
         p.pos = at;
-        p.kick = (float) Math.min(4.0, 1.0 + radius * 0.12);
+        p.kick = Ballistics.shake(energy);
         p.stage = Stage.DONE;
         if (p.handsGone < 0) p.handsGone = now;
         p.released = true;

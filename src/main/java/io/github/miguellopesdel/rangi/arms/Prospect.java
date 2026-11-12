@@ -425,9 +425,9 @@ public final class Prospect {
         return out;
     }
 
-    /** Whether its owner could break a block there themselves (and it is not one that holds things, or cannot be broken). */
+    /** Whether its owner may break a block there (any block of the kind they chose, unbreakable or not, but the heart of a living tree; where they may act). */
     private static boolean mayBreak(ServerLevel level, ServerPlayer player, BlockPos pos, BlockState state) {
-        if (state.isAir() || state.hasBlockEntity() || state.getDestroySpeed(level, pos) < 0 || Legion.kept(state)) return false;
+        if (state.isAir() || state.is(io.github.miguellopesdel.rangi.registry.ModFlora.ANCESTRAL_HEART.get())) return false;
         if (!level.mayInteract(player, pos) || player.blockActionRestricted(level, pos, player.gameMode.getGameModeForPlayer())) return false;
         if (!LimboProtection.allowed(level, pos, player)) return false;
         return !MinecraftForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, player));
@@ -529,7 +529,7 @@ public final class Prospect {
 
     /** The nearest free blocks of a kind, so many, about the owner. */
     private static List<BlockPos> find(ServerLevel level, ServerPlayer player, Predicate<BlockState> wanted, int reach, Crew crew, int count) {
-        return nearest(level, player.blockPosition(), s -> wanted.test(s) && !s.hasBlockEntity(), reach, crew.taken, count);
+        return nearest(level, player.blockPosition(), wanted, reach, crew.taken, count);
     }
 
     /**
@@ -545,7 +545,7 @@ public final class Prospect {
                 BlockPos p = pool.poll();
                 if (crew.taken.contains(p.asLong()) || !level.isLoaded(p)) continue;
                 BlockState state = level.getBlockState(p);
-                if (wanted.test(state) && !state.hasBlockEntity()) out.add(p);
+                if (wanted.test(state)) out.add(p);
             }
             if (out.size() >= count || pass > 0 || now < crew.nextSearch.getOrDefault(kind, Long.MIN_VALUE)) break;
             List<BlockPos> found = find(level, player, wanted, reach, crew, Math.max(POOL, count * 2));

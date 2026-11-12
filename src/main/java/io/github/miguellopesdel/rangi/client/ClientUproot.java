@@ -70,6 +70,18 @@ public final class ClientUproot {
         /** When it came out of the ground; where it was when its hands let go (they fade there). */
         long tornAt = -1;
         Pose letGo;
+        /** Its blocks in its own grid (a block at x,y,z fills x..x+1 and so on); how its hands take it, once worked out; whether they may hold it as it stands. */
+        final it.unimi.dsi.fastutil.longs.LongOpenHashSet local = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        List<UprootHands.Plan> plans;
+        Boolean holdFree;
+        /** When its hands began to go over from tearing it out to holding it (once it was out far enough). */
+        long holdFrom = -1;
+        /** Its hands as they were last drawn (each steadied from that). */
+        HandShape.Pose[] drawn;
+        /** When its hands began going back round on top of it (to set it down), if they are. */
+        long backFrom = -1;
+        /** Its ways of being taken, being worked out. */
+        java.util.concurrent.CompletableFuture<List<UprootHands.Plan>> planning;
 
         void close() {
             for (VertexBuffer b : meshes.values()) b.close();
@@ -87,6 +99,18 @@ public final class ClientUproot {
 
         Vec3 world(Vec3 local) {
             return pos.add(turn(local.scale(scale)));
+        }
+
+        /** The way back: a direction in the world as it lies in the piece. */
+        Vec3 unturn(Vec3 v) {
+            v = rot(v, 1, -yaw);
+            v = rot(v, 0, -pitch);
+            return rot(v, 2, -roll);
+        }
+
+        /** The way back: a point in the world, where it is about the piece's pivot. */
+        Vec3 local(Vec3 world) {
+            return unturn(world.subtract(pos)).scale(1 / scale);
         }
 
         private static Vec3 rot(Vec3 v, int axis, double a) {
@@ -144,7 +168,9 @@ public final class ClientUproot {
         piece.prev = piece.last == null ? packet : piece.last;
         piece.last = packet;
         piece.at = now;
-        if (packet.released() && packet.grow() <= 0 && piece.meshes.isEmpty()) {
+        // its hands are gone: so is it (whether or not its blocks were ever torn out)
+        if (packet.released() && packet.grow() <= 0) {
+            piece.close();
             PIECES.remove(packet.owner());
         }
     }
@@ -168,6 +194,18 @@ public final class ClientUproot {
         var mc = Minecraft.getInstance();
         Piece p = mc.player == null ? null : PIECES.get(mc.player.getId());
         return p == null || p.last == null ? 0 : Math.max(0, p.last.fate());
+    }
+
+    /**
+     * The mouse wheel (or a touchpad's scrolling), while one's own arms hold a piece: up sends it
+     * farther out along the aim, down brings it nearer (each step a share of how far it is, so it
+     * moves alike near and far). Returns whether the wheel was taken for it (and not for the hotbar).
+     */
+    public static boolean scroll(double delta) {
+        var mc = Minecraft.getInstance();
+        if (mc.screen != null || !chosen() || !ownHolding() || delta == 0) return false;
+        RangiNetwork.CHANNEL.sendToServer(new io.github.miguellopesdel.rangi.network.UprootReachPacket((float) Math.pow(1.15, delta)));
+        return true;
     }
 
     /** R: how much is taken next (a block, a set, a structure). */
@@ -240,6 +278,18 @@ public final class ClientUproot {
             piece.maxY = Math.max(piece.maxY, at[i].getY());
             if (piece.tornAt < 0) piece.blocks.add(packet.origin().offset(at[i]).asLong());
         }
+        // its own blocks, for its hands (worked out again only if they are not the same blocks)
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet own = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        for (int i = 0; i < n; i++) own.add(at[i].asLong());
+        if (!own.equals(piece.local)) {
+            piece.local.clear();
+            piece.local.addAll(own);
+            piece.plans = null;
+            piece.holdFree = null;
+            piece.holdFrom = -1;
+            piece.planning = null;
+            piece.drawn = null;
+        }
         Map<RenderType, BufferBuilder> builders = new LinkedHashMap<>();
         RandomSource random = RandomSource.create();
         PoseStack pose = new PoseStack();
@@ -278,54 +328,86 @@ public final class ClientUproot {
         var mc = Minecraft.getInstance();
         if (mc.level == null) return;
         Vec3 cam = camera.getPosition();
-        if (!PIECES.isEmpty()) {
-            long now = Util.getMillis();
-            Matrix4f projection = RenderSystem.getProjectionMatrix();
-            FRAME.reset();
-            boolean anyHands = false;
-            Contact.Solid world = null;
-            for (Piece p : PIECES.values()) {
-                if (p.last == null) continue;
-                Pose at = pose(p, now);
-                // its hands, about it (where it was let go of, once let go)
-                if (p.last.grow() > 0) {
+        // what this stage of the drawing was drawing into, and how: put back as it was at the end (the
+        // blocks' and the outline's own ways of being drawn change it, and what comes after must not
+        // find it changed: arms drawn into the wrong picture showed through the world)
+        int target = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
+        boolean depth = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
+        try {
+            if (!PIECES.isEmpty()) {
+                long now = Util.getMillis();
+                // the hands first, as the legion's arms are drawn (into the picture as this stage has it)
+                FRAME.reset();
+                boolean anyHands = false;
+                Contact.Solid world = null;
+                for (Piece p : PIECES.values()) {
+                    if (p.last == null || p.last.grow() <= 0) continue;
+                    Pose at = pose(p, now);
                     if (world == null) world = Contact.of(mc.level);
                     Contact.Solid around = p.blocks.isEmpty() ? world : without(world, p.blocks);
+                    // (its hands are worked out away from the drawing: that looks at the world for itself)
+                    var level = mc.level;
+                    it.unimi.dsi.fastutil.longs.LongOpenHashSet ownBlocks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(p.blocks);
+                    UprootHands.lookAround = () -> {
+                        Contact.Solid seen = Contact.of(level);
+                        return ownBlocks.isEmpty() ? seen : without(seen, ownBlocks);
+                    };
+                    // its hands, about it (where it was let go of, once let go)
                     hands(FRAME, p, p.letGo != null ? p.letGo : at, p.last.grow(), mc.level.getGameTime() + partial, cam, around, now);
                     anyHands = true;
                 }
-                // its blocks, once it is out of the ground
-                if (p.meshes.isEmpty() || p.last.stage() < 2) continue;
-                pose.pushPose();
-                pose.translate(at.pos().x - cam.x, at.pos().y - cam.y, at.pos().z - cam.z);
-                pose.mulPose(Axis.YP.rotation(at.yaw()));
-                pose.mulPose(Axis.XP.rotation(at.pitch()));
-                pose.mulPose(Axis.ZP.rotation(at.roll()));
-                pose.scale(at.scale(), at.scale(), at.scale());
-                pose.translate(-0.5, 0, -0.5);
-                Matrix4f matrix = pose.last().pose();
-                for (Map.Entry<RenderType, VertexBuffer> e : p.meshes.entrySet()) {
-                    RenderType type = e.getKey();
-                    type.setupRenderState();
-                    ShaderInstance shader = RenderSystem.getShader();
-                    if (shader != null) {
-                        if (shader.CHUNK_OFFSET != null) shader.CHUNK_OFFSET.set(0F, 0F, 0F);
-                        e.getValue().bind();
-                        e.getValue().drawWithShader(matrix, projection, shader);
-                        VertexBuffer.unbind();
+                if (anyHands) ClientArms.draw(FRAME, pose, camera);
+                // then the pieces' blocks, once they are out of the ground
+                Matrix4f projection = RenderSystem.getProjectionMatrix();
+                for (Piece p : PIECES.values()) {
+                    if (p.last == null || p.meshes.isEmpty() || p.last.stage() < 2) continue;
+                    Pose at = pose(p, now);
+                    pose.pushPose();
+                    pose.translate(at.pos().x - cam.x, at.pos().y - cam.y, at.pos().z - cam.z);
+                    pose.mulPose(Axis.YP.rotation(at.yaw()));
+                    pose.mulPose(Axis.XP.rotation(at.pitch()));
+                    pose.mulPose(Axis.ZP.rotation(at.roll()));
+                    pose.scale(at.scale(), at.scale(), at.scale());
+                    pose.translate(-0.5, 0, -0.5);
+                    Matrix4f matrix = pose.last().pose();
+                    for (Map.Entry<RenderType, VertexBuffer> e : p.meshes.entrySet()) {
+                        RenderType type = e.getKey();
+                        type.setupRenderState();
+                        ShaderInstance shader = RenderSystem.getShader();
+                        if (shader != null) {
+                            if (shader.CHUNK_OFFSET != null) shader.CHUNK_OFFSET.set(0F, 0F, 0F);
+                            e.getValue().bind();
+                            e.getValue().drawWithShader(matrix, projection, shader);
+                            VertexBuffer.unbind();
+                        }
+                        type.clearRenderState();
+                        restore(target, depth);
                     }
-                    type.clearRenderState();
+                    pose.popPose();
                 }
-                pose.popPose();
             }
-            if (anyHands) ClientArms.draw(FRAME, pose, camera);
+            outline(pose, cam, mc);
+        } finally {
+            restore(target, depth);
         }
-        outline(pose, cam, mc);
     }
 
-    /** The world without the piece's own blocks (while it is still in the ground the hands may touch it). */
-    private static Contact.Solid without(Contact.Solid world, it.unimi.dsi.fastutil.longs.LongOpenHashSet blocks) {
-        return (x, y, z) -> blocks.contains(BlockPos.asLong(x, y, z)) ? List.of() : world.boxes(x, y, z);
+    private static void restore(int target, boolean depth) {
+        com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, target);
+        if (depth) RenderSystem.enableDepthTest();
+        else RenderSystem.disableDepthTest();
+        RenderSystem.depthFunc(org.lwjgl.opengl.GL11.GL_LEQUAL);
+    }
+
+    /**
+     * The world with the piece's own blocks (while it is still in the ground) drawn in a little: its
+     * hands may lie on it and press it, but go into it no more than they go into anything.
+     */
+    static Contact.Solid without(Contact.Solid world, it.unimi.dsi.fastutil.longs.LongOpenHashSet blocks) {
+        return (x, y, z) -> blocks.contains(BlockPos.asLong(x, y, z))
+                ? List.of(new AABB(x + UprootHands.PRESS, y + UprootHands.PRESS, z + UprootHands.PRESS,
+                x + 1 - UprootHands.PRESS, y + 1 - UprootHands.PRESS, z + 1 - UprootHands.PRESS))
+                : world.boxes(x, y, z);
     }
 
     // ------------------------------------------------------------------ its hands
@@ -351,7 +433,12 @@ public final class ClientUproot {
     /** What one's own arms would tear up, outlined while it is looked at. */
     private static void outline(PoseStack pose, Vec3 cam, Minecraft mc) {
         if (mc.player == null || !chosen() || PIECES.containsKey(mc.player.getId())) return;
-        if (!(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
+        UprootHands.warm();
+        // looked for as far as the arms reach (as the server looks), not only as far as a hand reaches
+        Vec3 eye = mc.player.getEyePosition(), look = mc.player.getViewVector(1);
+        BlockHitResult hit = mc.level.clip(new net.minecraft.world.level.ClipContext(eye, eye.add(look.scale(128)),
+                net.minecraft.world.level.ClipContext.Block.OUTLINE, net.minecraft.world.level.ClipContext.Fluid.NONE, mc.player));
+        if (hit.getType() != HitResult.Type.BLOCK) return;
         long tick = mc.level.getGameTime();
         BlockPos looked = hit.getBlockPos();
         if (!looked.equals(outlinedAt) || outlinedScope != scope || tick - outlinedTick >= 10) {
@@ -361,20 +448,87 @@ public final class ClientUproot {
             outlinedTick = tick;
         }
         if (outline.isEmpty()) return;
+        float pulse = 0.55F + 0.25F * (float) Math.sin(Util.getMillis() * 0.006);
+        if (outlineEdges == null || outlineFor != outline) {
+            outlineEdges = edges(outline);
+            outlineFor = outline;
+        }
+        // drawn already turned to the eye, each edge cut where it passes behind it (a line with an end behind
+        // the eye is drawn by the game's line shader as a streak right across the screen)
+        Matrix4f view = pose.last().pose();
+        PoseStack flat = new PoseStack();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
         VertexConsumer lines = buffers.getBuffer(RenderType.lines());
-        pose.pushPose();
-        pose.translate(-cam.x, -cam.y, -cam.z);
-        float pulse = 0.55F + 0.25F * (float) Math.sin(Util.getMillis() * 0.006);
-        if (outline.size() <= 900) {
-            for (BlockPos p : outline) LevelRenderer.renderLineBox(pose, lines, new AABB(p).inflate(0.004), 0.62F, 0.25F, 0.95F, pulse);
-        } else {
-            AABB box = new AABB(outline.get(0));
-            for (BlockPos p : outline) box = box.minmax(new AABB(p));
-            LevelRenderer.renderLineBox(pose, lines, box.inflate(0.01), 0.62F, 0.25F, 0.95F, pulse);
+        org.joml.Vector4f a = new org.joml.Vector4f(), b = new org.joml.Vector4f();
+        float[] e = outlineEdges;
+        for (int i = 0; i < e.length; i += 6) {
+            view.transform(a.set((float) (e[i] - cam.x), (float) (e[i + 1] - cam.y), (float) (e[i + 2] - cam.z), 1));
+            view.transform(b.set((float) (e[i + 3] - cam.x), (float) (e[i + 4] - cam.y), (float) (e[i + 5] - cam.z), 1));
+            // in front of the eye is toward -z; keep what is in front of a plane just before it
+            float near = -0.06F;
+            if (a.z > near && b.z > near) continue;
+            if (a.z > near) a.lerp(b, (a.z - near) / (a.z - b.z));
+            else if (b.z > near) b.lerp(a, (b.z - near) / (b.z - a.z));
+            float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (len < 1e-5F) continue;
+            dx /= len;
+            dy /= len;
+            dz /= len;
+            lines.vertex(flat.last().pose(), a.x, a.y, a.z).color(0.62F, 0.25F, 0.95F, pulse).normal(dx, dy, dz).endVertex();
+            lines.vertex(flat.last().pose(), b.x, b.y, b.z).color(0.62F, 0.25F, 0.95F, pulse).normal(dx, dy, dz).endVertex();
         }
-        pose.popPose();
-        buffers.endBatch(RenderType.lines());
+        // (the world's own view was set aside: these are already where the eye sees them)
+        PoseStack global = RenderSystem.getModelViewStack();
+        global.pushPose();
+        global.setIdentity();
+        RenderSystem.applyModelViewMatrix();
+        try {
+            buffers.endBatch(RenderType.lines());
+        } finally {
+            global.popPose();
+            RenderSystem.applyModelViewMatrix();
+        }
+    }
+
+    private static float[] outlineEdges;
+    private static List<BlockPos> outlineFor;
+
+    /**
+     * The edges of what is outlined, in the world: only those on its outside (an edge between two of its
+     * blocks lying side by side, or inside it, is not drawn), each once.
+     */
+    static float[] edges(List<BlockPos> blocks) {
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet in = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        for (BlockPos p : blocks) in.add(p.asLong());
+        it.unimi.dsi.fastutil.floats.FloatArrayList out = new it.unimi.dsi.fastutil.floats.FloatArrayList();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        int[][] axes = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        for (BlockPos p : blocks) {
+            for (int axis = 0; axis < 3; axis++) {
+                int[] d = axes[axis], u = axes[(axis + 1) % 3], v = axes[(axis + 2) % 3];
+                // the four edges of this block along this axis
+                for (int su = 0; su <= 1; su++)
+                    for (int sv = 0; sv <= 1; sv++) {
+                        int x = p.getX() + u[0] * su + v[0] * sv, y = p.getY() + u[1] * su + v[1] * sv, z = p.getZ() + u[2] * su + v[2] * sv;
+                        // the four blocks about this edge: drawn if it is a corner or a crease of the whole (not flat, not inside)
+                        int count = 0;
+                        boolean[] there = new boolean[4];
+                        for (int k = 0; k < 4; k++) {
+                            int du = (k & 1) - 1, dv = (k >> 1) - 1;
+                            BlockPos q = new BlockPos(x + u[0] * du + v[0] * dv, y + u[1] * du + v[1] * dv, z + u[2] * du + v[2] * dv);
+                            there[k] = in.contains(q.asLong());
+                            if (there[k]) count++;
+                        }
+                        boolean flat = count == 2 && (there[0] == there[1] || there[0] == there[2]);
+                        if (count == 4 || flat) continue;
+                        String key = axis + ":" + x + "," + y + "," + z;
+                        if (!seen.add(key)) continue;
+                        out.add(x); out.add(y); out.add(z);
+                        out.add(x + d[0]); out.add(y + d[1]); out.add(z + d[2]);
+                    }
+            }
+        }
+        return out.toFloatArray();
     }
 
     public static void clear() {

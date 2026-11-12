@@ -1777,7 +1777,10 @@ public final class Legion {
         }, SPARE + 1, Legion::kept));
     }
 
-    /** What no arm breaks: what holds things (chests and the like) and the hearts of living trees. */
+    /**
+     * What no arm breaks in passing: what holds things (chests and the like) and the hearts of living
+     * trees. (What cannot be broken is spared in passing too; only what is aimed at on purpose is taken.)
+     */
     static boolean kept(BlockState state) {
         return state.hasBlockEntity() || state.is(ModFlora.ANCESTRAL_HEART.get());
     }

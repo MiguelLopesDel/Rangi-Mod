@@ -1,6 +1,7 @@
 package io.github.miguellopesdel.rangi.arms;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
@@ -102,5 +103,51 @@ class UprootTest {
         var rotated=new net.minecraft.world.phys.Vec3(.5,3,-.5);
         assertEquals(0,a.add(rotated).distanceTo(eye.add(up.scale(10.2))),1e-8);
         assertEquals(0,b.add(rotated).distanceTo(eye.add(down.scale(10.2))),1e-8);
+    }
+
+    @Test
+    void wheeledFartherOrNearerAPieceStaysOnTheAimAndNeverInItsOwner() {
+        Vec3 eye = new Vec3(0, 80, 0), look = new Vec3(0.3, 0.8, 0.52).normalize(), centre = new Vec3(0, 1.5, 0);
+        for (double ahead : new double[]{3, 12, 40, Uproot.FARTHEST}) {
+            Vec3 held = Uproot.heldPosition(eye, look, 3, centre, 0, 0, 0, 1, 0, ahead).add(centre);
+            // its middle on the aim, so far out (give or take its little sway)
+            assertEquals(ahead, held.subtract(eye).dot(look), 0.3);
+            assertTrue(held.subtract(eye).subtract(look.scale(held.subtract(eye).dot(look))).length() < 0.3, "off the aim at " + ahead);
+        }
+        // never nearer than its own size from its owner
+        for (double radius : new double[]{0.9, 4, 20}) assertTrue(Uproot.nearest(radius) > radius * 0.75, "held inside its owner");
+    }
+
+    @Test
+    void anyBlockCanBeTornUpUnbreakableOrNot() {
+        World w = new World();
+        for (var block : new net.minecraft.world.level.block.Block[]{Blocks.BEDROCK, Blocks.COMMAND_BLOCK, Blocks.BARRIER, Blocks.END_PORTAL_FRAME}) {
+            BlockPos at = new BlockPos(5, 70, 5);
+            w.put.put(at, block.defaultBlockState());
+            assertEquals(List.of(at), Uproot.select(w, at, Uproot.Scope.BLOCK, Uproot.MOST), block + " cannot be taken");
+        }
+        // but not nothing, and not a liquid
+        assertTrue(Uproot.select(w, new BlockPos(5, 90, 5), Uproot.Scope.BLOCK, Uproot.MOST).isEmpty(), "air taken");
+        w.put.put(new BlockPos(6, 70, 5), Blocks.WATER.defaultBlockState());
+        assertTrue(Uproot.select(w, new BlockPos(6, 70, 5), Uproot.Scope.BLOCK, Uproot.MOST).isEmpty(), "water taken");
+    }
+
+    @Test
+    void whatCannotBeBrokenGoesOnlyWhenItIsWhatIsAimedAt() {
+        World w = village();
+        // bedrock under the house and beside it, a row of it
+        for (int x = 0; x < 5; x++) w.put.put(new BlockPos(x, 63, 0), Blocks.BEDROCK.defaultBlockState());
+        w.put.put(new BlockPos(2, 66, 1), Blocks.COMMAND_BLOCK.defaultBlockState()); // inside it, against the wall
+        // the house, taken whole, leaves them where they are
+        List<BlockPos> house = Uproot.select(w, new BlockPos(0, 65, 2), Uproot.Scope.STRUCTURE, Uproot.MOST);
+        assertTrue(house.stream().noneMatch(p -> w.getBlockState(p).getDestroySpeed(w, p) < 0), "the house took what cannot be broken with it");
+        // aimed at, the row of bedrock goes, all of it
+        assertEquals(5, Uproot.select(w, new BlockPos(2, 63, 0), Uproot.Scope.SET, Uproot.MOST).size(), "the bedrock aimed at");
+        // and the command block alone
+        assertEquals(List.of(new BlockPos(2, 66, 1)), Uproot.select(w, new BlockPos(2, 66, 1), Uproot.Scope.BLOCK, Uproot.MOST));
+        // a lump of the ground about bedrock aimed at takes it; one about plain ground does not
+        assertTrue(Uproot.select(w, new BlockPos(2, 63, 0), Uproot.Scope.STRUCTURE, Uproot.MOST).contains(new BlockPos(2, 63, 0)));
+        assertTrue(Uproot.select(w, new BlockPos(2, 62, 2), Uproot.Scope.STRUCTURE, Uproot.MOST).stream()
+                .noneMatch(p -> w.getBlockState(p).is(Blocks.BEDROCK)), "a lump of earth took the bedrock by it");
     }
 }

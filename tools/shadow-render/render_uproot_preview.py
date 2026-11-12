@@ -20,16 +20,15 @@ def render(path):
     idx=np.frombuffer(data,dtype='>i4',count=m,offset=8+n*24).reshape(-1,3)
     vertices=v[:,:3];triangles=[(vertices[t],(20,8,32)) for t in idx]
     width=meta['width'];height=meta['height'];bottom=meta['bottom']
-    for a in range(width):
-      for y in range(height):
-       for b in range(width):
-        if width>1 and 0<a<width-1 and 0<b<width-1 and y<height-1:continue
-        low=np.array([a-width*.5,bottom+y,b-width*.5]);color=(134,93,56) if width>1 else (139,112,69)
-        for pair in box(low,low+1):
-         for t in pair:triangles.append((t,color))
+    occupied=meta.get('boxes',[[a-width*.5,bottom+y,b-width*.5,a-width*.5+1,bottom+y+1,b-width*.5+1]
+             for a in range(width) for y in range(height) for b in range(width)])
+    for bounds in occupied:
+      low=np.array(bounds[:3]);high=np.array(bounds[3:]);color=(68,123,58) if meta.get('kind')=='leaves' else (139,112,69)
+      for pair in box(low,high):
+       for t in pair:triangles.append((t,color))
     for pair in box((-20,-.12,-20),(20,0,20)):
       for t in pair:triangles.append((t,(105,129,100)))
-    target=np.array([0,bottom+height*.5+1.4,0]);eye=target+np.array([12,7,18])*(1 if width<2 else 1.3)
+    target=np.array([0,bottom+height*.5+1.4,0]);eye=target+np.array([12,-4 if bottom>0 else 7,18])*(1 if width<2 else 1.3)
     forward=target-eye;forward/=np.linalg.norm(forward);right=np.cross(forward,[0,1,0]);right/=np.linalg.norm(right);up=np.cross(right,forward)
     image=np.full((H,W,3),(183,203,224),dtype=np.uint8);depth=np.full((H,W),np.inf);light=np.array([-.4,.85,.3]);light/=np.linalg.norm(light)
     f=H/(2*np.tan(np.deg2rad(43)/2))
@@ -50,6 +49,6 @@ def render(path):
       shade=.6+.4*abs(normal@light);rgb=np.clip(np.array(color)*shade,0,255).astype(np.uint8)
       if color==(20,8,32):rgb=np.clip(np.array(color)+np.array([18,5,30])*(1-abs(normal@forward))**4,0,255).astype(np.uint8)
       region=image[lo[1]:hi[1]+1,lo[0]:hi[0]+1];region[mask]=rgb;local[mask]=zz[mask]
-    out=Image.fromarray(image);draw=ImageDraw.Draw(out);draw.text((20,20),path.stem+' — production geometry / software depth preview',fill=(25,25,35));out.save(path.with_suffix('.png'));print(path.with_suffix('.png'),flush=True)
+    out=Image.fromarray(image);draw=ImageDraw.Draw(out);draw.text((20,20),path.stem+' - production geometry / software depth preview',fill=(25,25,35));out.save(path.with_suffix('.png'));print(path.with_suffix('.png'),flush=True)
 
 for path in sorted(args.directory.glob('*.mesh')):render(path)

@@ -13,10 +13,23 @@ import java.util.*;
 public final class UprootPreview {
     public static void main(String[] args)throws Exception {
         Path output=Path.of(args[0]);Files.createDirectories(output);
-        for(String kind:List.of("block","trunk","house"))for(boolean raised:new boolean[]{false,true}) {
-            int width=kind.equals("house")?7:1,height=kind.equals("house")?5:kind.equals("trunk")?6:1;
+        for(String kind:List.of("block","trunk","house","leaves","frame","slab","stairs","beam"))for(boolean raised:new boolean[]{false,true}) {
+            int width=Set.of("house","leaves","frame").contains(kind)?7:1,height=kind.equals("house")?5:kind.equals("leaves")?4:kind.equals("trunk")?6:1;
+            List<AABB> occupied=new ArrayList<>();
+            if(kind.equals("slab"))occupied.add(new AABB(-.5,0,-.5,.5,.5,.5));
+            else if(kind.equals("stairs")){occupied.add(new AABB(-.5,0,-.5,.5,.5,.5));occupied.add(new AABB(0,.5,-.5,.5,1,.5));}
+            else if(kind.equals("beam"))for(int z=-5;z<=5;z++)occupied.add(new AABB(-.5,0,z-.5,.5,1,z+.5));
+            else for(int x=-width/2;x<=width/2;x++)for(int z=-width/2;z<=width/2;z++)for(int y=0;y<height;y++) {
+                if(kind.equals("house")&&Math.abs(x)<3&&Math.abs(z)<3&&y<height-1)continue;
+                if(kind.equals("frame")&&Math.abs(x)<3&&Math.abs(z)<3)continue;
+                if(kind.equals("leaves")&&(Math.abs(x)+Math.abs(z)+y>6||x==0&&z==0&&y==0))continue;
+                occupied.add(new AABB(x-.5,y,z-.5,x+.5,y+1,z+.5));
+            }
             var piece=new ClientUproot.Piece();piece.minX=piece.minZ=-(width/2);piece.maxX=piece.maxZ=width/2;piece.maxY=height-1;
             piece.tornAt=raised?0:-1;
+            piece.geometry=new io.github.miguellopesdel.rangi.arms.grip.GraspGeometry(occupied);
+            var prepared=io.github.miguellopesdel.rangi.arms.grip.GraspPlanner.prepare(piece.geometry);
+            piece.grasp=prepared.holding();piece.extraction=prepared.extraction();piece.extractionOptions=prepared.extractionOptions();
             var pose=new ClientUproot.Pose(new Vec3(0,raised?6:0,0),0,0,0,1);
             Contact.Solid floor=(x,y,z)->y<0?List.of(new AABB(x,y,z,x+1,y+1,z+1)):List.of();
             var frame=new ClientArms.Frame();
@@ -38,12 +51,12 @@ public final class UprootPreview {
                 double[] p=tube.coordinates;double r=tube.radius[i];floorGap=Math.min(floorGap,p[i*3+1]-r);
                 if(!raised)continue;
                 double x=p[i*3],y=p[i*3+1],z=p[i*3+2];
-                double dx=Math.max(object.minX-x,x-object.maxX),dy=Math.max(object.minY-y,y-object.maxY),dz=Math.max(object.minZ-z,z-object.maxZ);
-                double distance=dx<=0&&dy<=0&&dz<=0?Math.max(dx,Math.max(dy,dz)):Math.sqrt(Math.pow(Math.max(0,dx),2)+Math.pow(Math.max(0,dy),2)+Math.pow(Math.max(0,dz),2));
-                pieceGap=Math.min(pieceGap,distance-r);
+                pieceGap=Math.min(pieceGap,piece.geometry.gap(x,y-(raised?6:0),z,r));
             }
             String meta=String.format(Locale.ROOT,"{\"width\":%d,\"height\":%d,\"bottom\":%d,\"palms\":%d,\"floorGap\":%.6f,\"pieceGap\":%s}",width,height,raised?6:0,frame.palms.size(),floorGap,Double.isFinite(pieceGap)?String.format(Locale.ROOT,"%.6f",pieceGap):"null");
-            Files.writeString(output.resolve(name+".json"),meta);System.out.println(name+" "+meta);
+            StringBuilder parts=new StringBuilder("[");for(var box:occupied){if(parts.length()>1)parts.append(',');parts.append(String.format(Locale.ROOT,"[%.6f,%.6f,%.6f,%.6f,%.6f,%.6f]",box.minX,box.minY+(raised?6:0),box.minZ,box.maxX,box.maxY+(raised?6:0),box.maxZ));}parts.append(']');
+            meta=meta.substring(0,meta.length()-1)+",\"kind\":\""+kind+"\",\"boxes\":"+parts+",\"supported\":"+piece.grasp.supported()+",\"initialHands\":"+piece.extraction.size()+"}";
+            Files.writeString(output.resolve(name+".json"),meta);System.out.println(name+" palms="+frame.palms.size()+" supported="+piece.grasp.supported()+" initial="+piece.extractionOptions.size()+" floorGap="+floorGap+" pieceGap="+pieceGap);
         }
     }
 }

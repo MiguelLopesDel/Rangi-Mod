@@ -141,7 +141,7 @@ public final class ArmDestruction {
                     if (!shape.contains(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 0.5)
                             || !level.getWorldBorder().isWithinBounds(pos)) continue;
                     var state = batch.state(pos);
-                    if (state.isAir() || !state.getFluidState().isEmpty() || state.getDestroySpeed(level, pos) < 0
+                    if (state.isAir() || !state.getFluidState().isEmpty() || state.getDestroySpeed(level, pos) < 0 // (only ever broken on purpose)
                             || !LimboProtection.allowed(level, pos, player) || !level.mayInteract(player, pos)
                             || player.blockActionRestricted(level, pos, player.gameMode.getGameModeForPlayer())) continue;
                     var event = new BlockEvent.BreakEvent(level, pos.immutable(), state, player);

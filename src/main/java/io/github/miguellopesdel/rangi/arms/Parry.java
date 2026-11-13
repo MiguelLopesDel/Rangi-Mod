@@ -119,6 +119,14 @@ public final class Parry {
 
     // ------------------------------------------------------------------ seeing blows coming
 
+    /**
+     * Whether the arms watch over their owner for blows: whenever they have the arms, whatever they have in
+     * hand just now (parrying is a passive, kept up while another technique, or another power, is in use).
+     */
+    static boolean watching(ServerPlayer player) {
+        return player.isAlive() && !player.isSpectator() && io.github.miguellopesdel.rangi.ability.RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS);
+    }
+
     /** Whether a blow of so much would kill them outright. */
     static boolean deadly(ServerPlayer player, double damage) {
         return damage >= player.getHealth() + player.getAbsorptionAmount();
@@ -150,7 +158,7 @@ public final class Parry {
     public static void tick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
         List<Guard> guards = GUARDS.get(player.getUUID());
-        if (!Ward.watching(player)) {
+        if (!watching(player)) {
             if (guards != null) {
                 GUARDS.remove(player.getUUID());
                 RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), LegionPacket.gone(key(player.getId())));
@@ -351,8 +359,12 @@ public final class Parry {
             return;
         }
         // no hand there: one comes out of the air as the blow lands, between them and it, and takes it
-        if (!Ward.watching(player) || !(on(player) || deadly(player, event.getAmount()))) return;
-        if (guards.size() >= HANDS) return;
+        if (!watching(player) || !(on(player) || deadly(player, event.getAmount()))) return;
+        if (guards.size() >= HANDS) {
+            io.github.miguellopesdel.rangi.Rangi.LOGGER.debug("Parry: a blow from {} got through, every hand already out ({})",
+                    event.getSource().getEntity(), guards.size());
+            return;
+        }
         Entity threat = direct != null ? direct : cause;
         Guard g = new Guard(threat.getId(), direct instanceof Projectile, root(player, guards.size()),
                 size(cause instanceof LivingEntity && direct == cause ? cause : threat));

@@ -868,6 +868,10 @@ public final class ClientUproot {
             ClientExcavate.outline(pose, cam, mc);
             return;
         }
+        if (mc.player != null && ClientBuild.chosen()) {
+            ClientBuild.outline(pose, cam, mc);
+            return;
+        }
         if (mc.player == null || !chosen() || PIECES.containsKey(mc.player.getId())) return;
         UprootHands.warm();
         // looked for as far as the arms reach (as the server looks), not only as far as a hand reaches

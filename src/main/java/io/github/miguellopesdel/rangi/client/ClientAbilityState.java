@@ -97,6 +97,12 @@ public final class ClientAbilityState {
         return 0;
     }
 
+    /** Whether this ability is among those held. */
+    public static boolean has(RangiAbility ability) {
+        for (RangiAbility a : available) if (a == ability) return true;
+        return false;
+    }
+
     public static boolean hasPower() {
         return power;
     }

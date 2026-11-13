@@ -32,6 +32,12 @@ public record SelectVariantPacket(int ability, int variant) {
             return;
         }
         int target = ability == -1 ? RangiPowers.selected(player).ordinal() : ability;
+        // building: in what shape (800 on)
+        if (target == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal() && variant >= 800) {
+            if (RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS))
+                io.github.miguellopesdel.rangi.arms.Build.choose(player, variant - 800);
+            return;
+        }
         // the arms' postures, whatever is chosen (700 on)
         if (target == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal() && variant >= POSTURES) {
             if (RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS)) {
@@ -40,6 +46,9 @@ public record SelectVariantPacket(int ability, int variant) {
                     case 1 -> io.github.miguellopesdel.rangi.arms.Parry.toggle(player);
                     case 2 -> io.github.miguellopesdel.rangi.arms.Lift.toggle(player);
                     case 3 -> io.github.miguellopesdel.rangi.arms.Postures.toggle(player, io.github.miguellopesdel.rangi.arms.Postures.SHIELD);
+                    case 4 -> io.github.miguellopesdel.rangi.arms.Postures.toggle(player, io.github.miguellopesdel.rangi.arms.Postures.MAGNET);
+                    case 5 -> io.github.miguellopesdel.rangi.arms.Postures.toggle(player, io.github.miguellopesdel.rangi.arms.Postures.PLATFORM);
+                    case 10, 11, 12 -> io.github.miguellopesdel.rangi.arms.Gestures.play(player, variant - POSTURES - 10);
                     default -> { }
                 }
             }

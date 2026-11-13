@@ -257,6 +257,11 @@ public final class RangiClient {
                     ClientExcavate.cycle(mc);
                     continue;
                 }
+                // building: in what shape
+                if (mc.screen == null && ClientBuild.chosen()) {
+                    ClientBuild.cycle(mc);
+                    continue;
+                }
                 // tearing up the world: how much is taken (holding a piece, R turns it instead, on the server)
                 if (mc.screen == null && ClientUproot.chosen() && !ClientUproot.ownHolding()) {
                     ClientUproot.cycleScope();

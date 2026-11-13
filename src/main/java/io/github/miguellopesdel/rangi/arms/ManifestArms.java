@@ -24,7 +24,12 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class ManifestArms {
     /** The techniques; the fifth (number 4) is the hand (Grasp), that seizes one creature; the sixth (5), being borne up (Lift). */
-    public static final int MODES = 12;
+    public static final int MODES = 16;
+    /**
+     * The thirteenth to sixteenth: hands out of the ground holding creatures by the feet; a hand laying blocks;
+     * a hand picking what is ripe; a hand fetching what is looked at, however far.
+     */
+    public static final int ROOTS = 12, BUILD = 13, HARVEST = 14, FETCH = 15;
     /** The ninth (8): parrying (Parry), turned on and off rather than swung. */
     public static final int PARRY = 8;
     /** The ninth and tenth: the arms keeping their owner's back; all of them beating one creature down. */
@@ -66,6 +71,22 @@ public final class ManifestArms {
         }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == BEATDOWN) {
             Legion.beatDown(player);
+            return;
+        }
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == ROOTS) {
+            Roots.use(player);
+            return;
+        }
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == BUILD) {
+            Build.use(player);
+            return;
+        }
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == HARVEST) {
+            Harvest.use(player);
+            return;
+        }
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == FETCH) {
+            Fetch.use(player);
             return;
         }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == EXCAVATE) {

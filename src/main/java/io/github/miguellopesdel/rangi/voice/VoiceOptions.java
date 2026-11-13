@@ -79,6 +79,10 @@ public final class VoiceOptions {
                 if (a == RangiAbility.ARMS && m == 9) modes.addAll(List.of("retaguarda", "proteger as costas", "guardar as costas"));
                 if (a == RangiAbility.ARMS && m == 10) modes.addAll(List.of("espancamento", "espancar", "todos batem"));
                 if (a == RangiAbility.ARMS && m == 11) modes.addAll(List.of("escavar", "cavar", "minerar", "quebrar blocos"));
+                if (a == RangiAbility.ARMS && m == 12) modes.addAll(List.of("enraizar", "prender os pes", "segurar pelos pes"));
+                if (a == RangiAbility.ARMS && m == 13) modes.addAll(List.of("construir", "construcao", "colocar blocos"));
+                if (a == RangiAbility.ARMS && m == 14) modes.addAll(List.of("colheita", "colher", "colher plantacao"));
+                if (a == RangiAbility.ARMS && m == 15) modes.addAll(List.of("buscar", "pegar de longe", "trazer"));
                 out.add(new VoiceInterpreter.Option(ABILITY, a.ordinal(), m, variant, modes));
             }
         }

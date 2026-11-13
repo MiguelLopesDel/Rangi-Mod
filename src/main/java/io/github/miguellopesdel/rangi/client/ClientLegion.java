@@ -193,13 +193,17 @@ public final class ClientLegion {
                 // a parrying hand is as big as the blow it takes (told where a held thing would be)
                 boolean parrying = e.getKey() <= -2_000_000 && e.getKey() > -3_000_000
                         // (and the hand that breaks a fall, under one's feet, as big as it is told)
-                        || e.getKey() <= -6_000_000 && e.getKey() > -7_000_000;
+                        || e.getKey() <= -6_000_000 && e.getKey() > -7_000_000
+                        // (and the hands out of the ground, each as big as the feet it holds)
+                        || e.getKey() <= -30_000_000 && e.getKey() > -40_000_000
+                        // (and the platform under one's feet)
+                        || e.getKey() <= -50_000_000 && e.getKey() > -60_000_000;
                 // (and a hand come to play with what the single hand holds, as big as it is told)
                 boolean single = ClientArms.graspKey(e.getKey());
                 sized = parrying ? b.arms()[i * S + 7] / 0.3 : single && b.arms()[i * S + 7] > 0 ? b.arms()[i * S + 7] / 0.3 : Double.NaN;
                 try {
                     arm(frame, root, tip, grip, grow, clock, i, cam, captive, shell,
-                            e.getKey() < 0 && e.getKey() > -2_500_000 || e.getKey() <= -7_000_000 ? solid() : null);
+                            e.getKey() < 0 && e.getKey() > -2_500_000 || e.getKey() <= -7_000_000 && e.getKey() > -30_000_000 ? solid() : null);
                 } finally {
                     sized = Double.NaN;
                 }

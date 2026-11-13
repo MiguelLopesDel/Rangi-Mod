@@ -264,6 +264,7 @@ public final class ClientPath {
         }
         Vec3 moved = p.position().subtract(before);
         p.setDeltaMovement(Vec3.ZERO);
+        ClientDomeStill.mine(p);
         p.fallDistance = 0.0F;
         p.setOnGround(grounded || p.onGround());
 

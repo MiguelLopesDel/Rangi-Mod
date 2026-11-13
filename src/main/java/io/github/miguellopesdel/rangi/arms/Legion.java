@@ -992,6 +992,11 @@ public final class Legion {
         for (Iterator<Fight> it = host.fights.values().iterator(); it.hasNext(); ) {
             Fight f = it.next();
             Entity foe = level.getEntity(f.target);
+            if (foe == null) { // (gone from the world: dead, unloaded, or away elsewhere)
+                end(f);
+                it.remove();
+                continue;
+            }
             boolean ours = taken(host, foe);
             // (what is fought is chased however it flees, as far as CHASE; keeping their owner's back, nothing is chased
             // off out of reach of it)

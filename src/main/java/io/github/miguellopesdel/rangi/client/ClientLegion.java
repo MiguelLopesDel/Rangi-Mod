@@ -81,6 +81,18 @@ public final class ClientLegion {
         return s == null || s.last == null ? 0 : s.last.behavior();
     }
 
+    /** Whether one's own legion stands as a shut dome about one now (some of its arms wound into the seal). */
+    public static boolean ownShut() {
+        sync();
+        var mc = Minecraft.getInstance();
+        State s = mc.player == null ? null : HOSTS.get(mc.player.getId());
+        if (s == null || s.last == null || !s.last.present()) return false;
+        float[] data = s.last.arms();
+        for (int i = 0; i * S + 6 < data.length && i < data.length / S; i++)
+            if ((int) data[i * S + 6] == Legion.Grip.SEAL.ordinal()) return true;
+        return false;
+    }
+
     public static void accept(LegionPacket packet) {
         sync();
         ClientGrasp.accept(packet);

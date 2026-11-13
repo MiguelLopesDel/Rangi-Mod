@@ -164,6 +164,7 @@ public final class ClientFlight {
             velocity = look.scale(speed); // always where you aim
             virtual = virtual.add(velocity);
             player.setDeltaMovement(Vec3.ZERO);
+            ClientDomeStill.mine(player);
             player.fallDistance = 0.0F;
             if (speed < HYPER) {
                 leaveTransit();
@@ -189,6 +190,7 @@ public final class ClientFlight {
             enterTransit(player);
         }
         player.setDeltaMovement(velocity);
+        ClientDomeStill.mine(player);
         player.move(MoverType.SELF, velocity);
         player.fallDistance = 0.0F;
     }

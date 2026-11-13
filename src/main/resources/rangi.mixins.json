@@ -25,7 +25,8 @@
     "BodyLockEffectsMixin",
     "KeepFlightMixin",
     "MinecraftServerAccessor",
-    "BeyondSeedMixin"
+    "BeyondSeedMixin",
+    "CombatTrackerMixin"
   ],
   "client": [
     "FlightIntentMixin",

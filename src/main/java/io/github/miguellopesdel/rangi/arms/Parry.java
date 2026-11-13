@@ -342,20 +342,24 @@ public final class Parry {
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void attacked(LivingAttackEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || event.isCanceled()) return;
+        if (blocks(player, event.getSource(), event.getAmount())) event.setCanceled(true);
+    }
+
+    /** Whether a hand takes this blow (one standing in its way, or one come out of the air for it); it does if so. */
+    static boolean blocks(ServerPlayer player, net.minecraft.world.damagesource.DamageSource source, float amount) {
         List<Guard> guards = GUARDS.getOrDefault(player.getUUID(), List.of());
-        Entity direct = event.getSource().getDirectEntity(), cause = event.getSource().getEntity();
+        Entity direct = source.getDirectEntity(), cause = source.getEntity();
         Vec3 centre = player.position().add(0, player.getBbHeight() * 0.5, 0);
         Vec3 from = direct != null ? direct.position() : cause != null ? cause.position() : null;
-        if (from == null) return;
+        if (from == null) return false;
         Vec3 way = from.subtract(centre).normalize();
-        boolean blast = event.getSource().is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION);
+        boolean blast = source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION);
         for (Guard g : guards) {
             if (!g.ready() && g.linger < 0) continue;
             boolean that = direct != null && g.threat == direct.getId() || cause != null && g.threat == cause.getId();
             // (a blast is wide: a hand anywhere on its side takes it)
             boolean between = g.tip.subtract(centre).normalize().dot(way) > (blast ? 0.3 : 0.7);
             if (!that && !between) continue;
-            event.setCanceled(true);
             struck(player.serverLevel(), g);
             if (cause instanceof LivingEntity striker && direct == cause) {
                 // thrown back off the palm
@@ -363,14 +367,14 @@ public final class Parry {
                 striker.hurtMarked = true;
             }
             if (direct instanceof Projectile p && !(direct == cause)) take(player.serverLevel(), player, g, p);
-            return;
+            return true;
         }
         // no hand there: one comes out of the air as the blow lands, between them and it, and takes it
-        if (!watching(player) || !(on(player) || deadly(player, event.getAmount()))) return;
+        if (!watching(player) || !(on(player) || deadly(player, amount))) return false;
         if (guards.size() >= HANDS) {
             io.github.miguellopesdel.rangi.Rangi.LOGGER.debug("Parry: a blow from {} got through, every hand already out ({})",
-                    event.getSource().getEntity(), guards.size());
-            return;
+                    source.getEntity(), guards.size());
+            return false;
         }
         Entity threat = direct != null ? direct : cause;
         Guard g = new Guard(threat.getId(), direct instanceof Projectile, root(player, guards.size()),
@@ -382,13 +386,13 @@ public final class Parry {
         // (caught at the last instant: still coming in, it meets the blow on the way)
         g.tip = spot.add(g.root.subtract(spot).normalize().scale(Math.min(0.8, g.root.distanceTo(spot))));
         GUARDS.computeIfAbsent(player.getUUID(), k -> new ArrayList<>()).add(g);
-        event.setCanceled(true);
         struck(player.serverLevel(), g);
         if (cause instanceof LivingEntity striker && direct == cause) {
             striker.knockback(0.9, -way.x, -way.z);
             striker.hurtMarked = true;
         }
         if (direct instanceof Projectile p && direct != cause) take(player.serverLevel(), player, g, p);
+        return true;
     }
 
     /** The hands as clients draw them: each out of the air to where it is, palm open toward the blow. */
@@ -419,5 +423,6 @@ public final class Parry {
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         GUARDS.remove(event.getEntity().getUUID());
+        if (event.getEntity() instanceof ServerPlayer p) LastBlow.forget(p);
     }
 }

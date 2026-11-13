@@ -60,6 +60,10 @@ public final class HeartGuard {
         }
         // Only a real loss: clamping down to a lowered max health is not damage.
         float amount = Math.min(player.getHealth(), player.getMaxHealth()) - health;
+        // (the arms first: shut about them, or a hand in the way of the blow it came with)
+        if ((amount > 0.0F || !Float.isFinite(health)) && io.github.miguellopesdel.rangi.arms.LastBlow.keptOff(player, Float.isFinite(amount) ? amount : Float.MAX_VALUE)) {
+            return true;
+        }
         if (amount > 0.0F && io.github.miguellopesdel.rangi.law.LawEvents.healsInstead(player, amount)) {
             return true; // a Domain of Laws turns the loss into healing
         }

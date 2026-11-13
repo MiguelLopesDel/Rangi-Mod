@@ -3,6 +3,7 @@ package io.github.miguellopesdel.rangi.arms;
 import io.github.miguellopesdel.rangi.Rangi;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -13,17 +14,13 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Whatever the arms hold stays where they put it. Most creatures do, held: their own steering is stopped.
- * Some will not (great flying things that work out where they are themselves each tick, whatever moved
- * them): held and found away from where the hands put them, they are told apart, and, for as long as they are
- * held, do nothing of themselves at all (not a move, not a blow) until let go.
+ * Whatever the arms hold stays where they put it, and still lives: it ticks as ever (it may strike, shoot,
+ * cry out, be dazed), but goes nowhere. Its own steering is stopped before its tick; and whatever moved it all
+ * the same during its tick (great flying things that work out where they are themselves) is undone right after
+ * that tick, before anyone is told where it is (see the level's entity tick, hooked for this).
  */
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class Restless {
-    /** How far from where it was put a held thing may be found before it is taken for one that moves itself. */
-    private static final double DRIFT = 0.3;
-    /** Things found moving themselves while held, and the last tick each was held. */
-    private static final Map<Entity, Long> HELD = new WeakHashMap<>();
     /** Where each held thing was last put, and when. */
     private static final Map<Entity, Vec3> PUT = new WeakHashMap<>();
     private static final Map<Entity, Long> PUT_AT = new WeakHashMap<>();
@@ -31,41 +28,44 @@ public final class Restless {
     private Restless() {
     }
 
-    /**
-     * A held thing about to be put at a place: if it was put somewhere last tick and has gone from there of
-     * itself since, it is one that moves itself, and is kept from it while held.
-     */
+    /** A held thing put at a place this tick (it is kept there through its next tick). */
     static void put(Entity e, Vec3 at) {
-        // (a player held is never stopped from ticking: their own client moves them, and their life goes on)
+        // (a player held is never kept so: their own client moves them)
         if (e instanceof net.minecraft.world.entity.player.Player) return;
-        long now = e.level().getGameTime();
-        Vec3 last = PUT.get(e);
-        Long lastAt = PUT_AT.get(e);
-        if (last != null && lastAt != null && now - lastAt <= 1 && e.position().distanceTo(last) > DRIFT) HELD.put(e, now);
-        else if (HELD.containsKey(e)) HELD.put(e, now);
         PUT.put(e, at);
-        PUT_AT.put(e, now);
+        PUT_AT.put(e, e.level().getGameTime());
     }
 
-    /** Held now, and one of those that move themselves: its own tick does not run (while it lives). */
+    /** Where a thing is held now, if it is (put this tick or the last). */
+    private static Vec3 held(Entity e) {
+        if (PUT.isEmpty()) return null;
+        Long at = PUT_AT.get(e);
+        if (at == null) return null;
+        long ago = e.level().getGameTime() - at;
+        if (ago > 1 || ago < 0) {
+            PUT.remove(e);
+            PUT_AT.remove(e);
+            return null;
+        }
+        return PUT.get(e);
+    }
+
+    /** Held, it steers nowhere of itself: whatever way it would go is stopped before its tick. */
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void tick(LivingEvent.LivingTickEvent event) {
-        if (HELD.isEmpty()) return;
         LivingEntity e = event.getEntity();
+        if (e.level().isClientSide || held(e) == null) return;
+        e.setDeltaMovement(Vec3.ZERO);
+        if (e instanceof Mob mob) mob.getNavigation().stop();
+    }
+
+    /** Right after a thing's own tick (whatever it did): held, it is back where it was put. */
+    public static void after(Entity e) {
         if (e.level().isClientSide) return;
-        Long at = HELD.get(e);
-        if (at == null) return;
-        // (let go of a while ago: itself again)
-        if (e.level().getGameTime() - at > 2) {
-            HELD.remove(e);
-            return;
-        }
-        if (e.isAlive() && e.getHealth() > 0) {
-            e.setDeltaMovement(Vec3.ZERO);
-            // (what its own tick would count down still does: it can be struck again, as anything held can)
-            if (e.invulnerableTime > 0) e.invulnerableTime--;
-            if (e.hurtTime > 0) e.hurtTime--;
-            event.setCanceled(true);
-        }
+        Vec3 at = held(e);
+        if (at == null || e.position().distanceToSqr(at) < 1.0E-6) return;
+        e.setPos(at.x, at.y, at.z);
+        e.setDeltaMovement(Vec3.ZERO);
+        e.fallDistance = 0;
     }
 }

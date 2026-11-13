@@ -26,7 +26,8 @@
     "KeepFlightMixin",
     "MinecraftServerAccessor",
     "BeyondSeedMixin",
-    "CombatTrackerMixin"
+    "CombatTrackerMixin",
+    "HeldStillMixin"
   ],
   "client": [
     "FlightIntentMixin",

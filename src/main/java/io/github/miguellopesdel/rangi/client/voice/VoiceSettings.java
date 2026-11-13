@@ -12,9 +12,12 @@ public final class VoiceSettings {
     public boolean autoStartService = true;
     public String serviceDirectory = "";
     public boolean allowExecution = false;
-    public String engine = "vosk";
-    public String model = "small";
+    /** Both recognizers together (see ClientVoice), the open one a large fast model: the most right, the fewest wrong. */
+    public String engine = "hybrid";
+    public String model = "turbo";
     public String device = "auto";
+    /** How the commands' names are suggested to Whisper: "none", a short "prompt", or "hotwords" (too many make it hear commands not said). */
+    public String hints = "none";
     public String endpoint = "http://127.0.0.1:17863/transcribe";
     public String microphone = "";
     public double silenceRms = 0.008;
@@ -29,6 +32,7 @@ public final class VoiceSettings {
                     if (!Set.of("vosk", "whisper", "hybrid").contains(s.engine == null ? "" : s.engine)) s.engine = "vosk";
                     if (!Set.of("tiny", "base", "small", "medium", "large-v3", "turbo").contains(s.model == null ? "" : s.model)) s.model = "small";
                     if (!Set.of("auto", "cpu", "cuda").contains(s.device == null ? "" : s.device)) s.device = "auto";
+                    if (!Set.of("none", "prompt", "hotwords").contains(s.hints == null ? "" : s.hints)) s.hints = "none";
                     if (!Double.isFinite(s.silenceRms)) s.silenceRms = 0.008;
                     s.aliases.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null || e.getKey().length() > 256 || e.getValue().length() > 256);
                     return s;

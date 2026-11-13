@@ -68,7 +68,7 @@ public final class VoiceService {
 
     public static synchronized void start(VoiceSettings settings) {
         if (!settings.enabled || !settings.autoStartService) { state = "rangi.voice.service_disabled"; return; }
-        String key = settings.endpoint + "|" + settings.engine + "|" + settings.model + "|" + settings.device;
+        String key = settings.endpoint + "|" + settings.engine + "|" + settings.model + "|" + settings.device + "|" + settings.hints;
         if (owned != null && owned.isAlive()) { if (active.equals(key)) { state = "rangi.voice.service_ready"; return; } stop(); }
         state = "rangi.voice.service_starting";
         try {
@@ -84,7 +84,7 @@ public final class VoiceService {
             Path log = Path.of("logs", "rangi-voice-service.log").toAbsolutePath();
             Files.createDirectories(log.getParent());
             ProcessBuilder builder = new ProcessBuilder(python.toString(), directory.resolve("service.py").toString(), "--port", Integer.toString(port),
-                            "--engine", settings.engine, "--model", settings.model, "--device", settings.device)
+                            "--engine", settings.engine, "--model", settings.model, "--device", settings.device, "--hints", settings.hints)
                     .directory(directory.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()));
             addGpuLibraries(builder, directory.resolve(".runtime/venv/lib"));
             owned = builder.start();

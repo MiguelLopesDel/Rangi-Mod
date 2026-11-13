@@ -34,7 +34,7 @@ public final class VoiceInterpreter {
     }
     public static Result resolve(String transcript, List<Option> options, boolean allowExecution) {
         if (transcript == null || transcript.length() > 256) return new Result(null, "rangi.voice.unknown");
-        String text = normalize(transcript);
+        String text = correct(normalize(transcript), options);
         if (text.isEmpty()) return new Result(null, "rangi.voice.silence");
         if (contains(text, "cancelar") || contains(text, "cancela"))
             return new Result(new Intent(new Option(Kind.CANCEL, -1, 0, "", List.of()), false), null);
@@ -105,12 +105,112 @@ public final class VoiceInterpreter {
                 (o.value < 0 || o.value == parentMode(chosen.kind))) consumed.addAll(o.aliases);
         consumed.sort(Comparator.comparingInt(String::length).reversed());
         for (String alias : consumed) remaining = remaining.replace(" " + alias + " ", " ");
-        Set<String> fillers = Set.of("quero", "queria", "eu", "usar", "usa", "use", "usando", "selecionar", "selecione", "seleciona",
-                "modo", "forma", "variante", "transformacao", "poder", "habilidade", "ativar", "ative", "ativa", "preparar", "prepare",
-                "trocar", "troca", "troque", "mudar", "muda", "mude", "agora", "executar", "execute", "favor", "comando");
-        for (String word : remaining.trim().split("\\s+")) if (!word.isEmpty() && !fillers.contains(word))
+        for (String word : remaining.trim().split("\\s+")) if (!word.isEmpty() && !FILLERS.contains(word))
             return new Result(null, "rangi.voice.unknown");
         return new Result(new Intent(chosen, execute), null);
     }
+    // ------------------------------------------------------------------ heard a little wrong
+
+    /** Words that may be said about a command without being part of it. */
+    private static final Set<String> FILLERS = Set.of("quero", "queria", "eu", "usar", "usa", "use", "usando", "selecionar", "selecione", "seleciona",
+            "modo", "forma", "variante", "transformacao", "poder", "habilidade", "ativar", "ative", "ativa", "preparar", "prepare",
+            "trocar", "troca", "troque", "mudar", "muda", "mude", "agora", "executar", "execute", "favor", "comando",
+            "pra", "pro", "ok", "vai", "bora", "vamos", "entao", "ai", "la");
+
+    /** Words never corrected to, nor from: refusals and conditions must be heard as they were said. */
+    private static final Set<String> GUARDED = Set.of("nao", "nunca", "nem", "sem", "depois", "talvez", "se", "quando", "como", "cancelar", "cancela");
+    /** Words of the commands themselves, besides the options' names (corrected to, as those are). */
+    private static final List<String> COMMON = List.of("usar", "modo", "agora", "executar", "selecionar", "ativar", "trocar", "mudar",
+            "quero", "habilidade", "poder", "comando", "legiao", "bracos", "sombras", "blocos", "estrutura", "criatura", "ajuda");
+
+    /**
+     * Each word heard that is not one of the words the commands are made of, and sounds near enough to just
+     * one of them (as Portuguese is spoken: s, ss, c, z alike; ch and x; a verb's final r dropped; and so on),
+     * taken for that one: a recognizer mishearing a letter or two ("arranca" for "arrancar", "garimpa" for
+     * "garimpar") no longer loses the command. Words too short to tell apart, refusals and conditions are
+     * never changed, and nothing is changed into them.
+     */
+    static String correct(String text, List<Option> options) {
+        if (text.isEmpty()) return text;
+        Set<String> vocabulary = new HashSet<>(COMMON);
+        vocabulary.addAll(FILLERS);
+        for (Option o : options) for (String alias : o.aliases) vocabulary.addAll(Arrays.asList(alias.split(" ")));
+        vocabulary.removeIf(w -> w.length() < 3 || GUARDED.contains(w));
+        StringBuilder out = new StringBuilder();
+        for (String word : text.split(" ")) {
+            String chosen = word;
+            if (word.length() >= 4 && !GUARDED.contains(word) && !vocabulary.contains(word)) {
+                String sound = sound(word), best = null;
+                double first = 0, second = 0;
+                for (String known : vocabulary) {
+                    double sim = similarity(sound, sound(known));
+                    if (sim > first) {
+                        second = first;
+                        first = sim;
+                        best = known;
+                    } else if (sim > second) second = sim;
+                }
+                if (best != null && first >= 0.75 && first - second >= 0.08) chosen = best;
+            }
+            if (out.length() > 0) out.append(' ');
+            out.append(chosen);
+        }
+        return out.toString();
+    }
+
+    /**
+     * How near two transcripts of the same speech must sound to be taken as the same words: the command-only
+     * recognizer's reading is believed only where the open one heard about the same (measured on a corpus of
+     * spoken commands: above this, its readings are mostly right; below it, mostly a command forced onto
+     * something else).
+     */
+    public static final double ALIKE = 0.6;
+
+    /** How alike two transcripts sound (1 the same), as whole utterances. */
+    public static double soundsAlike(String a, String b) {
+        String x = sound(String.join("", normalize(a).split(" "))), y = sound(String.join("", normalize(b).split(" ")));
+        if (x.isEmpty() || y.isEmpty()) return 0;
+        return similarity(x, y);
+    }
+
+    /** A word as it sounds, roughly, in Brazilian Portuguese (of a word already lower case and without accents). */
+    static String sound(String w) {
+        w = w.replace("ch", "x").replace("lh", "l").replace("nh", "n").replace("rr", "r").replace("ss", "s")
+                .replace("qu", "k").replace("gu", "g").replace("sc", "s");
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < w.length(); i++) {
+            char c = w.charAt(i), next = i + 1 < w.length() ? w.charAt(i + 1) : ' ';
+            switch (c) {
+                case 'h' -> { }
+                case 'c' -> b.append(next == 'e' || next == 'i' ? 's' : 'k');
+                case 'g' -> b.append(next == 'e' || next == 'i' ? 'j' : 'g');
+                case 'z' -> b.append('s');
+                case 'y' -> b.append('i');
+                case 'w' -> b.append('v');
+                default -> b.append(c);
+            }
+        }
+        String s = b.toString();
+        // (a verb's final r and a plural's s are often lost; a final o and e are said u and i)
+        if (s.length() > 3 && (s.endsWith("r") || s.endsWith("s"))) s = s.substring(0, s.length() - 1);
+        if (s.endsWith("o")) s = s.substring(0, s.length() - 1) + "u";
+        else if (s.endsWith("e")) s = s.substring(0, s.length() - 1) + "i";
+        return s;
+    }
+
+    /** How alike two sounds are (1 the same), by how few letters would have to change. */
+    static double similarity(String a, String b) {
+        if (a.equals(b)) return 1;
+        int[] prev = new int[b.length() + 1], cur = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) prev[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            cur[0] = i;
+            for (int j = 1; j <= b.length(); j++)
+                cur[j] = Math.min(Math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + (a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1));
+            int[] t = prev; prev = cur; cur = t;
+        }
+        return 1 - prev[b.length()] / (double) Math.max(a.length(), b.length());
+    }
+
     private VoiceInterpreter() { }
 }

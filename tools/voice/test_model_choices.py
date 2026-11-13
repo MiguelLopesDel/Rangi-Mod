@@ -9,7 +9,7 @@ from recognizers import WhisperBackend
 class ModelChoicesTest(unittest.TestCase):
     def create(self, device, gpu_count):
         calls = []
-        fw = types.SimpleNamespace(WhisperModel=lambda *a, **kw: calls.append(kw) or types.SimpleNamespace(feature_extractor=types.SimpleNamespace(feature_size=80), encode=lambda _features: None))
+        fw = types.SimpleNamespace(WhisperModel=lambda *a, **kw: calls.append(kw) or types.SimpleNamespace(transcribe=lambda *_a, **_kw: ([], None)))
         ct = types.SimpleNamespace(get_cuda_device_count=lambda: gpu_count)
         ort = types.SimpleNamespace(disable_telemetry_events=lambda: None)
         with patch.dict(sys.modules, {"faster_whisper": fw, "ctranslate2": ct, "onnxruntime": ort, "numpy": types.SimpleNamespace(zeros=lambda *_a, **_kw: None, float32=float)}):
@@ -46,8 +46,8 @@ class ModelChoicesTest(unittest.TestCase):
         calls=[]
         def load(*_args, **kwargs):
             calls.append(kwargs["device"])
-            def encode(_features): raise RuntimeError("CUDA library missing")
-            return types.SimpleNamespace(feature_extractor=types.SimpleNamespace(feature_size=80), encode=encode)
+            def transcribe(*_a, **_kw): raise RuntimeError("CUDA library missing")
+            return types.SimpleNamespace(transcribe=transcribe)
         with patch.dict(sys.modules, {
             "faster_whisper": types.SimpleNamespace(WhisperModel=load),
             "ctranslate2": types.SimpleNamespace(get_cuda_device_count=lambda: 1),

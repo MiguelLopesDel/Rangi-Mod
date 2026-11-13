@@ -9,10 +9,21 @@ import sys
 MODELS = ("tiny", "base", "small", "medium", "large-v3", "turbo")
 
 
+def has_nvidia():
+    """Whether an NVIDIA card is there to run on."""
+    import shutil
+    if not shutil.which("nvidia-smi"):
+        return False
+    try:
+        return subprocess.run(["nvidia-smi", "-L"], capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", choices=("vosk", "whisper", "hybrid"), required=True)
-    parser.add_argument("--model", choices=MODELS, default="small")
+    parser.add_argument("--model", choices=MODELS, default="turbo")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent
@@ -30,10 +41,14 @@ def main():
         if not (cache / "vosk-model-small-pt-0.3/final.mdl").exists():
             download_vosk(cache)
     if args.engine in ("whisper", "hybrid"):
-        # Automatic mode uses an already working GPU runtime, otherwise CPU remains available.
-        # Large optional GPU libraries are installed only for an explicit GPU choice.
-        if args.device == "cuda":
-            subprocess.run([str(python), "-m", "pip", "install", "--retries", "5", "--timeout", "60", "-r", str(root / "requirements-cuda.txt")], check=True)
+        # The GPU's libraries: for an explicit GPU choice, and for automatic too when there is an NVIDIA card to
+        # use (without them automatic always ends up on the processor, slower and fit only for small models).
+        # Downloaded through a temporary folder of the runtime itself: a small system one runs out of room.
+        if args.device == "cuda" or args.device == "auto" and has_nvidia():
+            tmp = root / ".runtime/tmp"
+            tmp.mkdir(parents=True, exist_ok=True)
+            subprocess.run([str(python), "-m", "pip", "install", "--no-cache-dir", "--retries", "5", "--timeout", "60",
+                            "-r", str(root / "requirements-cuda.txt")], check=True, env={**os.environ, "TMPDIR": str(tmp)})
         from faster_whisper.utils import download_model
         # The runtime's own fixed model map selects its published conversion repository.
         download_model(args.model, cache_dir=str(cache))

@@ -134,8 +134,40 @@ class VoskBackend:
         return {"text": text, "engine": "vosk", "blocked": blocked, "coverage_warning": warning}
 
 
+def load_cuda_libraries():
+    """Loads the CUDA libraries installed into this environment (requirements-cuda.txt), if any.
+
+    The inference library looks for them only on the system's own library path; installed with pip they lie
+    inside the environment, where it never looks. Loaded here first, by their full paths, they are found.
+    """
+    import ctypes
+    import glob
+    import os
+    import site
+    roots = [os.path.join(p, "nvidia") for p in site.getsitepackages()]
+    order = ("cuda_nvrtc", "cublas", "cudnn")
+    for name in order:
+        for root in roots:
+            libs = sorted(glob.glob(os.path.join(root, name, "lib", "lib*.so*")), key=lambda p: ("Lt" not in p, p))
+            for path in libs:
+                try:
+                    ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+                except OSError:
+                    pass
+
+
+def prompt(vocabulary):
+    """A short context before the audio: that what follows is a spoken game command, in a few of its words."""
+    if not vocabulary:
+        return None
+    words = [w.strip() for w in vocabulary.replace(".", ",").split(",") if w.strip()]
+    return "Comando de voz do jogo: " + ", ".join(words[:24]) + "."
+
+
 class WhisperBackend:
-    def __init__(self, model, cache, threads, download, beam_size, device="cpu"):
+    def __init__(self, model, cache, threads, download, beam_size, device="cpu", hints="none"):
+        if device in ("auto", "cuda"):
+            load_cuda_libraries()
         import onnxruntime
         onnxruntime.disable_telemetry_events()
         from faster_whisper import WhisperModel
@@ -146,9 +178,9 @@ class WhisperBackend:
             self.model = WhisperModel(model, device=selected, compute_type="float16" if selected == "cuda" else "int8", cpu_threads=threads,
                                       num_workers=1, download_root=str(cache), local_files_only=not download)
             if selected == "cuda":
-                # Loading weights alone does not exercise the CUDA runtime libraries.
+                # Loading weights alone does not exercise the CUDA runtime libraries: a second of silence does.
                 import numpy as np
-                self.model.encode(np.zeros((self.model.feature_extractor.feature_size, 3000), dtype=np.float32))
+                list(self.model.transcribe(np.zeros(16000, dtype=np.float32), language="pt", beam_size=1)[0])
         except (RuntimeError, OSError):
             if device != "auto" or selected != "cuda":
                 raise
@@ -158,6 +190,9 @@ class WhisperBackend:
                                       num_workers=1, download_root=str(cache), local_files_only=not download)
             print("GPU indisponível para este modelo; usando CPU.", flush=True)
         self.beam_size = beam_size
+        # How the commands' words are offered to the model: as hot words (biases decoding toward them, but on
+        # unclear audio makes it say them unasked), as a short context before the audio, or not at all
+        self.hints = hints
 
     def recognize(self, audio, vocabulary):
         import numpy as np
@@ -165,7 +200,9 @@ class WhisperBackend:
         segments, _ = self.model.transcribe(
             samples, language="pt", beam_size=self.beam_size, best_of=1, temperature=0,
             condition_on_previous_text=False, vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 300}, hotwords=vocabulary or None,
+            vad_parameters={"min_silence_duration_ms": 300},
+            hotwords=(vocabulary or None) if self.hints == "hotwords" else None,
+            initial_prompt=prompt(vocabulary) if self.hints == "prompt" else None,
             max_new_tokens=64,
         )
         decoded = list(segments)

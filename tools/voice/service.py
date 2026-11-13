@@ -121,6 +121,8 @@ def main():
     parser.add_argument("--model", choices=("tiny", "base", "small", "medium", "large-v3", "turbo"), default="small")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="cpu")
     parser.add_argument("--beam-size", type=int, choices=(1, 3, 5), default=3)
+    parser.add_argument("--hints", choices=("none", "prompt", "hotwords"), default="none",
+                        help="Como os nomes dos comandos são sugeridos ao Whisper (dicas demais o fazem ouvir comandos não ditos)")
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--port", type=int, default=17863)
     parser.add_argument("--download", action="store_true", help="Permitir baixar o modelo uma vez")
@@ -142,7 +144,7 @@ def main():
             download_vosk(cache)
         backends["vosk"] = VoskBackend(path)
     if args.engine in ("whisper", "hybrid"):
-        backends["whisper"] = WhisperBackend(args.model, cache, args.threads, args.download, args.beam_size, args.device)
+        backends["whisper"] = WhisperBackend(args.model, cache, args.threads, args.download, args.beam_size, args.device, args.hints)
     if not args.prepare:
         serve(backends, args.port, "whisper" if args.engine == "whisper" else "vosk", args.model if "whisper" in backends else "small-pt", backends["whisper"].device if "whisper" in backends else "cpu")
 

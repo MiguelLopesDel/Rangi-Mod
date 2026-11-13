@@ -46,6 +46,17 @@ class VoiceInterpreterTest {
         assertFalse(VoiceInterpreter.resolve("sila arremessar agora", OPTIONS, true).accepted());
         assertFalse(VoiceInterpreter.resolve("bom dia arremessar agora", OPTIONS, true).accepted());
     }
+    @ParameterizedTest @ValueSource(strings = {"usar sombras modo arranca", "usar sombra modo arrancá", "arranca os bloco", "selecionar arrancar blocu"})
+    void aWordMisheardByALetterOrTwoIsStillTheCommand(String phrase) {
+        var r = VoiceInterpreter.resolve(phrase, OPTIONS, true);
+        assertTrue(r.accepted(), phrase + ": " + r.error()); assertEquals(7, r.intent().option().value());
+    }
+    @Test void refusalsFillersAndStrangersAreNeverMadeIntoCommands() {
+        // (said, a refusal stays one; a filler is not turned into a command word; a word unlike any stays strange)
+        assertFalse(VoiceInterpreter.resolve("nao arremessa agora", OPTIONS, true).accepted());
+        assertEquals("queria usar sombras", VoiceInterpreter.correct("queria usar sombras", OPTIONS));
+        assertFalse(VoiceInterpreter.resolve("pizza arremessar", OPTIONS, true).accepted());
+    }
     @Test void sameAliasForDifferentAbilitiesIsAmbiguous() {
         var r = VoiceInterpreter.resolve("dividir", List.of(option(ABILITY, 0, "dividir"),
                 new VoiceInterpreter.Option(ABILITY, 1, 0, "dividir", List.of("dividir"))), true);

@@ -1,12 +1,14 @@
 Controle por voz — executar a partir da raiz deste checkout
 
-Preparar o motor rápido uma vez (requer internet para instalar e baixar o modelo):
+Preparar o padrão uma vez (requer internet para instalar e baixar os modelos):
+  tools/voice/setup.sh --engine hybrid --model turbo --device auto
+Só o motor leve (Vosk, sem Whisper):
   tools/voice/setup.sh
 
 O Minecraft inicia o serviço local automaticamente na abertura e encerra
 o processo que iniciou ao sair. Um serviço já aberto é reutilizado.
 Para iniciar manualmente, sem internet (opcional):
-  tools/voice/start.sh
+  tools/voice/start.sh --engine hybrid --model turbo --device auto
 
 No jogo com esta versão do mod:
   J: segurar, aguardar "Ouvindo", falar e soltar para reconhecer a frase completa.
@@ -27,21 +29,27 @@ A execução explícita por voz começa desligada. Pode ser habilitada em K;
 nesse modo, uma frase como "arremessar agora" pode executar a ação.
 Aproximar, afastar e girar são ajustes diretos da peça segurada.
 
-O padrão usa Vosk, português, em um processo local. O modelo permanece
-carregado, mas o microfone só é aberto ao falar/testar. Áudio não é salvo
-nem enviado à internet. No modo manual, Ctrl+C encerra o serviço.
+O padrão é o híbrido com Whisper Turbo, na GPU NVIDIA se houver (automático):
+o Whisper ouve a frase como foi dita e decide; o Vosk (que só conhece as frases
+dos comandos e sempre encaixa alguma) é usado só quando o Whisper não entendeu
+um comando mas ouviu algo que soa parecido com o que o Vosk ouviu. Os modelos
+ficam carregados, mas o microfone só é aberto ao falar/testar. Áudio não é
+salvo nem enviado à internet. No modo manual, Ctrl+C encerra o serviço.
 
-Whisper opcional, mais pesado:
-  tools/voice/setup.sh --engine whisper --model small
-  tools/voice/start.sh --engine whisper --model small
+Preparar o padrão (com placa NVIDIA, inclui as bibliotecas CUDA, ~1 GB):
+  tools/voice/setup.sh --engine hybrid --model turbo --device auto
+  tools/voice/start.sh --engine hybrid --model turbo --device auto
 
-Híbrido opcional (Vosk primeiro, Whisper quando a frase não é resolvida):
-  tools/voice/setup.sh --engine hybrid --model small
-  tools/voice/start.sh --engine hybrid --model small
+Medido num corpus de 594 gravações de comandos (voz neural pt-BR, três
+velocidades, uma com ruído), entre os 384 que são comandos válidos:
+  Vosk sozinho ............ 86% certos, 34 comandos errados aplicados
+  Whisper Turbo sozinho ... 68% certos, 7 errados
+  Híbrido (padrão) ........ 86% certos, 9 errados, ~0,4 s por frase na GPU
+Sem GPU, prefira --model small (o Turbo na CPU leva alguns segundos).
 
-O híbrido não é o padrão: no corpus testado, o fallback aumentou a latência
-sem recuperar os casos que restavam. A precisão depende de voz, ruído e
-vocabulário. Use o teste K para conferir o que foi ouvido e entendido.
+Dicas ao Whisper (hints em config/rangi-voice.json): "none" (padrão), "prompt"
+ou "hotwords". Dicas aumentam um pouco os acertos, mas fazem o Whisper "ouvir"
+comandos que não foram ditos (no Turbo: 7 errados sem dica, 18 com).
 
 Preferências e atalhos de frases completas: config/rangi-voice.json.
 Exemplo dentro de "aliases": "modo construtor": "usar sombras modo arrancar".
@@ -70,7 +78,8 @@ Modelos na tela K → Modelo:
   As mudanças só são salvas ao aplicar ou baixar; navegar não troca o modelo.
   CPU funciona com qualquer placa. GPU neste motor usa NVIDIA/CUDA; no modo
   automático, o motor tenta a GPU disponível e recorre à CPU se a carga falhar.
-  Dependências CUDA são baixadas se a opção escolhida precisar delas.
+  Dependências CUDA são baixadas no modo GPU e no automático quando há placa
+  NVIDIA (sem elas o automático sempre caía na CPU).
   Os tamanhos do catálogo são dos pesos, não da RAM/VRAM nem das dependências.
   Durante o download, o reconhecedor anterior continua disponível.
   Progresso e falhas: logs/rangi-voice-download.log.
@@ -79,4 +88,4 @@ Modelos na tela K → Modelo:
 Ordens como caçar, modo caçar e legião caçar podem ser preparadas antes de
 invocar. A tecla de uso invoca com a ordem escolhida. A tela mostra o modelo
 em uso; escolher Whisper não significa que a preparação dele terminou.
-Automático não exige baixar CUDA; GPU NVIDIA explícita prepara as bibliotecas.
+Com placa NVIDIA, o automático prepara as bibliotecas CUDA (cerca de 1 GB).

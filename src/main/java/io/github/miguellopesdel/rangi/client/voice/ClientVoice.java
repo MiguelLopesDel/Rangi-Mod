@@ -36,7 +36,17 @@ public final class ClientVoice {
     public static String lastTranscript() { return lastTranscript; }
     private static Component pendingOrder = Component.empty();
     private static boolean orderSelected;
-    private record Context(Object player, Object level, int selected, int mode, int grants, Object piece, boolean uproot, boolean grasp) { }
+    private record Context(Object player, Object level, int selected, int mode, int grants, Object piece, boolean uproot, boolean grasp) {
+        /**
+         * Whether a command heard in this context still means the same in that one: the same player in the same
+         * world, holding (or not) the same things. What changes by itself while one speaks (a held piece coming
+         * ready to be told what to do, the technique chosen meanwhile) does not make it stale.
+         */
+        boolean same(Context other) {
+            return other != null && player == other.player && level == other.level && grants == other.grants
+                    && piece == other.piece && grasp == other.grasp;
+        }
+    }
     public static VoiceSettings settings() { if (settings == null) settings = VoiceSettings.load(); return settings; }
     public static Component status() {
         return busy && held ? Component.translatable("rangi.voice.input_level", notice, Math.min(100, (int)(MICROPHONE.level() * 1000))) : notice;
@@ -94,7 +104,17 @@ public final class ClientVoice {
                 var options = VoiceOptions.catalog(captured.grants, captured.uproot, ready, captured.grasp, legion);
                 String vocabulary = VoiceOptions.vocabulary(options, captured.selected);
                 var grammar = VoiceOptions.grammar(options, capturedSettings.aliases.keySet());
-                var transcript = LocalTranscriber.recognize(pcm, address, vocabulary, grammar, null);
+                // both together (hybrid): what the open recognizer heard decides; the command-only one, which
+                // always finds some command in what it hears, is taken only where the open one heard something
+                // that sounds like it (see VoiceInterpreter.ALIKE)
+                boolean hybrid = "hybrid".equals(capturedSettings.engine);
+                var transcript = LocalTranscriber.recognize(pcm, address, vocabulary, grammar, hybrid ? "whisper" : null);
+                if (hybrid && !transcript.blocked() && generation == id
+                        && !VoiceInterpreter.resolve(capturedSettings.expand(transcript.text()), options, execute).accepted()) {
+                    var closed = LocalTranscriber.recognize(pcm, address, vocabulary, grammar, "vosk");
+                    if (!closed.blocked() && VoiceInterpreter.resolve(capturedSettings.expand(closed.text()), options, execute).accepted()
+                            && VoiceInterpreter.soundsAlike(transcript.text(), closed.text()) >= VoiceInterpreter.ALIKE) transcript = closed;
+                }
                 if (transcript.blocked()) {
                     String reason = transcript.blockedReason();
                     Rangi.LOGGER.info("Voice recognition rejected audio: reason={}, durationMs={}", reason, pcm.length / 32);
@@ -136,7 +156,7 @@ public final class ClientVoice {
                     if (review == VoiceInterpreter.Review.REJECT && !demo) {
                         show("rangi.voice.execution_unclear", raw); sendCancel(id); return;
                     }
-                    if (!demo && (!captured.equals(context(mc)) || mc.screen != null || System.nanoTime() - started > 12_000_000_000L)) {
+                    if (!demo && (!captured.same(context(mc)) || mc.screen != null || System.nanoTime() - started > 12_000_000_000L)) {
                         show("rangi.voice.stale"); sendCancel(id); return;
                     }
                     String text = settings().expand(raw);
@@ -221,7 +241,7 @@ public final class ClientVoice {
             if (orderSelected && (mc.player == null || ClientAbilityState.selected() != io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS
                     || ClientAbilityState.mode(io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS) != io.github.miguellopesdel.rangi.arms.ManifestArms.LEGION)) orderSelected = false;
             if (pending != null && (mc.player == null || mc.level == null || mc.screen != null
-                    || !pending.context().equals(context(mc)) || System.nanoTime() >= pending.deadline())) cancel();
+                    || !pending.context().same(context(mc)) || System.nanoTime() >= pending.deadline())) cancel();
             while (CONFIRM.consumeClick()) {
                 if (pending != null && !busy && mc.screen == null) {
                     Pending confirmed = pending; pending = null;
@@ -232,7 +252,7 @@ public final class ClientVoice {
             while (SETTINGS.consumeClick()) if (mc.screen == null && mc.player != null) { cancel(); mc.setScreen(new VoiceScreen()); }
             boolean down = TALK.isDown();
             while (TALK.consumeClick()) { }
-            if (busy && !testing && (mc.player == null || mc.level == null || mc.screen != null || !context.equals(context(mc))
+            if (busy && !testing && (mc.player == null || mc.level == null || mc.screen != null || !context.same(context(mc))
                     || RangiKeys.ABILITY_WHEEL.isDown() || RangiKeys.CYCLE_MODE.isDown() || RangiKeys.USE_ABILITY.isDown() || RangiKeys.FIRE_COSMIC_EYE.isDown())) cancel();
             if (busy && System.nanoTime() - started > 12_000_000_000L) cancel();
             if (!down && wasDown && !testing) held = false;

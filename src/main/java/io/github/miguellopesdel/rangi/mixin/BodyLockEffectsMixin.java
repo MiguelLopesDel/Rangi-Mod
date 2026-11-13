@@ -18,12 +18,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class BodyLockEffectsMixin {
     @Inject(method = "canBeAffected", at = @At("HEAD"), cancellable = true)
     private void rangi$frozenTakesNothing(MobEffectInstance effect, CallbackInfoReturnable<Boolean> cir) {
-        if (BodyLock.frozen((LivingEntity) (Object) this)) cir.setReturnValue(false);
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (BodyLock.frozen(self) && !BodyLock.exempt(self, effect.getEffect())) cir.setReturnValue(false);
     }
 
     @Inject(method = "removeEffect", at = @At("HEAD"), cancellable = true)
     private void rangi$frozenLosesNothing(MobEffect effect, CallbackInfoReturnable<Boolean> cir) {
-        if (BodyLock.frozen((LivingEntity) (Object) this)) cir.setReturnValue(false);
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (BodyLock.frozen(self) && !BodyLock.exempt(self, effect)) cir.setReturnValue(false);
     }
 
     @Inject(method = "removeAllEffects", at = @At("HEAD"), cancellable = true)

@@ -115,6 +115,16 @@ public final class BodyLock {
         return restoring == 0 && entity instanceof Player p && !p.level().isClientSide() && held(p);
     }
 
+    /**
+     * What the lock leaves alone: the arms' clear sight (whoever has the arms sees by night, and nothing darkens
+     * their eyes) goes on through it, so a body held in time while it was dark is not held in the dark.
+     */
+    public static boolean exempt(net.minecraft.world.entity.LivingEntity entity, MobEffect effect) {
+        return (effect == net.minecraft.world.effect.MobEffects.NIGHT_VISION || effect == net.minecraft.world.effect.MobEffects.DARKNESS
+                || effect == net.minecraft.world.effect.MobEffects.BLINDNESS)
+                && entity instanceof Player p && RangiPowers.can(p, RangiAbility.ARMS);
+    }
+
     /** V in body-lock mode: hold the body at this moment, or let time flow through it again. */
     public static void toggle(ServerPlayer player) {
         if (locked(player)) {
@@ -194,12 +204,13 @@ public final class BodyLock {
     private static void holdEffectsInternal(ServerPlayer player, Moment m, boolean resend) {
         List<MobEffect> stray = new ArrayList<>();
         for (MobEffectInstance e : player.getActiveEffects()) {
-            if (!m.effects().containsKey(e.getEffect())) {
+            if (!m.effects().containsKey(e.getEffect()) && !exempt(player, e.getEffect())) {
                 stray.add(e.getEffect());
             }
         }
         stray.forEach(player::removeEffect);
         for (MobEffectInstance held : m.effects().values()) {
+            if (exempt(player, held.getEffect())) continue; // (the arms' sight keeps itself)
             MobEffectInstance now = player.getEffect(held.getEffect());
             if (now == null || now.getAmplifier() != held.getAmplifier()) {
                 if (now != null) {
@@ -261,7 +272,8 @@ public final class BodyLock {
     }
 
     private static void refuse(MobEffectEvent.Applicable event) {
-        if (restoring == 0 && event.getEntity() instanceof Player p && !p.level().isClientSide() && held(p)) {
+        if (restoring == 0 && event.getEntity() instanceof Player p && !p.level().isClientSide() && held(p)
+                && !exempt(p, event.getEffectInstance().getEffect())) {
             event.setResult(Event.Result.DENY);
         }
     }
@@ -278,7 +290,8 @@ public final class BodyLock {
     }
 
     private static void keep(MobEffectEvent.Remove event) {
-        if (restoring == 0 && event.getEntity() instanceof Player p && !p.level().isClientSide() && held(p)) {
+        if (restoring == 0 && event.getEntity() instanceof Player p && !p.level().isClientSide() && held(p)
+                && (event.getEffect() == null || !exempt(p, event.getEffect()))) {
             event.setCanceled(true);
         }
     }

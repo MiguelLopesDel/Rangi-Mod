@@ -7,17 +7,17 @@ import net.minecraftforge.network.NetworkEvent;
 
 import java.util.function.Supplier;
 
-/** To a player: whether their arms' parrying is on (the other postures their client sees for itself). */
-public record PosturePacket(boolean parry) {
+/** To a player: which of their arms' postures are on, as bits (see Postures; the others their client sees for itself). */
+public record PosturePacket(int flags) {
     public void encode(FriendlyByteBuf buf) {
-        buf.writeBoolean(parry);
+        buf.writeVarInt(flags);
     }
 
     public static PosturePacket decode(FriendlyByteBuf buf) {
-        return new PosturePacket(buf.readBoolean());
+        return new PosturePacket(buf.readVarInt());
     }
 
     public void handle(Supplier<NetworkEvent.Context> ctx) {
-        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> io.github.miguellopesdel.rangi.client.PostureWheelScreen.parry(parry));
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> io.github.miguellopesdel.rangi.client.PostureWheelScreen.flags(flags));
     }
 }

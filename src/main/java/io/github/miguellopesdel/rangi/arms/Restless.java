@@ -36,6 +36,8 @@ public final class Restless {
      * itself since, it is one that moves itself, and is kept from it while held.
      */
     static void put(Entity e, Vec3 at) {
+        // (a player held is never stopped from ticking: their own client moves them, and their life goes on)
+        if (e instanceof net.minecraft.world.entity.player.Player) return;
         long now = e.level().getGameTime();
         Vec3 last = PUT.get(e);
         Long lastAt = PUT_AT.get(e);

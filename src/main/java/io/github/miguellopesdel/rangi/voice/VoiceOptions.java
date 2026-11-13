@@ -90,7 +90,7 @@ public final class VoiceOptions {
                         name("rangi.uproot." + f.name().toLowerCase(Locale.ROOT)) + " a peca"));
             if (grasp) for (Grasp.Fate f : Grasp.Fate.values())
                 out.add(option(GRASP_FATE, RangiAbility.ARMS.ordinal(), f.ordinal(), name("rangi.grasp." + f.name().toLowerCase(Locale.ROOT)),
-                        switch (f) { case HURL -> "arremessar"; case SLAM -> "cravar"; case BEAT -> "surrar"; case CRUSH -> "esmagar"; case BEATDOWN -> "espancar"; case PLACE -> "soltar"; },
+                        switch (f) { case HURL -> "arremessar"; case SLAM -> "cravar"; case BEAT -> "surrar"; case CRUSH -> "esmagar"; case BEATDOWN -> "espancar"; case PLACE -> "soltar"; case COLLIDE -> "colidir"; case PILE -> "empilhar"; case DISARM -> "desarmar"; },
                         name("rangi.grasp." + f.name().toLowerCase(Locale.ROOT)) + " criatura",
                         name("rangi.grasp." + f.name().toLowerCase(Locale.ROOT)) + " o mob"));
         }

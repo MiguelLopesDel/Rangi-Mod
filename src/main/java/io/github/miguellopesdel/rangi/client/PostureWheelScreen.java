@@ -18,19 +18,19 @@ import java.util.Locale;
  */
 public class PostureWheelScreen extends RadialWheelScreen {
     /** The postures, as the server knows them (see SelectVariantPacket.POSTURES). */
-    public static final int LEGION = 0, PARRY = 1, LIFT = 2, COUNT = 3;
-    private static final String[] NAMES = {"rangi.arms.3", "rangi.arms.8", "rangi.arms.5"};
+    public static final int LEGION = 0, PARRY = 1, LIFT = 2, SHIELD = 3, COUNT = 4;
+    private static final String[] NAMES = {"rangi.arms.3", "rangi.arms.8", "rangi.arms.5", "rangi.posture.shield"};
     private static final Legion.Behavior[] ORDERS = Legion.Behavior.values();
-    /** Whether parrying is on (told by the server); the last posture turned on or off (a tap of the key turns it again). */
-    private static boolean parry;
+    /** Which kept postures are on, as the server tells it (see Postures); the last turned on or off (a tap turns it again). */
+    private static int flags;
     private static int last = LEGION;
 
     public PostureWheelScreen() {
         super(Component.translatable("rangi.posture.wheel"), -1);
     }
 
-    public static void parry(boolean on) {
-        parry = on;
+    public static void flags(int on) {
+        flags = on;
     }
 
     /** Whether a posture is up just now, as this client sees it. */
@@ -38,7 +38,8 @@ public class PostureWheelScreen extends RadialWheelScreen {
         var mc = Minecraft.getInstance();
         return switch (posture) {
             case LEGION -> ClientLegion.ownActive();
-            case PARRY -> parry;
+            case PARRY -> (flags & io.github.miguellopesdel.rangi.arms.Postures.PARRY_BIT) != 0;
+            case SHIELD -> (flags & io.github.miguellopesdel.rangi.arms.Postures.SHIELD_BIT) != 0;
             default -> mc.player != null && mc.player.getVehicle() instanceof BorneHands;
         };
     }

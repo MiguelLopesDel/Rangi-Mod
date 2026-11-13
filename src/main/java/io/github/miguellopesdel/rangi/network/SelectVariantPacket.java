@@ -39,6 +39,7 @@ public record SelectVariantPacket(int ability, int variant) {
                     case 0 -> io.github.miguellopesdel.rangi.arms.Legion.toggle(player);
                     case 1 -> io.github.miguellopesdel.rangi.arms.Parry.toggle(player);
                     case 2 -> io.github.miguellopesdel.rangi.arms.Lift.toggle(player);
+                    case 3 -> io.github.miguellopesdel.rangi.arms.Postures.toggle(player, io.github.miguellopesdel.rangi.arms.Postures.SHIELD);
                     default -> { }
                 }
             }

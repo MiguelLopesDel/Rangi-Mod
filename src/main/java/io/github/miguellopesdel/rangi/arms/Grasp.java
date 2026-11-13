@@ -62,7 +62,7 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class Grasp {
     /** What the hand does with what it holds, in the order the choosing goes round. */
-    public enum Fate { HURL, SLAM, BEAT, CRUSH, BEATDOWN, PLACE }
+    public enum Fate { HURL, SLAM, BEAT, CRUSH, BEATDOWN, PLACE, COLLIDE, PILE, DISARM }
 
     /** How far it reaches for what its owner looks at; ticks to grow and to fade; how long it waits holding. */
     private static final double REACH = 48;
@@ -90,9 +90,9 @@ public final class Grasp {
     private static final double FAN = Math.toRadians(140);
 
     /** Things a hand does with what it has held a long while, for fun. */
-    enum Play { NONE, CHIN, PAT, RUB, CATCH, TWIRL, SHAKE }
+    enum Play { NONE, CHIN, PAT, RUB, CATCH, TWIRL, SHAKE, DISARM }
 
-    private enum Task { REACH, HOLD, WIND, HURL, RAISE, SLAM, DRIVE, BEAT, CRUSH, CARRY, LOWER, GONE }
+    private enum Task { REACH, HOLD, WIND, HURL, RAISE, SLAM, DRIVE, BEAT, CRUSH, CARRY, LOWER, CLASH, GONE }
 
     private static final class Hand {
         Vec3 root, tip, goal;
@@ -134,6 +134,11 @@ public final class Grasp {
         long startAt;
         /** Its place across the row of them as they were let go of (0 the middle; one apart per place). */
         double spread;
+        /** Swung into the way of a blow (a living shield): which way, and until when. */
+        Vec3 shieldWay;
+        long shieldUntil;
+        /** Set on a pile: how high above where it is set down (blocks, on top of those set down before it). */
+        double above;
 
         Hand(ServerPlayer player, int slot) {
             this.slot = slot;
@@ -330,6 +335,127 @@ public final class Grasp {
         }
     }
 
+    /**
+     * What a hand may take when looked right at: anything it would fight, and friends too (another player, one's own
+     * pet), to be carried or set down somewhere (never the owner, nor one who only watches or cannot be hurt).
+     */
+    static boolean seizable(ServerPlayer player, LivingEntity e) {
+        if (Legion.isPrey(player, e, true)) return true;
+        return e.isAlive() && e instanceof net.minecraft.world.entity.OwnableEntity own && player.getUUID().equals(own.getOwnerUUID());
+    }
+
+    /** The one of them held that its owner looks right at, if any. */
+    private static Hand aimedHeld(ServerPlayer player, Group g) {
+        Vec3 eye = player.getEyePosition(), end = eye.add(player.getLookAngle().scale(REACH));
+        Hand best = null;
+        double nearest = Double.MAX_VALUE;
+        for (Hand h : g.hands) {
+            if (!live(h) || h.held == null) continue;
+            var hit = h.held.getBoundingBox().inflate(0.3).clip(eye, end);
+            if (hit.isEmpty()) continue;
+            double d = hit.get().distanceToSqr(eye);
+            if (d < nearest) {
+                nearest = d;
+                best = h;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Dashed together: every hand holding something draws it out to the side and back, then all swing in at
+     * once and smash what they hold into each other, in the middle before their owner; then hold them up again.
+     */
+    private static void collide(ServerPlayer player, Group g) {
+        List<Hand> ready = new ArrayList<>();
+        for (Hand h : g.hands) if (live(h) && h.task == Task.HOLD && h.held != null && h.pending == null) ready.add(h);
+        if (ready.size() == 1) {
+            perform(player, ready.get(0), Fate.SLAM);
+            return;
+        }
+        if (ready.isEmpty()) return;
+        double out = 7;
+        for (Hand h : ready) out = Math.max(out, h.ahead);
+        Vec3 middle = player.getEyePosition().add(flatLook(player).scale(out)).add(0, 1.5, 0);
+        for (Hand h : ready) {
+            stopPlaying(h);
+            h.heldSince = -1;
+            h.fate = Fate.COLLIDE;
+            h.task = Task.CLASH;
+            h.spot = middle;
+            h.phase = 0;
+            h.timer = 8;
+            h.grip = Legion.Grip.FIST;
+            sync(player, h);
+        }
+    }
+
+    private static void clash(ServerLevel level, ServerPlayer player, Hand hand, long now) {
+        Entity e = hand.held;
+        if (e == null) {
+            fade(hand, now);
+            return;
+        }
+        Vec3 from = hand.spot.subtract(hand.tip);
+        Vec3 away = from.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : from.normalize().scale(-1);
+        if (hand.phase == 0) { // drawn out and back, away from the middle
+            hand.goal = hand.spot.add(away.scale(9 + e.getBbWidth())).add(0, 2.5, 0);
+            if (--hand.timer <= 0) {
+                hand.phase = 1;
+                hand.timer = 10;
+            }
+        } else if (hand.phase == 1) { // swung in, hard
+            double reach = e.getBbWidth() * 0.5 + 0.6;
+            hand.goal = hand.spot.add(away.scale(reach));
+            if (--hand.timer <= 0 || hand.tip.distanceTo(hand.goal) < 1.2) {
+                if (e instanceof LivingEntity victim) hurt(player, victim, Math.max(30.0F, victim.getMaxHealth() * 0.15F));
+                Vec3 at = hand.spot;
+                level.playSound(null, BlockPos.containing(at), SoundEvents.WARDEN_ATTACK_IMPACT, SoundSource.PLAYERS, 2.0F, 0.6F);
+                level.playSound(null, BlockPos.containing(at), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.8F, 1.3F);
+                level.sendParticles(ParticleTypes.EXPLOSION, at.x, at.y, at.z, 1, 0, 0, 0, 0);
+                level.sendParticles(ParticleTypes.CRIT, at.x, at.y, at.z, 24, 1.2, 1.2, 1.2, 0.6);
+                hand.phase = 2;
+                hand.timer = 6;
+            }
+        } else if (--hand.timer <= 0) { // and held up again, to choose once more
+            hand.task = Task.HOLD;
+            hand.timer = HOLD_MAX;
+            hand.grip = Legion.Grip.HOLD;
+        }
+    }
+
+    /**
+     * A living shield: of what the hands hold, the one nearest the way a blow comes is swung into its way, and
+     * takes it instead of their owner (not what is itself striking). True if one did.
+     */
+    public static boolean interpose(ServerPlayer player, Vec3 way, net.minecraft.world.damagesource.DamageSource source, float amount) {
+        Group g = HANDS.get(player.getUUID());
+        if (g == null) return false;
+        Hand best = null;
+        double bestDot = -2;
+        Vec3 centre = player.position().add(0, player.getBbHeight() * 0.5, 0);
+        for (Hand h : g.hands) {
+            if (!live(h) || h.held == null || h.task != Task.HOLD || h.held == source.getEntity() || h.held == source.getDirectEntity()) continue;
+            Vec3 to = h.tip.subtract(centre);
+            double dot = to.lengthSqr() < 1.0E-4 ? 0 : to.normalize().dot(way);
+            if (dot > bestDot) {
+                bestDot = dot;
+                best = h;
+            }
+        }
+        if (best == null) return false;
+        long now = player.level().getGameTime();
+        best.shieldWay = way;
+        best.shieldUntil = now + 14;
+        stopPlaying(best);
+        if (best.held instanceof LivingEntity shield && amount > 0) {
+            shield.invulnerableTime = 0;
+            shield.hurt(source, amount);
+        }
+        player.level().playSound(null, best.held.blockPosition(), SoundEvents.SHIELD_BLOCK, SoundSource.PLAYERS, 1.0F, 0.6F);
+        return true;
+    }
+
     /** A new hand, out of the air, for this creature. */
     private static void take(ServerPlayer player, Group g, LivingEntity target) {
         int slot = 0;
@@ -365,7 +491,7 @@ public final class Grasp {
         AABB box = player.getBoundingBox().expandTowards(look.scale(REACH)).inflate(2);
         LivingEntity best = null;
         double nearest = Double.MAX_VALUE;
-        for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, box, e -> Legion.isPrey(player, e) && !taken(g, e))) {
+        for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, box, e -> seizable(player, e) && !taken(g, e))) {
             var hit = e.getBoundingBox().inflate(0.6).clip(eye, end);
             if (hit.isEmpty()) continue;
             double d = hit.get().distanceToSqr(eye);
@@ -469,6 +595,19 @@ public final class Grasp {
      */
     private static void performAll(ServerPlayer player, Group g, Fate fate) {
         g.fate = fate;
+        // looking right at one of them: that one alone (but what is done with them together)
+        Hand one = fate == Fate.COLLIDE || fate == Fate.PILE ? null : aimedHeld(player, g);
+        if (one != null && fate != Fate.BEATDOWN) {
+            if (one.task == Task.HOLD && one.pending == null) {
+                one.spread = 0;
+                perform(player, one, fate);
+            }
+            return;
+        }
+        if (fate == Fate.COLLIDE) {
+            collide(player, g);
+            return;
+        }
         if (fate == Fate.BEATDOWN) {
             Entity e = held(player);
             for (Hand h : g.hands)
@@ -479,9 +618,13 @@ public final class Grasp {
         for (Hand h : g.hands) if (live(h) && h.task == Task.HOLD && h.held != null && h.pending == null) ready.add(h);
         ready.sort(java.util.Comparator.comparingDouble(h -> fanAngle(player, g, h)));
         long now = player.level().getGameTime();
+        double above = 0;
         for (int k = 0; k < ready.size(); k++) {
             Hand h = ready.get(k);
-            h.spread = k - (ready.size() - 1) * 0.5;
+            h.spread = fate == Fate.PILE ? 0 : k - (ready.size() - 1) * 0.5;
+            // (piled: each on top of those before it)
+            h.above = fate == Fate.PILE ? above : 0;
+            above += h.held.getBbHeight() + 0.05;
             if (k == 0) perform(player, h, fate);
             else {
                 h.fate = fate;
@@ -508,7 +651,23 @@ public final class Grasp {
                 sync(player, hand);
                 return;
             }
-            case PLACE -> { hand.task = Task.CARRY; hand.timer = 200; hand.spot = aimed(player, hand.held, sideways(hand)); }
+            case PLACE, PILE -> {
+                hand.task = Task.CARRY;
+                hand.timer = 200;
+                hand.spot = aimed(player, hand.held, sideways(hand)).add(0, hand.above, 0);
+            }
+            case COLLIDE -> { // alone, there is nothing to dash it against but the ground
+                perform(player, hand, Fate.SLAM);
+                return;
+            }
+            case DISARM -> { // another hand comes and takes from it whatever it has in its hands
+                hand.task = Task.HOLD;
+                hand.grip = Legion.Grip.HOLD;
+                hand.heldSince = player.level().getGameTime();
+                start(hand, Play.DISARM, player.level().getGameTime(), hand.held);
+                sync(player, hand);
+                return;
+            }
         }
         hand.grip = Legion.Grip.FIST;
         sync(player, hand);
@@ -623,7 +782,7 @@ public final class Grasp {
         Vec3 end = eye.add(look.scale(REACH));
         AABB box = player.getBoundingBox().expandTowards(look.scale(REACH)).inflate(2);
         EntityHitResult hit = ProjectileUtil.getEntityHitResult(player.level(), player, eye, end, box,
-                e -> e instanceof LivingEntity l && Legion.isPrey(player, l));
+                e -> e instanceof LivingEntity l && seizable(player, l));
         if (hit != null && hit.getEntity() instanceof LivingEntity l) return l;
         LivingEntity best = null;
         double bestAngle = Math.toRadians(15);
@@ -701,7 +860,7 @@ public final class Grasp {
                 case CARRY -> 2.6;
                 case LOWER -> 0.3; // set down gently
                 case HURL -> 5.0;
-                case HOLD -> hand.play == Play.TWIRL || hand.play == Play.SHAKE ? 3.0 : hand.play == Play.CATCH ? 2.4 : 1.4;
+                case HOLD -> hand.shieldWay != null && now < hand.shieldUntil ? 4.5 : hand.play == Play.TWIRL || hand.play == Play.SHAKE ? 3.0 : hand.play == Play.CATCH ? 2.4 : 1.4;
                 default -> hand.grip == Legion.Grip.REACH ? 2.6 : hand.grip == Legion.Grip.FIST ? 3.4 : 1.4;
             };
             Vec3 to = hand.goal.subtract(hand.tip);
@@ -745,6 +904,11 @@ public final class Grasp {
             case HOLD -> { // up before its owner, swaying a little, waiting to be told (and, held long, played with)
                 hand.grip = Legion.Grip.HOLD;
                 hand.goal = before(player, hand).add(0, Math.sin(now * 0.08) * 0.4, 0);
+                if (hand.shieldWay != null && now < hand.shieldUntil) { // swung into the way of a blow, close before its owner
+                    double r = 2.2 + (hand.held == null ? 0 : hand.held.getBbWidth() * 0.6);
+                    hand.goal = player.position().add(0, player.getBbHeight() * 0.5, 0).add(hand.shieldWay.scale(r));
+                    break;
+                }
                 if (hand.heldSince < 0) {
                     hand.heldSince = now;
                     hand.nextPlay = now + 100;
@@ -788,7 +952,7 @@ public final class Grasp {
                     fade(hand, now);
                     return;
                 }
-                hand.spot = aimed(player, hand.held, sideways(hand));
+                hand.spot = aimed(player, hand.held, sideways(hand)).add(0, hand.above, 0);
                 hand.goal = hand.spot.add(0, hand.held.getBbHeight() * 0.5 + 3, 0);
                 if (hand.tip.distanceTo(hand.goal) < 1.0 || --hand.timer <= 0) {
                     hand.task = Task.LOWER;
@@ -863,6 +1027,7 @@ public final class Grasp {
                 }
             }
             case CRUSH -> crush(level, player, hand, now);
+            case CLASH -> clash(level, player, hand, now);
             case BEAT -> { // beaten against the ground, here and there all round, then held up again
                 Entity e = hand.held;
                 if (e == null) {
@@ -965,6 +1130,12 @@ public final class Grasp {
                 cheer(level, e, k, 20);
             }
             case CATCH -> catchIt(level, hand, e, c, right, k);
+            case DISARM -> { // a smaller hand comes to its hands and takes what they hold
+                Vec3 hands = hand.tip.add(front.scale(wide * 0.5 + 0.3)).add(right.scale(wide * 0.4)).add(0, -tall * 0.05, 0);
+                hand.helperGoal = hands;
+                hand.helperGrip = k < 12 ? Legion.Grip.OPEN : Legion.Grip.HOLD;
+                if (k == 12) disarm(level, player, e);
+            }
             case TWIRL -> { // swung round and round over its owner's head
                 double a = k * 0.42, r = 3.2;
                 hand.goal = c.add(0, 2.5, 0).add(right.scale(Math.cos(a) * r)).add(look.scale(Math.sin(a) * r));
@@ -1005,11 +1176,12 @@ public final class Grasp {
             case CATCH -> TOSS * 4; // (an even number of tosses: it ends back in this hand)
             case TWIRL -> 70;
             case SHAKE -> WAG + 32;
+            case DISARM -> 26;
             default -> 80;
         };
         hand.holder = 0;
         boolean big = play == Play.CATCH;
-        if (play == Play.CHIN || play == Play.PAT || play == Play.RUB || play == Play.SHAKE || big) {
+        if (play == Play.CHIN || play == Play.PAT || play == Play.RUB || play == Play.SHAKE || play == Play.DISARM || big) {
             // (a hand to pet it no bigger than suits it; one to toss it to as big as this one)
             hand.helperLen = big ? 0.3 * 26 : Math.max(0.7, Math.min(3.5, e.getBbHeight() * 0.45 + 0.35));
             if (hand.helperTip.distanceTo(hand.helperRoot) > 30 || hand.helperTip == Vec3.ZERO) hand.helperTip = hand.helperRoot;
@@ -1097,6 +1269,26 @@ public final class Grasp {
             hand.heldAt = fromA ? helperHas : null;
             if (in == CAUGHT) level.playSound(null, e.blockPosition(), net.minecraft.sounds.SoundEvents.WOOL_PLACE, SoundSource.PLAYERS, 1.0F, 0.7F);
         }
+    }
+
+    /** Whatever it has in its hands, taken from it and brought to the owner (into their inventory, or at their feet). */
+    private static void disarm(ServerLevel level, ServerPlayer player, Entity e) {
+        if (!(e instanceof LivingEntity held)) return;
+        boolean any = false;
+        for (net.minecraft.world.InteractionHand side : net.minecraft.world.InteractionHand.values()) {
+            net.minecraft.world.item.ItemStack stack = held.getItemInHand(side);
+            if (stack.isEmpty()) continue;
+            held.setItemInHand(side, net.minecraft.world.item.ItemStack.EMPTY);
+            if (!player.getInventory().add(stack)) player.drop(stack, false);
+            any = true;
+        }
+        // told to everyone at once: what is held may not be ticking (see Restless), and its own tick is what tells of it
+        if (any) level.getChunkSource().broadcast(held, new net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket(held.getId(), java.util.List.of(
+                com.mojang.datafixers.util.Pair.of(net.minecraft.world.entity.EquipmentSlot.MAINHAND, held.getMainHandItem().copy()),
+                com.mojang.datafixers.util.Pair.of(net.minecraft.world.entity.EquipmentSlot.OFFHAND, held.getOffhandItem().copy()))));
+        level.playSound(null, e.blockPosition(), any ? SoundEvents.ITEM_PICKUP : SoundEvents.ARMOR_EQUIP_GENERIC, SoundSource.PLAYERS, 1.0F, any ? 0.6F : 1.4F);
+        player.displayClientMessage(Component.translatable(any ? "rangi.grasp.disarmed" : "rangi.grasp.unarmed", e.getDisplayName())
+                .withStyle(ChatFormatting.DARK_PURPLE), true);
     }
 
     private static double smooth(double t) {

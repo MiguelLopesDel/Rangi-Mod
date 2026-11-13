@@ -106,8 +106,7 @@ public final class Parry {
 
     /** Its owner's client told whether parrying is on (for the postures' wheel). */
     public static void tell(ServerPlayer player) {
-        RangiNetwork.CHANNEL.send(net.minecraftforge.network.PacketDistributor.PLAYER.with(() -> player),
-                new io.github.miguellopesdel.rangi.network.PosturePacket(on(player)));
+        Postures.tell(player);
     }
 
     public static boolean on(ServerPlayer player) {
@@ -306,6 +305,54 @@ public final class Parry {
     }
 
     /** A projectile taken on the palm: stopped dead and dropped (a fireball put out). */
+    /** Set while a projectile is being met before it strikes (it can still be sent back then; once it has struck, only stopped). */
+    private static boolean meeting;
+
+    private static void catchOrReturn(ServerLevel level, ServerPlayer player, Guard g, Projectile p) {
+        if (meeting) send(level, player, g, p);
+        else take(level, player, g, p);
+    }
+
+    /**
+     * A projectile about to strike them: if a hand takes it (as it would the blow), it is not let strike at all but
+     * sent straight back the way it came, at whoever shot it, faster, and theirs now.
+     */
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public static void impact(net.minecraftforge.event.entity.ProjectileImpactEvent event) {
+        if (!(event.getRayTraceResult() instanceof net.minecraft.world.phys.EntityHitResult hit) || !(hit.getEntity() instanceof ServerPlayer player)) return;
+        Projectile p = event.getProjectile();
+        if (p.level().isClientSide || p.getOwner() == player || event.getImpactResult() != net.minecraftforge.event.entity.ProjectileImpactEvent.ImpactResult.DEFAULT) return;
+        meeting = true;
+        try {
+            if (blocks(player, player.damageSources().thrown(p, p.getOwner()), (float) hit(p)))
+                event.setImpactResult(net.minecraftforge.event.entity.ProjectileImpactEvent.ImpactResult.SKIP_ENTITY);
+        } finally {
+            meeting = false;
+        }
+    }
+
+    /** Sent back at whoever shot it (or back the way it came), faster than it came. */
+    static void send(ServerLevel level, ServerPlayer player, Guard g, Projectile p) {
+        Entity shooter = p.getOwner();
+        Vec3 from = p.position(), v = p.getDeltaMovement();
+        Vec3 to = shooter != null && shooter.isAlive() && shooter.level() == level && shooter.distanceTo(player) < 96
+                ? shooter.getBoundingBox().getCenter() : from.subtract(v.lengthSqr() < 1.0E-4 ? player.getLookAngle().scale(-20) : v.normalize().scale(20));
+        // (a little above, for what falls as it flies)
+        to = to.add(0, to.distanceTo(from) * 0.02, 0);
+        Vec3 way = to.subtract(from).normalize();
+        double speed = Math.max(1.2, v.length() * 1.3);
+        p.setOwner(player);
+        if (p instanceof AbstractHurtingProjectile f) {
+            f.xPower = way.x * 0.1;
+            f.yPower = way.y * 0.1;
+            f.zPower = way.z * 0.1;
+        }
+        p.setDeltaMovement(way.scale(speed));
+        p.hurtMarked = true;
+        struck(level, g);
+        level.playSound(null, p.blockPosition(), SoundEvents.PLAYER_ATTACK_STRONG, SoundSource.PLAYERS, 1.2F, 0.7F);
+    }
+
     static void take(ServerLevel level, ServerPlayer player, Guard g, Projectile p) {
         if (p instanceof AbstractHurtingProjectile) p.discard();
         else p.setDeltaMovement(p.getDeltaMovement().scale(-0.15).add(0, 0.1, 0));
@@ -354,6 +401,11 @@ public final class Parry {
         if (from == null) return false;
         Vec3 way = from.subtract(centre).normalize();
         boolean blast = source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION);
+        // a living shield first, if one is held up and wanted: what the hand holds takes it
+        if (!blast && Postures.on(player, Postures.SHIELD) && Grasp.interpose(player, way, source, amount)) {
+            if (meeting && direct instanceof Projectile shot) shot.discard(); // (stuck in it)
+            return true;
+        }
         for (Guard g : guards) {
             if (!g.ready() && g.linger < 0) continue;
             boolean that = direct != null && g.threat == direct.getId() || cause != null && g.threat == cause.getId();
@@ -366,7 +418,7 @@ public final class Parry {
                 striker.knockback(0.9, -way.x, -way.z);
                 striker.hurtMarked = true;
             }
-            if (direct instanceof Projectile p && !(direct == cause)) take(player.serverLevel(), player, g, p);
+            if (direct instanceof Projectile p && !(direct == cause)) catchOrReturn(player.serverLevel(), player, g, p);
             return true;
         }
         // no hand there: one comes out of the air as the blow lands, between them and it, and takes it
@@ -391,7 +443,7 @@ public final class Parry {
             striker.knockback(0.9, -way.x, -way.z);
             striker.hurtMarked = true;
         }
-        if (direct instanceof Projectile p && direct != cause) take(player.serverLevel(), player, g, p);
+        if (direct instanceof Projectile p && direct != cause) catchOrReturn(player.serverLevel(), player, g, p);
         return true;
     }
 

@@ -20,6 +20,8 @@ public final class RangiPowers {
     /** Bit mask of abilities granted one by one (e.g. by a Black Heart), apart from the full power. */
     private static final String GRANTED = "granted";
     private static final String FRAGMENTS = "soulFragments";
+    /** Abilities taken from the Rangi one by one (who is the Rangi still, holding the rest). */
+    private static final String WITHHELD = "withheld";
 
     private RangiPowers() {
     }
@@ -41,19 +43,74 @@ public final class RangiPowers {
 
     /** Abilities the player may use, as a bit mask over {@link RangiAbility} ordinals. */
     public static int grantedMask(Player player) {
-        return full(player) ? (1 << RangiAbility.values().length) - 1 : read(player).getInt(GRANTED);
+        return full(player) ? ((1 << RangiAbility.values().length) - 1) & ~read(player).getInt(WITHHELD) : read(player).getInt(GRANTED);
+    }
+
+    /**
+     * Why this ability may not be granted to this player on its own (null if it may): it is the Rangi's alone,
+     * or the arms already have their one bearer.
+     */
+    public static net.minecraft.network.chat.Component refusal(Player player, RangiAbility ability) {
+        if (full(player) || !(player instanceof net.minecraft.server.level.ServerPlayer sp)) return null;
+        if (Holders.rangiOnly(ability)) return net.minecraft.network.chat.Component.translatable("rangi.command.rangi_only", ability.displayName());
+        if (ability == RangiAbility.ARMS) {
+            java.util.UUID bearer = Holders.get(sp.server).arms();
+            if (bearer != null && !bearer.equals(sp.getUUID()))
+                return net.minecraft.network.chat.Component.translatable("rangi.command.arms_taken", Holders.name(sp.server, bearer));
+        }
+        return null;
     }
 
     /** Grants these abilities (without the rest of the power); returns whether any was new. */
     public static boolean grant(Player player, RangiAbility... abilities) {
         CompoundTag tag = read(player);
+        if (full(player)) { // (to the Rangi: given back what was taken)
+            int withheld = tag.getInt(WITHHELD), now = withheld;
+            for (RangiAbility a : abilities) now &= ~(1 << a.ordinal());
+            tag.putInt(WITHHELD, now);
+            write(player, tag);
+            return now != withheld;
+        }
         int before = tag.getInt(GRANTED), mask = before;
         for (RangiAbility a : abilities) {
+            if (refusal(player, a) != null) continue; // (the Rangi's alone, or the arms another's)
             mask |= 1 << a.ordinal();
         }
         tag.putInt(GRANTED, mask);
         write(player, tag);
-        return mask != before && !full(player);
+        if ((mask & ~before & 1 << RangiAbility.ARMS.ordinal()) != 0 && player instanceof net.minecraft.server.level.ServerPlayer sp)
+            Holders.get(sp.server).setArms(sp.getUUID());
+        return mask != before;
+    }
+
+    /**
+     * Takes these abilities away, leaving the rest (one who held the whole power keeps every other ability,
+     * one by one); returns whether any was held. What guards them through an ability taken ends with it.
+     */
+    public static boolean revoke(Player player, RangiAbility... abilities) {
+        int before = grantedMask(player), mask = before;
+        for (RangiAbility a : abilities) mask &= ~(1 << a.ordinal());
+        if (mask == before) return false;
+        CompoundTag tag = read(player);
+        if (tag.getBoolean(HAS_POWER)) { // (from the Rangi: withheld, who is the Rangi still)
+            int withheld = tag.getInt(WITHHELD);
+            for (RangiAbility a : abilities) withheld |= 1 << a.ordinal();
+            tag.putInt(WITHHELD, withheld);
+        } else {
+            if (mask == 0) tag.remove(GRANTED);
+            else tag.putInt(GRANTED, mask);
+            if ((before & ~mask & 1 << RangiAbility.ARMS.ordinal()) != 0 && player instanceof net.minecraft.server.level.ServerPlayer sp
+                    && sp.getUUID().equals(Holders.get(sp.server).arms())) Holders.get(sp.server).setArms(null);
+        }
+        write(player, tag);
+        if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
+            java.util.List<RangiAbility> gone = java.util.List.of(abilities);
+            if (gone.contains(RangiAbility.LAUNCH)) io.github.miguellopesdel.rangi.launch.BodyLock.release(sp);
+            if (gone.contains(RangiAbility.LAW)) io.github.miguellopesdel.rangi.law.Laws.forget(sp);
+            if (gone.contains(RangiAbility.HIERARCHY)) io.github.miguellopesdel.rangi.authority.Hierarchy.forget(sp.getUUID());
+            if (gone.contains(RangiAbility.SUPREMACY)) io.github.miguellopesdel.rangi.authority.Supremacy.forget(sp.getUUID());
+        }
+        return true;
     }
 
     /** Black soul fragments this player has taken from black-hearted creatures. */
@@ -79,9 +136,27 @@ public final class RangiPowers {
         io.github.miguellopesdel.rangi.authority.Supremacy.forget(player.getUUID());
     }
 
-    public static void set(Player player, boolean value) {
+    /**
+     * The whole power given or taken. There is one Rangi: given while another is, nothing changes (false).
+     * Taking it takes all of it (arms held on one's own too).
+     */
+    public static boolean set(Player player, boolean value) {
+        if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
+            Holders h = Holders.get(sp.server);
+            java.util.UUID id = sp.getUUID();
+            if (value && h.rangi() != null && !h.rangi().equals(id)) return false;
+            if (value) {
+                h.setRangi(id);
+                // (the bearer of the arms become the Rangi: the arms' place is free for another)
+                if (id.equals(h.arms())) h.setArms(null);
+            } else {
+                if (id.equals(h.rangi())) h.setRangi(null);
+                if (id.equals(h.arms())) h.setArms(null);
+            }
+        }
         CompoundTag tag = read(player);
         tag.putBoolean(HAS_POWER, value);
+        tag.remove(WITHHELD);
         if (!value) {
             tag.remove(GRANTED); // taking the power takes all of it
         }
@@ -89,6 +164,7 @@ public final class RangiPowers {
         if (!value && player instanceof net.minecraft.server.level.ServerPlayer sp) {
             lost(sp);
         }
+        return true;
     }
 
     public static EyeMode eyeMode(Player player) {

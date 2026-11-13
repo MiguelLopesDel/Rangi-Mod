@@ -68,7 +68,9 @@ class VoiceCatalogTest {
     }
     @Test void staleHeldStateDoesNotExposeCommandsAfterArmsAreRevoked() {
         var options = VoiceOptions.catalog(1 << RangiAbility.HEART.ordinal(), true, true, true);
-        for (var o : options) assertTrue(o.kind() == VoiceInterpreter.Kind.ABILITY || o.kind() == VoiceInterpreter.Kind.USE, o.label());
+        // (one's own inventory is no power of the arms: it stays)
+        for (var o : options) assertTrue(o.kind() == VoiceInterpreter.Kind.ABILITY || o.kind() == VoiceInterpreter.Kind.USE
+                || o.kind() == VoiceInterpreter.Kind.INVENTORY, o.label());
     }
     @Test void extractionAllowsPreparationButNotPrematureExecutionOrTransportControls() {
         for (int stage = 0; stage <= 11; stage++) {

@@ -85,6 +85,8 @@ public final class VoiceCommands {
                 }
             }
             case USE -> { done = intent.execute() && RangiPowers.can(p, s.selected); if (done) done = use(p); }
+            case STOP -> done = stop(p);
+            case INVENTORY -> done = false; // (opened on the player's own side)
         }
         Hearts.sendState(p);
         boolean selectedOnly = !intent.execute() && switch (o.kind()) {
@@ -99,6 +101,27 @@ public final class VoiceCommands {
         } : intent.execute() ? "rangi.voice.executed" : "rangi.voice.applied";
         reply(p, s.id, done ? feedback : "rangi.voice.unavailable", o.label(), scope);
     }
+    /**
+     * "Stop", as what the arms are about just now has it: a standing legion stands still; a dig stops; lifting
+     * hands set their rider down. False if they are about none of these.
+     */
+    private static boolean stop(ServerPlayer p) {
+        if (!RangiPowers.can(p, RangiAbility.ARMS)) return false;
+        if (Legion.active(p)) {
+            Legion.bid(p, Legion.Behavior.STILL.ordinal());
+            return true;
+        }
+        if (Excavate.digging(p)) {
+            Excavate.use(p);
+            return true;
+        }
+        if (Lift.active(p)) {
+            Lift.stop(p);
+            return true;
+        }
+        return false;
+    }
+
     private static boolean select(ServerPlayer p, int ability, int mode) {
         if (!AbilityGroup.validChoice(RangiPowers.grantedMask(p), ability, mode)) return false;
         if (ability == RangiAbility.ARMS.ordinal()) {

@@ -5,7 +5,7 @@ import java.util.*;
 
 /** Resolves final transcripts against a bounded, context-specific command vocabulary. */
 public final class VoiceInterpreter {
-    public enum Kind { ABILITY, UPROOT_FATE, GRASP_FATE, SCOPE, ORDER, NEARER, FARTHER, TURN, USE, HELP, CANCEL }
+    public enum Kind { ABILITY, UPROOT_FATE, GRASP_FATE, SCOPE, ORDER, NEARER, FARTHER, TURN, USE, HELP, CANCEL, STOP, INVENTORY }
     public record Option(Kind kind, int ability, int value, String label, List<String> aliases) {
         public Option { aliases = aliases.stream().map(VoiceInterpreter::normalize).filter(s -> !s.isEmpty()).distinct().toList(); }
     }

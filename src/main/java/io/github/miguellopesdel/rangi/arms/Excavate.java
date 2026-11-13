@@ -93,6 +93,12 @@ public final class Excavate {
         return SHAPES.getOrDefault(player.getUUID(), Shape.VEIN);
     }
 
+    /** Whether this owner's hand is digging now. */
+    public static boolean digging(ServerPlayer player) {
+        Dig dig = DIGS.get(player.getUUID());
+        return dig != null && dig.fading < 0;
+    }
+
     /** R: the next shape (told by the client, which shows it). */
     public static void choose(ServerPlayer player, int shape) {
         if (shape < 0 || shape >= Shape.values().length) return;

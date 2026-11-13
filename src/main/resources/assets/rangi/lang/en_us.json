@@ -898,5 +898,9 @@
   "rangi.excavate.nothing": "Nothing to dig there",
   "rangi.excavate.done": "%s blocks dug",
   "rangi.legion.techniques": "Techniques…",
-  "rangi.legion.techniques.desc": "Back to the arms' techniques wheel: choose another (the legion and the hand go on with what they were doing)."
+  "rangi.legion.techniques.desc": "Back to the arms' techniques wheel: choose another (the legion and the hand go on with what they were doing).",
+  "rangi.voice.execution": "Commands: %s",
+  "rangi.voice.execution.off": "select only",
+  "rangi.voice.execution.explicit": "carry out with \"agora\"",
+  "rangi.voice.execution.speech": "carry out as said"
 }

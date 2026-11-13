@@ -161,6 +161,16 @@ public final class ClientVoice {
                     }
                     String text = settings().expand(raw);
                     if (text.length() > 256) { show("rangi.voice.unknown"); sendCancel(id); return; }
+                    // one's own inventory: opened here, nothing told to the server
+                    if (!demo && finalIntent.accepted() && finalIntent.intent().option().kind() == VoiceInterpreter.Kind.INVENTORY) {
+                        sendCancel(id);
+                        show("rangi.voice.heard", raw);
+                        mc.setScreen(new net.minecraft.client.gui.screens.inventory.InventoryScreen(mc.player));
+                        return;
+                    }
+                    // carried out as it is said, if so set (as though "agora" had been said)
+                    if (execute && capturedSettings.executeOnSpeech && !VoiceInterpreter.contains(VoiceInterpreter.normalize(text), "agora"))
+                        text = text + " agora";
                     if (review == VoiceInterpreter.Review.CONFIRM && !demo) {
                         pending = new Pending(id, text, captured, started + 12_000_000_000L);
                         show("rangi.voice.confirm", raw, finalIntent.intent().option().label(), CONFIRM.getTranslatedKeyMessage());

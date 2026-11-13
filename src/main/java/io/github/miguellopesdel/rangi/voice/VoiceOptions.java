@@ -114,6 +114,11 @@ public final class VoiceOptions {
         if (armsGranted) for (Legion.Behavior b : Legion.Behavior.values())
             out.add(option(ORDER, RangiAbility.ARMS.ordinal(), b.ordinal(), name("rangi.legion." + b.name().toLowerCase(Locale.ROOT))));
         out.add(option(USE, -1, 0, "habilidade atual", "usar agora", "executar agora"));
+        // one's own inventory (opened on one's own side, never told to the server)
+        out.add(option(INVENTORY, -1, 0, "mochila", "abrir mochila", "abre mochila", "abrir inventario", "abre inventario", "inventario",
+                "abrir bolsa", "abre bolsa"));
+        // stopping what the arms are about, whatever that is just now (see VoiceCommands.stop)
+        if (armsGranted) out.add(option(STOP, -1, 0, "parar", "pare", "parem", "pararem", "chega"));
         return List.copyOf(out);
     }
     public static String vocabulary(List<VoiceInterpreter.Option> options, int selected) {

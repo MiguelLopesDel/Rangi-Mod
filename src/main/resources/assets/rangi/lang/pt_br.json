@@ -898,5 +898,9 @@
   "rangi.excavate.nothing": "Nada que dê para escavar ali",
   "rangi.excavate.done": "%s blocos escavados",
   "rangi.legion.techniques": "Técnicas…",
-  "rangi.legion.techniques.desc": "Volta para a roda de técnicas dos braços: escolha outra (a legião e a mão continuam o que estavam fazendo)."
+  "rangi.legion.techniques.desc": "Volta para a roda de técnicas dos braços: escolha outra (a legião e a mão continuam o que estavam fazendo).",
+  "rangi.voice.execution": "Comandos: %s",
+  "rangi.voice.execution.off": "só selecionar",
+  "rangi.voice.execution.explicit": "executar com \"agora\"",
+  "rangi.voice.execution.speech": "executar ao falar"
 }

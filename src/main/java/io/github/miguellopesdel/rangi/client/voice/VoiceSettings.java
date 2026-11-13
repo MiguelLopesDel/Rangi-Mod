@@ -12,6 +12,8 @@ public final class VoiceSettings {
     public boolean autoStartService = true;
     public String serviceDirectory = "";
     public boolean allowExecution = false;
+    /** With execution allowed: every command heard is carried out at once, as said (no "agora" needed). */
+    public boolean executeOnSpeech = false;
     /** Both recognizers together (see ClientVoice), the open one a large fast model: the most right, the fewest wrong. */
     public String engine = "hybrid";
     public String model = "turbo";

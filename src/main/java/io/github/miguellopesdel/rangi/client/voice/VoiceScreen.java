@@ -20,8 +20,13 @@ public final class VoiceScreen extends Screen {
         addRenderableWidget(Button.builder(text("rangi.voice.enabled", s.enabled), b -> {
             ClientVoice.cancel(); s.enabled = !s.enabled; s.save(); b.setMessage(text("rangi.voice.enabled", s.enabled));
         }).bounds(x, y, 147, 20).build());
-        addRenderableWidget(Button.builder(text("rangi.voice.execute", s.allowExecution), b -> {
-            ClientVoice.cancel(); s.allowExecution = !s.allowExecution; s.save(); b.setMessage(text("rangi.voice.execute", s.allowExecution));
+        // only choosing; carrying out what is said with "agora"; carrying out everything as it is said
+        addRenderableWidget(Button.builder(execution(s), b -> {
+            ClientVoice.cancel();
+            if (!s.allowExecution) s.allowExecution = true;
+            else if (!s.executeOnSpeech) s.executeOnSpeech = true;
+            else { s.allowExecution = false; s.executeOnSpeech = false; }
+            s.save(); b.setMessage(execution(s));
         }).bounds(x + 153, y, 147, 20).build());
         addRenderableWidget(Button.builder(text("rangi.voice.device", s.microphone.isEmpty() ? text("rangi.voice.default_device").getString() : s.microphone), b -> {
             ClientVoice.cancel(); int index = devices.indexOf(s.microphone);
@@ -46,6 +51,10 @@ public final class VoiceScreen extends Screen {
             try { LocalTranscriber.endpoint(endpoint.getValue()); s.endpoint = endpoint.getValue(); s.save(); onClose(); }
             catch (RuntimeException ignored) { endpoint.setTextColor(0xFF5555); }
         }).bounds(x + 153, y + 132, 147, 20).build());
+    }
+    private static Component execution(VoiceSettings s) {
+        return text("rangi.voice.execution", text(!s.allowExecution ? "rangi.voice.execution.off"
+                : s.executeOnSpeech ? "rangi.voice.execution.speech" : "rangi.voice.execution.explicit"));
     }
     @Override public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
         renderBackground(g); super.render(g, mouseX, mouseY, partial);

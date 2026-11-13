@@ -273,7 +273,22 @@
   ],
   "rangi.legion.barrier": [
     "fechar a cúpula",
-    "criar uma barreira"
+    "criar uma barreira",
+    "barreira",
+    "escudo",
+    "proteção",
+    "cúpula aberta",
+    "levantar escudo",
+    "erguer a cúpula"
+  ],
+  "rangi.legion.closed": [
+    "cúpula total",
+    "cúpula fechada",
+    "cúpula completa",
+    "fechar tudo",
+    "esfera",
+    "escudo total",
+    "proteção total"
   ],
   "rangi.legion.ravage": [
     "destrua o mundo",

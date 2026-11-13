@@ -954,7 +954,7 @@
   "rangi.voice.phrases.do.title": "Executar",
   "rangi.voice.phrases.do": "Diga \"agora\" no fim (\"arremessar agora\"), ou escolha \"executar ao falar\" na aba Geral para que tudo o que for reconhecido seja feito na hora.",
   "rangi.voice.phrases.off.title": "Ligar, desligar e parar",
-  "rangi.voice.phrases.off": "\"desligar o aparar\", \"desativar a legião\", \"desabilitar os braços\", \"ligar o aparar\"; \"parar\" deixa a legião parada, para a escavação ou pousa as mãos.",
+  "rangi.voice.phrases.off": "\"desligar o aparar\", \"desativar a legião\", \"desabilitar os braços\", \"ligar o aparar\", \"tirar a cúpula\", \"desativar escudo\" (a legião continua erguida), \"cúpula total\"; \"parar\" deixa a legião parada, para a escavação ou pousa as mãos.",
   "rangi.voice.phrases.held.title": "Segurando algo",
   "rangi.voice.phrases.held": "\"arremessar\", \"esmagar\", \"cravar\", \"devolver\", \"mais perto\", \"mais longe\", \"girar\"; com uma criatura na mão: \"surrar\", \"espancar\", \"soltar\".",
   "rangi.voice.phrases.everyday.title": "No dia a dia",

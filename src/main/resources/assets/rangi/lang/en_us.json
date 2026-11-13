@@ -954,7 +954,7 @@
   "rangi.voice.phrases.do.title": "Carry out",
   "rangi.voice.phrases.do": "Say \"agora\" at the end, or choose \"carry out as said\" on the General tab so whatever is recognized is done at once.",
   "rangi.voice.phrases.off.title": "Turn on, off, stop",
-  "rangi.voice.phrases.off": "\"desligar o aparar\", \"desativar a legião\", \"desabilitar os braços\", \"ligar o aparar\"; \"parar\" stills the legion, stops a dig or sets the hands down.",
+  "rangi.voice.phrases.off": "\"desligar o aparar\", \"desativar a legião\", \"desabilitar os braços\", \"ligar o aparar\", \"tirar a cúpula\", \"desativar escudo\" (the legion stays up), \"cúpula total\"; \"parar\" stills the legion, stops a dig or sets the hands down.",
   "rangi.voice.phrases.held.title": "Holding something",
   "rangi.voice.phrases.held": "\"arremessar\", \"esmagar\", \"cravar\", \"devolver\", \"mais perto\", \"mais longe\", \"girar\"; with a creature in hand: \"surrar\", \"espancar\", \"soltar\".",
   "rangi.voice.phrases.everyday.title": "Everyday",

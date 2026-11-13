@@ -366,6 +366,12 @@ public final class Legion {
         return HOSTS.containsKey(player.getUUID());
     }
 
+    /** The order the risen legion is under (its ordinal), or -1 if it is not risen. */
+    public static int order(ServerPlayer player) {
+        Host host = HOSTS.get(player.getUUID());
+        return host == null ? -1 : host.behavior.ordinal();
+    }
+
     /** V: the legion rises (or, risen, sinks away). */
     public static void toggle(ServerPlayer player) {
         if (active(player)) {

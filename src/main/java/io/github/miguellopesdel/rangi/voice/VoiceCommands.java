@@ -162,6 +162,10 @@ public final class VoiceCommands {
         return o.ability() == RangiAbility.ARMS.ordinal() ? o.value() : -2;
     }
 
+    private static boolean dome(int order) {
+        return order == Legion.Behavior.BARRIER.ordinal() || order == Legion.Behavior.CLOSED.ordinal();
+    }
+
     private static boolean legionMode(int mode) {
         return mode == ManifestArms.LEGION || mode == ManifestArms.REARGUARD || mode == ManifestArms.BEATDOWN;
     }
@@ -173,6 +177,13 @@ public final class VoiceCommands {
         if (mode == -1) {
             ManifestArms.dismiss(p);
             if (Excavate.digging(p)) Excavate.use(p);
+            return true;
+        }
+        // an order said to be off ("tirar a cúpula", "desativar escudo"): the legion leaves it and keeps watch instead,
+        // still risen; the dome, open or shut, is one thing to take down whichever was named
+        if (o.kind() == VoiceInterpreter.Kind.ORDER) {
+            int now = Legion.order(p);
+            if (now >= 0 && (now == o.value() || dome(now) && dome(o.value()))) Legion.bid(p, Legion.Behavior.GUARD.ordinal());
             return true;
         }
         if (legionMode(mode)) {

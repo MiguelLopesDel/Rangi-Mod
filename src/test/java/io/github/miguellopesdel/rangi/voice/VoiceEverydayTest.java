@@ -32,6 +32,36 @@ class VoiceEverydayTest {
         assertEquals(RangiAbility.ARMS.ordinal(), r.intent().option().ability(), phrase);
     }
 
+    private static final int BARRIER = io.github.miguellopesdel.rangi.arms.Legion.Behavior.BARRIER.ordinal();
+    private static final int CLOSED = io.github.miguellopesdel.rangi.arms.Legion.Behavior.CLOSED.ordinal();
+
+    @ParameterizedTest @ValueSource(strings = {"tirar cúpula", "tirar a cúpula", "desabilitar cúpula", "desativar escudo",
+            "desativar proteção", "desligar a cúpula", "abaixar o escudo", "remover a barreira"})
+    void theDomeIsTakenDownBySpeech(String phrase) {
+        var r = VoiceInterpreter.resolve(phrase, ALL, false);
+        assertTrue(r.accepted(), phrase + ": " + r.error());
+        assertEquals(VoiceInterpreter.Switch.OFF, r.intent().turn(), phrase);
+        assertEquals(VoiceInterpreter.Kind.ORDER, r.intent().option().kind(), phrase);
+        int order = r.intent().option().value();
+        assertTrue(order == BARRIER || order == CLOSED, phrase + " -> " + r.intent().option().label());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"cúpula total", "cúpula fechada", "proteção total", "escudo total"})
+    void theWholeDomeIsTheShutOne(String phrase) {
+        var r = VoiceInterpreter.resolve(phrase, ALL, true);
+        assertTrue(r.accepted(), phrase + ": " + r.error());
+        assertEquals(VoiceInterpreter.Kind.ORDER, r.intent().option().kind(), phrase);
+        assertEquals(CLOSED, r.intent().option().value(), phrase);
+        assertEquals(VoiceInterpreter.Switch.NONE, r.intent().turn(), phrase);
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"cúpula", "escudo", "proteção"})
+    void theDomeIsTheOpenOne(String phrase) {
+        var r = VoiceInterpreter.resolve(phrase, ALL, true);
+        assertTrue(r.accepted(), phrase + ": " + r.error());
+        assertEquals(BARRIER, r.intent().option().value(), phrase);
+    }
+
     @Test
     void turningOnCarriesOutOnlyWhereThatIsAllowedAndARefusalIsRefused() {
         var on = VoiceInterpreter.resolve("ligar o aparar", ALL, true);

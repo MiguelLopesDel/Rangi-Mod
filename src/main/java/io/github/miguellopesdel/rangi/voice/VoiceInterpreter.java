@@ -16,7 +16,8 @@ public final class VoiceInterpreter {
     }
     /** The ways of saying a thing is to be turned off, and on. */
     private static final Set<String> OFF_WORDS = Set.of("desligar", "desliga", "desligue", "desabilitar", "desabilita", "desabilite",
-            "desativar", "desativa", "desative", "encerrar", "encerra", "encerre", "dispensar", "dispensa", "dispense");
+            "desativar", "desativa", "desative", "encerrar", "encerra", "encerre", "dispensar", "dispensa", "dispense",
+            "tirar", "tira", "tire", "remover", "remove", "remova", "abaixar", "abaixa", "abaixe");
     private static final Set<String> ON_WORDS = Set.of("ligar", "liga", "ligue", "habilitar", "habilita", "habilite");
     public enum Review { DIRECT, CONFIRM, REJECT }
     public static Review review(Result result, boolean uncertainCoverage) {
@@ -159,6 +160,9 @@ public final class VoiceInterpreter {
     static String correct(String text, List<Option> options) {
         if (text.isEmpty()) return text;
         Set<String> vocabulary = new HashSet<>(COMMON);
+        // (every way of turning off or on is a word of its own, never mistaken for another)
+        vocabulary.addAll(OFF_WORDS);
+        vocabulary.addAll(ON_WORDS);
         vocabulary.addAll(FILLERS);
         for (Option o : options) for (String alias : o.aliases) vocabulary.addAll(Arrays.asList(alias.split(" ")));
         vocabulary.removeIf(w -> w.length() < 3 || GUARDED.contains(w));

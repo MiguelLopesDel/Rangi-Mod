@@ -1,13 +1,16 @@
 package io.github.miguellopesdel.rangi.client;
 
-import io.github.miguellopesdel.rangi.arms.Grasp;
 import io.github.miguellopesdel.rangi.network.LegionPacket;
 import net.minecraft.client.Minecraft;
 
-/** What this client knows of its own player's hand: whether it holds something, and the fate chosen for it. */
+import java.util.HashMap;
+import java.util.Map;
+
+/** What this client knows of its own player's hands: which are out, what each holds, and the fate chosen for them. */
 public final class ClientGrasp {
-    private static int held = -1, fate;
-    private static boolean present;
+    /** Each of one's own hands out (by the number it is known by), and what it holds (-1 nothing). */
+    private static final Map<Integer, Integer> HELD = new HashMap<>();
+    private static int fate;
     private static Object world;
 
     private ClientGrasp() {
@@ -17,35 +20,42 @@ public final class ClientGrasp {
         Object current = Minecraft.getInstance().level;
         if (world != current) {
             world = current;
-            held = -1;
-            present = false;
+            HELD.clear();
         }
     }
 
-    /** Every legion packet passes here; only the own player's hand is kept. */
+    /** Every legion packet passes here; only the own player's hands are kept. */
     public static void accept(LegionPacket packet) {
         sync();
         var mc = Minecraft.getInstance();
-        if (mc.player == null || packet.owner() != Grasp.key(mc.player.getId())) return;
+        int key = packet.owner();
+        if (mc.player == null || !ClientArms.graspKey(key) || ClientArms.ownerOf(key) != mc.player.getId()) return;
         if (!packet.present()) {
-            held = -1;
-            present = false;
+            HELD.remove(key);
             return;
         }
-        present = true;
         fate = packet.behavior();
-        held = packet.captives().length > 0 ? packet.captives()[0] : -1;
+        HELD.put(key, packet.captives().length > 0 ? packet.captives()[0] : -1);
     }
 
-    /** Whether one's own hand is out at all (reaching for something, or holding it). */
+    /** Whether one's own hands are out at all (reaching for something, or holding it). */
     public static boolean ownBusy() {
         sync();
-        return present;
+        return !HELD.isEmpty();
     }
 
     public static boolean ownHolding() {
         sync();
-        return held >= 0;
+        for (int id : HELD.values()) if (id >= 0) return true;
+        return false;
+    }
+
+    /** How many things one's own hands hold. */
+    public static int ownCount() {
+        sync();
+        int n = 0;
+        for (int id : HELD.values()) if (id >= 0) n++;
+        return n;
     }
 
     public static int fate() {

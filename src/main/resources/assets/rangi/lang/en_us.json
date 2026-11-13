@@ -737,6 +737,8 @@
   "rangi.grasp.crush.desc": "Squeezed in the fist, harder each time, four times, until nothing is left; what it drops comes to you.",
   "rangi.grasp.place": "Set down",
   "rangi.grasp.place.desc": "Carried to where you aim and set down on the ground there, gently, unhurt.",
+  "rangi.grasp.sweep_on": "Sweep: run your aim over creatures to seize them (V to end)",
+  "rangi.grasp.sweep_off": "Sweep ended",
   "rangi.grasp.nothing": "Nothing before you to seize",
   "rangi.grasp.held": "Seized. %s (B to choose, V to do it)",
   "rangi.grasp.chosen": "Hand: %s",

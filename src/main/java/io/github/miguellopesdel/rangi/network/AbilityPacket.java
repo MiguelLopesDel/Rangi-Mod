@@ -44,6 +44,7 @@ public record AbilityPacket(Action action) {
                 Hearts.sendState(player);
             }
             case RELEASE_USE -> {
+                io.github.miguellopesdel.rangi.arms.Grasp.release(player);
                 if (RangiPowers.selected(player) == RangiAbility.LAUNCH) {
                     io.github.miguellopesdel.rangi.launch.AirCuts.release(player);
                 }

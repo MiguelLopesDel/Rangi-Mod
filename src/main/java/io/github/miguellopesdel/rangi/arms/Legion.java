@@ -1582,7 +1582,7 @@ public final class Legion {
         }
         host.focus = foe.getId();
         // (held by their hand: the hand takes it out into the open for them)
-        if (held == foe) Grasp.holdAt(player, () -> arena(player, foe));
+        if (held == foe) Grasp.holdAt(player, foe, () -> arena(player, foe));
         obey(player, host, Behavior.BEATDOWN);
         player.serverLevel().playSound(null, foe.blockPosition(), SoundEvents.WARDEN_ROAR, SoundSource.PLAYERS, 1.2F, 1.2F);
     }

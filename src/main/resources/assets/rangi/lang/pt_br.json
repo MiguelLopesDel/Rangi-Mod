@@ -737,6 +737,8 @@
   "rangi.grasp.crush.desc": "Espremido no punho, mais forte a cada aperto, quatro vezes, até não sobrar nada; o que ele dropa vem até você.",
   "rangi.grasp.place": "Soltar",
   "rangi.grasp.place.desc": "Levado até onde você mira e posto no chão ali, devagar, sem se machucar.",
+  "rangi.grasp.sweep_on": "Varredura: passe a mira pelos mobs para agarrá-los (V para encerrar)",
+  "rangi.grasp.sweep_off": "Varredura encerrada",
   "rangi.grasp.nothing": "Nada à sua frente para agarrar",
   "rangi.grasp.held": "Agarrado. %s (B escolhe, V executa)",
   "rangi.grasp.chosen": "Mão: %s",

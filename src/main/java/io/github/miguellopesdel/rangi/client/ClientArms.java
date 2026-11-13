@@ -89,7 +89,13 @@ public final class ClientArms {
         if (key > -4_000_000) return -key - 3_000_000;  // prospecting
         if (key > -5_000_000) return -key - 4_000_000;  // tearing up the world
         if (key > -6_000_000) return -key - 5_000_000;  // digging
-        return -key - 6_000_000;                         // the hand under one's feet as one falls
+        if (key > -7_000_000) return -key - 6_000_000;  // the hand under one's feet as one falls
+        return (-key - 7_000_001) % 1_000_000;           // every hand after the first
+    }
+
+    /** Whether a key is one of the hands that take creatures (the first, or any after it). */
+    static boolean graspKey(int key) {
+        return key < 0 && key > -1_000_000 || key <= -7_000_000;
     }
 
     public static void accept(ArmsPacket packet) {

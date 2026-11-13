@@ -195,10 +195,11 @@ public final class ClientLegion {
                         // (and the hand that breaks a fall, under one's feet, as big as it is told)
                         || e.getKey() <= -6_000_000 && e.getKey() > -7_000_000;
                 // (and a hand come to play with what the single hand holds, as big as it is told)
-                boolean single = e.getKey() < 0 && e.getKey() > -1_000_000;
+                boolean single = ClientArms.graspKey(e.getKey());
                 sized = parrying ? b.arms()[i * S + 7] / 0.3 : single && b.arms()[i * S + 7] > 0 ? b.arms()[i * S + 7] / 0.3 : Double.NaN;
                 try {
-                    arm(frame, root, tip, grip, grow, clock, i, cam, captive, shell, e.getKey() < 0 && e.getKey() > -2_500_000 ? solid() : null);
+                    arm(frame, root, tip, grip, grow, clock, i, cam, captive, shell,
+                            e.getKey() < 0 && e.getKey() > -2_500_000 || e.getKey() <= -7_000_000 ? solid() : null);
                 } finally {
                     sized = Double.NaN;
                 }

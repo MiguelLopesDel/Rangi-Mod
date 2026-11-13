@@ -75,6 +75,19 @@ public final class Grasp {
     private static final int SQUEEZES = 4, SQUEEZE_TICKS = 12;
     /** Blocks thrown into the air at once, all told (each is a thing to move and draw). */
     private static final int DEBRIS_MAX = 96;
+    /** The most hands out at once; ticks between one hand and the next doing what was chosen (a wave, not a block). */
+    public static final int MOST = 16;
+    private static final int WAVE = 3;
+    /** Ticks V is held before what the gaze crosses is taken as it goes (a tap takes only what it is on). */
+    private static final int SWEEP_AFTER = 3, SWEEP_MAX = 20 * 30;
+    /**
+     * Two taps of V this near (ticks) start a sweep that goes on without V held, until V again (for those who
+     * cannot turn while holding a key: a touchpad stops while one is down); and so a tap with hands out waits
+     * this long to be sure it is not the first of two; and how long such a sweep goes on at most.
+     */
+    private static final int DOUBLE = 7, LATCH_MAX = 20 * 60;
+    /** How wide the fan of held things before its owner opens at most (radians). */
+    private static final double FAN = Math.toRadians(140);
 
     /** Things a hand does with what it has held a long while, for fun. */
     enum Play { NONE, CHIN, PAT, RUB, CATCH, TWIRL, SHAKE }
@@ -114,14 +127,40 @@ public final class Grasp {
         java.util.function.Supplier<Vec3> holdAt;
         /** How far out before its owner it holds what it took (the mouse wheel sends it out or brings it in). */
         double ahead = 7;
+        /** Which of its owner's hands this is (where it comes out of the air, and the number clients know it by). */
+        final int slot;
+        /** What it is to do once its turn in the wave comes, and when that is. */
+        Fate pending;
+        long startAt;
+        /** Its place across the row of them as they were let go of (0 the middle; one apart per place). */
+        double spread;
 
-        Hand(ServerPlayer player) {
-            root = shoulder(player);
+        Hand(ServerPlayer player, int slot) {
+            this.slot = slot;
+            root = shoulder(player, slot);
             tip = root;
             goal = root;
             born = player.level().getGameTime();
         }
     }
+
+    /** All of one owner's hands, and whether V is held to take whatever the gaze crosses. */
+    private static final class Group {
+        final List<Hand> hands = new ArrayList<>();
+        Fate fate = Fate.PLACE;
+        double ahead = 7;
+        boolean sweeping;
+        long pressedAt;
+        /** V pressed with hands out, not yet known to be a tap (do what was chosen) or a hold (take more). */
+        boolean tapPending;
+        /** A sweep started by two taps, going on with V let go of. */
+        boolean latched;
+        /** A tap's doing, waiting to be sure no second tap follows (-1 none). */
+        long performAt = -1;
+    }
+
+    /** When each owner last let go of a quick tap of V (for a second to follow). */
+    private static final Map<UUID, Long> TAPPED = new HashMap<>();
 
     /**
      * What a hand holds is put back where the hand keeps it once everything in the world has moved this
@@ -131,25 +170,27 @@ public final class Grasp {
     @SubscribeEvent
     public static void pin(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || HANDS.isEmpty()) return;
-        for (Hand hand : HANDS.values()) {
-            Entity e = hand.held;
-            if (e == null || hand.pinned == null || !e.isAlive() || hand.fading >= 0) continue;
-            Restless.put(e, hand.pinned);
-            if (e.position().distanceToSqr(hand.pinned) > 1.0E-4) e.teleportTo(hand.pinned.x, hand.pinned.y, hand.pinned.z);
-            e.setDeltaMovement(Vec3.ZERO);
-            e.fallDistance = 0;
-        }
+        for (Group g : HANDS.values())
+            for (Hand hand : g.hands) {
+                Entity e = hand.held;
+                if (e == null || hand.pinned == null || !e.isAlive() || hand.fading >= 0) continue;
+                Restless.put(e, hand.pinned);
+                if (e.position().distanceToSqr(hand.pinned) > 1.0E-4) e.teleportTo(hand.pinned.x, hand.pinned.y, hand.pinned.z);
+                e.setDeltaMovement(Vec3.ZERO);
+                e.fallDistance = 0;
+            }
     }
 
     /** Held, it steers nowhere of itself: whatever way it would go is stopped before it goes. */
     @SubscribeEvent
     public static void heldStill(net.minecraftforge.event.entity.living.LivingEvent.LivingTickEvent event) {
         if (HANDS.isEmpty() || event.getEntity().level().isClientSide) return;
-        for (Hand hand : HANDS.values())
-            if (hand.held == event.getEntity() && hand.fading < 0) {
-                event.getEntity().setDeltaMovement(Vec3.ZERO);
-                return;
-            }
+        for (Group g : HANDS.values())
+            for (Hand hand : g.hands)
+                if (hand.held == event.getEntity() && hand.fading < 0) {
+                    event.getEntity().setDeltaMovement(Vec3.ZERO);
+                    return;
+                }
     }
 
     /** A creature hurled, as a body in flight (see {@link Ballistics}): boring on through whatever it has the force for. */
@@ -163,27 +204,50 @@ public final class Grasp {
         }
     }
 
-    private static final Map<UUID, Hand> HANDS = new HashMap<>();
+    private static final Map<UUID, Group> HANDS = new HashMap<>();
     private static final Map<UUID, List<Flung>> FLUNG = new HashMap<>();
     private static final List<FallingBlockEntity> DEBRIS = new ArrayList<>();
 
     private Grasp() {
     }
 
-    /** The number clients know the hand by: its owner's, made negative (a legion goes by the owner's own). */
+    /** The number clients know the (first) hand by: its owner's, made negative (a legion goes by the owner's own). */
     public static int key(int owner) {
         return -owner - 1;
     }
 
-    /** Whether the hand is out at all (reaching for something, holding it, doing with it what was chosen). */
+    /**
+     * The number clients know one of an owner's hands by: the first as {@link #key(int)}, every other
+     * below all the other kinds of hand, a million numbers apart each.
+     */
+    public static int key(int owner, int slot) {
+        return slot == 0 ? key(owner) : -owner - 1 - 7_000_000 - (slot - 1) * 1_000_000;
+    }
+
+    private static boolean live(Hand hand) {
+        return hand.fading < 0;
+    }
+
+    private static List<Hand> live(Group g) {
+        List<Hand> out = new ArrayList<>();
+        for (Hand h : g.hands) if (live(h)) out.add(h);
+        return out;
+    }
+
+    /** Whether the hands are out at all (reaching for something, holding it, doing with it what was chosen, or V held to take more). */
     public static boolean busy(ServerPlayer player) {
-        Hand hand = HANDS.get(player.getUUID());
-        return hand != null && hand.fading < 0;
+        Group g = HANDS.get(player.getUUID());
+        if (g == null) return false;
+        if (g.sweeping) return true;
+        for (Hand h : g.hands) if (live(h)) return true;
+        return false;
     }
 
     public static boolean holding(ServerPlayer player) {
-        Hand hand = HANDS.get(player.getUUID());
-        return hand != null && hand.held != null && hand.fading < 0;
+        Group g = HANDS.get(player.getUUID());
+        if (g == null) return false;
+        for (Hand h : g.hands) if (live(h) && h.held != null) return true;
+        return false;
     }
 
     private static boolean listening;
@@ -198,57 +262,187 @@ public final class Grasp {
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(Grasp.class);
     }
 
-    /** V: the hand reaches for what its owner looks at; holding it, does with it what was chosen. */
+    /**
+     * V: a hand reaches for what its owner looks at (and, V held, another for everything the gaze crosses).
+     * With hands out, a tap does with every held one what was chosen, one after another (aimed wherever, at a
+     * creature too); held, V takes more instead, whatever the gaze crosses.
+     */
     public static void use(ServerPlayer player) {
         listen();
-        Hand hand = HANDS.get(player.getUUID());
-        if (hand != null && hand.fading < 0) {
-            if (hand.task == Task.HOLD) perform(player, hand, hand.fate);
+        long now = player.level().getGameTime();
+        UUID id = player.getUUID();
+        Group g = HANDS.get(id);
+        if (g != null && g.latched) { // a tap ends a sweep that went on by itself
+            g.latched = false;
+            g.sweeping = false;
+            g.tapPending = false;
+            player.displayClientMessage(Component.translatable("rangi.grasp.sweep_off").withStyle(ChatFormatting.DARK_PURPLE), true);
+            if (g.hands.isEmpty()) HANDS.remove(id);
+            return;
+        }
+        Long tapped = TAPPED.remove(id);
+        if (tapped != null && now - tapped <= DOUBLE) { // the second of two taps: a sweep, V needing no holding
+            if (g == null) {
+                g = new Group();
+                HANDS.put(id, g);
+            }
+            g.performAt = -1;
+            g.tapPending = false;
+            g.latched = true;
+            g.sweeping = true;
+            g.pressedAt = now - SWEEP_AFTER;
+            player.displayClientMessage(Component.translatable("rangi.grasp.sweep_on").withStyle(ChatFormatting.DARK_PURPLE), true);
+            return;
+        }
+        if (g != null && !live(g).isEmpty()) {
+            // (which it is, is known when V is let go of, or once it has been held long enough)
+            g.sweeping = true;
+            g.pressedAt = now;
+            g.tapPending = true;
             return;
         }
         LivingEntity target = sought(player);
-        if (target == null) {
-            player.displayClientMessage(Component.translatable("rangi.grasp.nothing").withStyle(ChatFormatting.GRAY), true);
+        if (g == null) {
+            g = new Group();
+            HANDS.put(player.getUUID(), g);
+        }
+        g.sweeping = true;
+        g.pressedAt = now;
+        g.tapPending = false;
+        if (target != null) take(player, g, target);
+    }
+
+    /** V let go: nothing more is taken as the gaze goes. */
+    public static void release(ServerPlayer player) {
+        Group g = HANDS.get(player.getUUID());
+        if (g == null || g.latched || !g.sweeping) return;
+        long now = player.level().getGameTime();
+        g.sweeping = false;
+        if (now - g.pressedAt < SWEEP_AFTER) TAPPED.put(player.getUUID(), now);
+        if (g.tapPending) { // a tap: what was chosen, done (once sure no second tap follows)
+            g.tapPending = false;
+            g.performAt = now + DOUBLE;
             return;
         }
-        hand = new Hand(player);
+        if (g.hands.isEmpty()) {
+            HANDS.remove(player.getUUID());
+            player.displayClientMessage(Component.translatable("rangi.grasp.nothing").withStyle(ChatFormatting.GRAY), true);
+        }
+    }
+
+    /** A new hand, out of the air, for this creature. */
+    private static void take(ServerPlayer player, Group g, LivingEntity target) {
+        int slot = 0;
+        for (boolean used = true; used; ) {
+            used = false;
+            for (Hand h : g.hands)
+                if (h.slot == slot) {
+                    used = true;
+                    slot++;
+                    break;
+                }
+        }
+        Hand hand = new Hand(player, slot);
         hand.targetId = target.getId();
         hand.timer = 50;
-        HANDS.put(player.getUUID(), hand);
-        player.serverLevel().playSound(null, player.blockPosition(), SoundEvents.WARDEN_EMERGE, SoundSource.PLAYERS, 1.2F, 1.1F);
+        hand.fate = g.fate;
+        hand.ahead = g.ahead;
+        g.hands.add(hand);
+        player.serverLevel().playSound(null, player.blockPosition(), SoundEvents.WARDEN_EMERGE, SoundSource.PLAYERS, 1.2F,
+                1.1F + Math.min(0.6F, live(g).size() * 0.04F));
         sync(player, hand);
+    }
+
+    /** Whether one of these hands already has (or is going for) this creature. */
+    private static boolean taken(Group g, Entity e) {
+        for (Hand h : g.hands) if (live(h) && (h.held == e || h.targetId == e.getId())) return true;
+        return false;
+    }
+
+    /** The creature right under its owner's gaze (a little leeway round it), not one the hands already have. */
+    private static LivingEntity lookedAt(ServerPlayer player, Group g) {
+        Vec3 eye = player.getEyePosition(), look = player.getLookAngle(), end = eye.add(look.scale(REACH));
+        AABB box = player.getBoundingBox().expandTowards(look.scale(REACH)).inflate(2);
+        LivingEntity best = null;
+        double nearest = Double.MAX_VALUE;
+        for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, box, e -> Legion.isPrey(player, e) && !taken(g, e))) {
+            var hit = e.getBoundingBox().inflate(0.6).clip(eye, end);
+            if (hit.isEmpty()) continue;
+            double d = hit.get().distanceToSqr(eye);
+            if (d < nearest) {
+                nearest = d;
+                best = e;
+            }
+        }
+        return best;
+    }
+
+    private static void sweep(ServerPlayer player, Group g, long now) {
+        if (g.performAt >= 0 && now >= g.performAt) {
+            g.performAt = -1;
+            boolean any = false;
+            for (Hand h : g.hands) any |= live(h) && h.task == Task.HOLD && h.held != null;
+            if (any) performAll(player, g, g.fate);
+        }
+        if (!g.sweeping) return;
+        if (now - g.pressedAt > (g.latched ? LATCH_MAX : SWEEP_MAX)) { // (the letting go never came, or it went on long enough)
+            g.sweeping = false;
+            g.tapPending = false;
+            g.latched = false;
+            return;
+        }
+        if (now - g.pressedAt < SWEEP_AFTER) return;
+        g.tapPending = false; // (held: a sweep, not a tap)
+        if (live(g).size() >= MOST) return;
+        LivingEntity e = lookedAt(player, g);
+        if (e != null) take(player, g, e);
     }
 
     /** B: the next fate (shown, not yet done). */
     public static void cycle(ServerPlayer player) {
-        Hand hand = HANDS.get(player.getUUID());
-        if (hand == null) return;
-        hand.fate = Fate.values()[(hand.fate.ordinal() + 1) % Fate.values().length];
-        player.displayClientMessage(Component.translatable("rangi.grasp.chosen", name(hand.fate)).withStyle(ChatFormatting.DARK_PURPLE), true);
-        sync(player, hand);
+        Group g = HANDS.get(player.getUUID());
+        if (g == null) return;
+        setFate(player, g, Fate.values()[(g.fate.ordinal() + 1) % Fate.values().length]);
+        player.displayClientMessage(Component.translatable("rangi.grasp.chosen", name(g.fate)).withStyle(ChatFormatting.DARK_PURPLE), true);
+    }
+
+    private static void setFate(ServerPlayer player, Group g, Fate fate) {
+        g.fate = fate;
+        for (Hand h : g.hands)
+            if (live(h)) {
+                h.fate = fate;
+                sync(player, h);
+            }
     }
 
     /** The held entity is part of the recording's context, not a fresh target at execution time. */
     public static Object voiceContext(ServerPlayer player) {
-        Hand h = HANDS.get(player.getUUID());
-        return h == null ? null : h.held;
+        // (the first hand's: steady while the gaze wanders over a row of them)
+        Group g = HANDS.get(player.getUUID());
+        if (g == null) return null;
+        Hand first = null;
+        for (Hand h : g.hands) if (live(h) && h.held != null && (first == null || h.slot < first.slot)) first = h;
+        return first == null ? null : first.held;
     }
 
     public static boolean selectFate(ServerPlayer player, int fate) {
-        Hand h = HANDS.get(player.getUUID());
-        if (h == null || h.task != Task.HOLD || fate < 0 || fate >= Fate.values().length) return false;
-        h.fate = Fate.values()[fate];
-        sync(player, h);
+        Group g = HANDS.get(player.getUUID());
+        if (g == null || fate < 0 || fate >= Fate.values().length) return false;
+        boolean any = false;
+        for (Hand h : g.hands) any |= live(h) && h.task == Task.HOLD;
+        if (!any) return false;
+        setFate(player, g, Fate.values()[fate]);
         return true;
     }
 
     /** From the wheel: that fate, at once. */
     public static void choose(ServerPlayer player, int fate) {
-        Hand hand = HANDS.get(player.getUUID());
-        if (hand == null || fate < 0 || fate >= Fate.values().length) return;
-        hand.fate = Fate.values()[fate];
-        if (hand.task == Task.HOLD) perform(player, hand, hand.fate);
-        else sync(player, hand);
+        Group g = HANDS.get(player.getUUID());
+        if (g == null || fate < 0 || fate >= Fate.values().length) return;
+        setFate(player, g, Fate.values()[fate]);
+        boolean any = false;
+        for (Hand h : g.hands) any |= live(h) && h.task == Task.HOLD && h.held != null;
+        if (any) performAll(player, g, g.fate);
     }
 
     private static Component name(Fate fate) {
@@ -256,14 +450,50 @@ public final class Grasp {
     }
 
     public static void dismiss(ServerPlayer player) {
-        Hand hand = HANDS.remove(player.getUUID());
-        if (hand == null) return;
-        if (hand.held != null) hand.held.fallDistance = 0;
-        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), LegionPacket.gone(key(player.getId())));
+        Group g = HANDS.remove(player.getUUID());
+        if (g == null) return;
+        for (Hand hand : g.hands) {
+            if (hand.held != null) hand.held.fallDistance = 0;
+            gone(player, hand);
+        }
+    }
+
+    private static void gone(ServerPlayer player, Hand hand) {
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), LegionPacket.gone(key(player.getId(), hand.slot)));
+    }
+
+    /**
+     * Every held one done with as was chosen, a few ticks apart, from one end of the row to the other (all the
+     * arms beating down only the one looked at); each takes its place across the row along, so that what is set
+     * down or thrown is spread out as it was held.
+     */
+    private static void performAll(ServerPlayer player, Group g, Fate fate) {
+        g.fate = fate;
+        if (fate == Fate.BEATDOWN) {
+            Entity e = held(player);
+            for (Hand h : g.hands)
+                if (live(h) && h.held == e && h.task == Task.HOLD) perform(player, h, fate);
+            return;
+        }
+        List<Hand> ready = new ArrayList<>();
+        for (Hand h : g.hands) if (live(h) && h.task == Task.HOLD && h.held != null && h.pending == null) ready.add(h);
+        ready.sort(java.util.Comparator.comparingDouble(h -> fanAngle(player, g, h)));
+        long now = player.level().getGameTime();
+        for (int k = 0; k < ready.size(); k++) {
+            Hand h = ready.get(k);
+            h.spread = k - (ready.size() - 1) * 0.5;
+            if (k == 0) perform(player, h, fate);
+            else {
+                h.fate = fate;
+                h.pending = fate;
+                h.startAt = now + (long) k * WAVE;
+            }
+        }
     }
 
     private static void perform(ServerPlayer player, Hand hand, Fate fate) {
         hand.fate = fate;
+        hand.pending = null;
         stopPlaying(hand);
         hand.heldSince = -1;
         switch (fate) {
@@ -278,19 +508,62 @@ public final class Grasp {
                 sync(player, hand);
                 return;
             }
-            case PLACE -> { hand.task = Task.CARRY; hand.timer = 200; hand.spot = aimed(player, hand.held); }
+            case PLACE -> { hand.task = Task.CARRY; hand.timer = 200; hand.spot = aimed(player, hand.held, sideways(hand)); }
         }
         hand.grip = Legion.Grip.FIST;
         sync(player, hand);
     }
 
+    /** How far to one side of where its owner aims this hand's load goes (as spread out as they were held). */
+    private static double sideways(Hand hand) {
+        double wide = hand.held == null ? 1 : hand.held.getBbWidth();
+        return hand.spread * Math.max(2.0, wide + 1.5);
+    }
+
     // ------------------------------------------------------------------ the shape of it
 
-    /** Where it comes out of the air: behind and above its owner's right shoulder. */
-    private static Vec3 shoulder(ServerPlayer player) {
+    /**
+     * Where a hand comes out of the air: the first behind and above its owner's right shoulder, the next the
+     * left, and each pair after a little higher, farther back and farther out.
+     */
+    private static Vec3 shoulder(ServerPlayer player, int slot) {
         Vec3 fwd = Vec3.directionFromRotation(0, player.yBodyRot);
         Vec3 right = fwd.cross(new Vec3(0, 1, 0)).normalize();
-        return player.position().add(0, 4.5, 0).subtract(fwd.scale(3)).add(right.scale(2.2));
+        int row = slot / 2;
+        double side = slot % 2 == 0 ? 1 : -1;
+        return player.position().add(0, 4.5 + row * 1.3, 0).subtract(fwd.scale(3 + row * 0.9)).add(right.scale(side * (2.2 + row * 1.4)));
+    }
+
+    /** Whether a hand is one of the row held up before its owner (holding, squeezing, or lifting to slam). */
+    private static boolean inRow(Hand h) {
+        return live(h) && h.held != null && (h.task == Task.HOLD || h.task == Task.CRUSH || h.task == Task.RAISE);
+    }
+
+    /** How far round from straight ahead this hand holds what it has, in the fan of all of them (radians; 0 alone). */
+    private static double fanAngle(ServerPlayer player, Group g, Hand hand) {
+        int n = 0, rank = 0;
+        for (Hand h : g.hands)
+            if (inRow(h)) {
+                if (h.slot < hand.slot) rank++;
+                n++;
+            }
+        if (n <= 1 || !inRow(hand)) return 0;
+        double step = Math.min(gap(g) / Math.max(1, rowOut(g, hand.ahead)), FAN / (n - 1));
+        return (rank - (n - 1) * 0.5) * step;
+    }
+
+    /** Room each held one needs across the row (blocks). */
+    private static double gap(Group g) {
+        double wide = 0;
+        for (Hand h : g.hands) if (inRow(h)) wide = Math.max(wide, h.held.getBbWidth() * 1.2 + 3);
+        return Math.max(4, wide);
+    }
+
+    /** How far out the row is: as far as it was sent, and farther if there are too many to fit in the fan. */
+    private static double rowOut(Group g, double out) {
+        int n = 0;
+        for (Hand h : g.hands) if (inRow(h)) n++;
+        return n <= 1 ? out : Math.max(out, gap(g) * (n - 1) / FAN);
     }
 
     private static Vec3 flatLook(ServerPlayer player) {
@@ -307,15 +580,27 @@ public final class Grasp {
         // (something huge held well out before them, as far as its size needs, never on top of them)
         double out = hand.ahead;
         if (hand.held != null) out = Math.max(out, hand.held.getBbWidth() * 0.6 + hand.held.getBbHeight() * 0.35 + 4);
-        return player.getEyePosition().add(flatLook(player).scale(out)).add(0, 1.5, 0);
+        // (one of many: in its place in the fan of them, the fan as far out as they need to fit)
+        Group g = HANDS.get(player.getUUID());
+        Vec3 way = flatLook(player);
+        if (g != null && inRow(hand)) {
+            out = rowOut(g, out);
+            double a = fanAngle(player, g, hand);
+            way = new Vec3(way.x * Math.cos(a) - way.z * Math.sin(a), 0, way.x * Math.sin(a) + way.z * Math.cos(a));
+        }
+        return player.getEyePosition().add(way.scale(out)).add(0, 1.5, 0);
     }
 
     /** The mouse wheel, holding something: held farther out (above one) or nearer (below one), by so much. */
     public static void reach(ServerPlayer player, float times) {
-        Hand hand = HANDS.get(player.getUUID());
-        if (hand == null || hand.held == null || !(times > 0.2F && times < 5F)) return;
-        double least = hand.held.getBbWidth() * 0.6 + hand.held.getBbHeight() * 0.35 + 4;
-        hand.ahead = Mth.clamp(Math.max(hand.ahead, least) * times, Math.max(3, least), 200);
+        Group g = HANDS.get(player.getUUID());
+        if (g == null || !(times > 0.2F && times < 5F)) return;
+        g.ahead = Mth.clamp(g.ahead * times, 3, 200);
+        for (Hand hand : g.hands) {
+            if (!live(hand) || hand.held == null) continue;
+            double least = hand.held.getBbWidth() * 0.6 + hand.held.getBbHeight() * 0.35 + 4;
+            hand.ahead = Mth.clamp(Math.max(hand.ahead, least) * times, Math.max(3, least), 200);
+        }
     }
 
     /**
@@ -371,22 +656,37 @@ public final class Grasp {
             }
             if (flung.isEmpty()) FLUNG.remove(player.getUUID());
         }
-        Hand hand = HANDS.get(player.getUUID());
-        if (hand == null) return;
+        Group g = HANDS.get(player.getUUID());
+        if (g == null) return;
         if (!player.isAlive() || player.isSpectator() || !RangiPowers.can(player, RangiAbility.ARMS)) {
             dismiss(player);
             return;
         }
         ServerLevel level = player.serverLevel();
         long now = level.getGameTime();
-        hand.root = hand.root.lerp(shoulder(player), 0.3);
-        if (hand.fading >= 0) {
-            if (now - hand.fading > GROW) {
-                dismiss(player);
-                return;
+        sweep(player, g, now);
+        for (Iterator<Hand> it = g.hands.iterator(); it.hasNext(); ) {
+            Hand hand = it.next();
+            if (tickHand(level, player, hand, now)) {
+                it.remove();
+                gone(player, hand);
             }
+        }
+        if (g.hands.isEmpty() && !g.sweeping && g.performAt < 0) HANDS.remove(player.getUUID());
+    }
+
+    /** One hand's tick; true once it has faded away. */
+    private static boolean tickHand(ServerLevel level, ServerPlayer player, Hand hand, long now) {
+        hand.root = hand.root.lerp(shoulder(player, hand.slot), 0.3);
+        if (hand.fading >= 0) {
+            if (now - hand.fading > GROW) return true;
             sync(player, hand);
-            return;
+            return false;
+        }
+        // its turn come in the wave
+        if (hand.pending != null && now >= hand.startAt) {
+            if (hand.task == Task.HOLD && hand.held != null) perform(player, hand, hand.pending);
+            hand.pending = null;
         }
         if (hand.held != null && (!hand.held.isAlive() || hand.held.isRemoved() || hand.held.level() != level)) {
             hand.held = null;
@@ -420,6 +720,7 @@ public final class Grasp {
             LimboProtection.pop();
         }
         sync(player, hand);
+        return false;
     }
 
     private static void step(ServerLevel level, ServerPlayer player, Hand hand, long now) {
@@ -469,7 +770,9 @@ public final class Grasp {
                         // thrown as hard as the arms throw something so heavy, to land where its owner aims
                         double mass = Ballistics.mass(e);
                         Vec3 from = e.getBoundingBox().getCenter();
-                        Vec3 v = Ballistics.aim(from, Ballistics.aimedPoint(player), Ballistics.launchSpeed(mass) / Ballistics.TICK);
+                        // (one of many: spread out about where its owner aims, as they were held)
+                        Vec3 aim = Ballistics.aimedPoint(player).add(flatLook(player).cross(new Vec3(0, 1, 0)).scale(sideways(hand) * 1.5));
+                        Vec3 v = Ballistics.aim(from, aim, Ballistics.launchSpeed(mass) / Ballistics.TICK);
                         double size = Math.max(0.4, Math.max(e.getBbWidth(), e.getBbHeight()) * 0.5);
                         FLUNG.computeIfAbsent(player.getUUID(), k -> new ArrayList<>()).add(new Flung(e, new Ballistics.Body(from, v, mass, size)));
                     }
@@ -485,7 +788,7 @@ public final class Grasp {
                     fade(hand, now);
                     return;
                 }
-                hand.spot = aimed(player, hand.held);
+                hand.spot = aimed(player, hand.held, sideways(hand));
                 hand.goal = hand.spot.add(0, hand.held.getBbHeight() * 0.5 + 3, 0);
                 if (hand.tip.distanceTo(hand.goal) < 1.0 || --hand.timer <= 0) {
                     hand.task = Task.LOWER;
@@ -569,7 +872,7 @@ public final class Grasp {
                 Vec3 look = flatLook(player);
                 double half = e.getBbHeight() * 0.5;
                 if (hand.phase == 0) { // swung up and over toward where the blow will land
-                    hand.spot = blowAt(player.position(), look, hand.blows);
+                    hand.spot = blowAt(player.position(), look, hand.blows + hand.slot * 3); // (many hands: each its own places)
                     hand.goal = player.position().lerp(hand.spot, 0.6).add(0, 7 + half, 0);
                     hand.timer = 6;
                     hand.phase = 1;
@@ -627,7 +930,7 @@ public final class Grasp {
             if (now >= hand.nextPlay && held >= 100) {
                 float roll = level.random.nextFloat();
                 if (roll < PET) next = new Play[]{Play.CHIN, Play.PAT, Play.RUB}[level.random.nextInt(3)];
-                else if (held > 300 && roll < PET + GAME) next = level.random.nextBoolean() ? Play.CATCH : Play.TWIRL;
+                else if (held > 300 && roll < PET + GAME && alone(player)) next = level.random.nextBoolean() ? Play.CATCH : Play.TWIRL;
             }
             if (next == null) {
                 moveHelper(hand);
@@ -685,6 +988,14 @@ public final class Grasp {
             default -> { }
         }
         moveHelper(hand);
+    }
+
+    /** Whether just one thing is held up before its owner (games that swing it about want the room). */
+    private static boolean alone(ServerPlayer player) {
+        Group g = HANDS.get(player.getUUID());
+        int n = 0;
+        if (g != null) for (Hand h : g.hands) if (inRow(h)) n++;
+        return n <= 1;
     }
 
     private static void start(Hand hand, Play play, long now, Entity e) {
@@ -812,29 +1123,49 @@ public final class Grasp {
      * true if the hand did.
      */
     public static boolean shake(ServerPlayer player, Entity held) {
-        Hand hand = HANDS.get(player.getUUID());
-        if (hand == null || hand.held != held || hand.task != Task.HOLD) return false;
+        Hand hand = holder(player, held);
+        if (hand == null || hand.task != Task.HOLD) return false;
         if (hand.heldSince < 0) hand.heldSince = player.level().getGameTime();
         start(hand, Play.SHAKE, player.level().getGameTime(), held);
         return true;
     }
 
-    /** The hand holds what it holds there instead (while all the arms beat it down there). */
-    public static void holdAt(ServerPlayer player, java.util.function.Supplier<Vec3> where) {
-        Hand hand = HANDS.get(player.getUUID());
+    /** The hand of this owner's holding this creature (null if none does). */
+    private static Hand holder(ServerPlayer player, Entity e) {
+        Group g = HANDS.get(player.getUUID());
+        if (g == null || e == null) return null;
+        for (Hand h : g.hands) if (live(h) && h.held == e) return h;
+        return null;
+    }
+
+    /** The hand holding this creature holds it there instead (while all the arms beat it down there). */
+    public static void holdAt(ServerPlayer player, Entity held, java.util.function.Supplier<Vec3> where) {
+        Hand hand = holder(player, held);
         if (hand != null) hand.holdAt = where;
     }
 
-    /** What this owner's hand holds (null if nothing). */
+    /** What this owner's hands hold, the one nearest where they look (null if nothing). */
     public static Entity held(ServerPlayer player) {
-        Hand hand = HANDS.get(player.getUUID());
-        return hand == null || hand.fading >= 0 ? null : hand.held;
+        Group g = HANDS.get(player.getUUID());
+        if (g == null) return null;
+        Vec3 eye = player.getEyePosition(), look = player.getLookAngle();
+        Entity best = null;
+        double bestDot = -2;
+        for (Hand h : g.hands) {
+            if (!live(h) || h.held == null) continue;
+            Vec3 to = h.held.getBoundingBox().getCenter().subtract(eye);
+            double dot = to.lengthSqr() < 1.0E-6 ? 1 : to.normalize().dot(look);
+            if (dot > bestDot) {
+                bestDot = dot;
+                best = h.held;
+            }
+        }
+        return best;
     }
 
-    /** Whether a creature is held by this owner's hand. */
+    /** Whether a creature is held by one of this owner's hands. */
     public static boolean holds(ServerPlayer player, Entity e) {
-        Hand hand = HANDS.get(player.getUUID());
-        return hand != null && hand.held == e && hand.fading < 0;
+        return holder(player, e) != null;
     }
 
     /**
@@ -947,13 +1278,15 @@ public final class Grasp {
      * that is a wall or a ceiling, on the ground under the place before it), or far off on the ground
      * if nothing is looked at; raised until it has room to stand.
      */
-    private static Vec3 aimed(ServerPlayer player, Entity held) {
+    private static Vec3 aimed(ServerPlayer player, Entity held, double side) {
         ServerLevel level = player.serverLevel();
         Vec3 eye = player.getEyePosition(), look = player.getLookAngle();
         var hit = level.clip(new net.minecraft.world.level.ClipContext(eye, eye.add(look.scale(128)),
                 net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, player));
         Vec3 at = hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS ? eye.add(look.scale(32))
                 : hit.getLocation().add(Vec3.atLowerCornerOf(hit.getDirection().getNormal()).scale(0.5));
+        // (one of many: so far to one side, along across the way its owner looks)
+        if (side != 0) at = at.add(flatLook(player).cross(new Vec3(0, 1, 0)).scale(side));
         // down to the ground under it
         double y = at.y;
         for (int i = 0; i < 64 && y > level.getMinBuildHeight(); i++) {
@@ -1124,7 +1457,7 @@ public final class Grasp {
         // (in whichever hand has it: none, while it is in the air between them)
         int captive = hand.play == Play.CATCH && hand.holder != 0 ? -1 : caught;
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-                new LegionPacket(key(player.getId()), true, hand.fate.ordinal(), grow, anchor, arm,
+                new LegionPacket(key(player.getId(), hand.slot), true, hand.fate.ordinal(), grow, anchor, arm,
                         helper ? new int[]{captive, hand.play == Play.CATCH && hand.holder == 1 ? caught : -1} : new int[]{captive}));
     }
 
@@ -1133,6 +1466,7 @@ public final class Grasp {
         if (event.getEntity() instanceof ServerPlayer p) {
             dismiss(p);
             FLUNG.remove(p.getUUID());
+            TAPPED.remove(p.getUUID());
         }
     }
 
@@ -1148,6 +1482,7 @@ public final class Grasp {
     public static void stop(ServerStoppingEvent event) {
         HANDS.clear();
         FLUNG.clear();
+        TAPPED.clear();
         DEBRIS.clear();
     }
 }

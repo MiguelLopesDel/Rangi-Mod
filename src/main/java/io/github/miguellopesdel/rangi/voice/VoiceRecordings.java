@@ -19,6 +19,14 @@ public final class VoiceRecordings<T> {
         tickets.remove(player);
         return now - ticket.at <= 12_000_000_000L && valid.test(ticket.context) ? ticket.context : null;
     }
+    /** Explains a failed ticket check without consuming it or changing gameplay state. */
+    public String rejectionReason(UUID player, long id, long now, Predicate<T> valid) {
+        Ticket<T> ticket = tickets.get(player);
+        if (ticket == null) return "missing_recording";
+        if (ticket.id != id) return "recording_mismatch";
+        if (now - ticket.at > 12_000_000_000L) return "expired_recording";
+        return valid.test(ticket.context) ? "" : "context_changed";
+    }
     public void cancel(UUID player, long id) {
         Ticket<T> ticket = tickets.get(player);
         if (ticket != null && ticket.id == id) tickets.remove(player);

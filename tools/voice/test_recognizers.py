@@ -2,12 +2,13 @@
 import io
 import json
 import struct
+import sys
 import types
 import unittest
 import wave
 from collections import OrderedDict
 from unittest.mock import patch
-from recognizers import VoskBackend, keep_prefix
+from recognizers import VoskBackend, WhisperBackend, keep_prefix
 
 
 class Vocabulary:
@@ -84,6 +85,24 @@ class RecognitionGuardsTest(unittest.TestCase):
         self.assertIsNone(result["blocked"])
         self.assertEqual("uncovered-prefix", result["coverage_warning"])
 
+    def test_whisper_keeps_raw_text_and_confidence_when_filter_discards_words(self):
+        class Samples:
+            def astype(self, _kind): return self
+            def __truediv__(self, _scale): return self
+        segment = types.SimpleNamespace(text=" caçar ", tokens=[1, 2], no_speech_prob=0.8, avg_logprob=-1.2)
+        backend = WhisperBackend.__new__(WhisperBackend)
+        backend.model = types.SimpleNamespace(transcribe=lambda *_a, **_kw: (iter([segment]), types.SimpleNamespace(duration_after_vad=0.7)))
+        backend.beam_size=3; backend.hints="none"
+        out=io.BytesIO()
+        with wave.open(out,"wb") as wav:
+            wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(16000);wav.writeframes(bytes(6400))
+        with patch.dict(sys.modules, {"numpy":types.SimpleNamespace(frombuffer=lambda *_a, **_kw:Samples(),float32=float)}):
+            result=backend.recognize(out.getvalue(),"")
+        self.assertEqual("",result["text"])
+        self.assertEqual("caçar",result["raw_text"])
+        self.assertEqual("all_segments_below_confidence_threshold",result["diagnostics"]["filterReason"])
+        self.assertEqual(0.8,result["diagnostics"]["segments"][0]["noSpeechProbability"])
+
     def test_endpoint_results_do_not_drop_a_negative_prefix(self):
         class Recognizer:
             def __init__(self, *_args): self.count = 0
@@ -102,6 +121,7 @@ class RecognitionGuardsTest(unittest.TestCase):
         with patch.dict("sys.modules", {"vosk": types.SimpleNamespace(KaldiRecognizer=Recognizer)}):
             result = backend.recognize(out.getvalue(), {})
         self.assertEqual("não arremessar agora", result["text"])
+        self.assertEqual("não arremessar agora", result["raw_text"])
         self.assertIsNone(result["blocked"])
 
 

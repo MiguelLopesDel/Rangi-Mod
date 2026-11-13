@@ -89,3 +89,13 @@ Ordens como caçar, modo caçar e legião caçar podem ser preparadas antes de
 invocar. A tecla de uso invoca com a ordem escolhida. A tela mostra o modelo
 em uso; escolher Whisper não significa que a preparação dele terminou.
 Com placa NVIDIA, o automático prepara as bibliotecas CUDA (cerca de 1 GB).
+
+Diagnóstico exclusivo do ambiente de desenvolvimento:
+  logs/rangi-voice-events.jsonl, relativo à pasta de execução do Minecraft.
+  Cada linha é JSON, com horário, sessão, recording e etapa. Registra o texto
+  bruto do modelo, texto após filtros, modelo/dispositivo, intenção encontrada,
+  execução solicitada, confirmação, resposta do servidor e causas das falhas.
+  Testes da tela K também aparecem e não são marcados como execução no servidor.
+  Arquivos de até 5 MiB, com três arquivos anteriores (.1, .2 e .3).
+  Escrita em segundo plano; não grava áudio. Desativado em produção.
+  Os registros começam depois de carregar esta versão do cliente/servidor.

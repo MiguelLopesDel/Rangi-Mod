@@ -9,6 +9,8 @@ import java.util.*;
 /** Optional client-only settings; no model or audio is packaged in the mod jar. */
 public final class VoiceSettings {
     public boolean enabled = true;
+    /** Whether a model has been chosen (on the voice screen): until it has, nothing is downloaded or started. */
+    public boolean configured = false;
     public boolean autoStartService = true;
     public String serviceDirectory = "";
     public boolean allowExecution = false;
@@ -29,8 +31,11 @@ public final class VoiceSettings {
     public static VoiceSettings load() {
         if (Files.exists(FILE)) {
             try {
-                VoiceSettings s = JSON.fromJson(Files.readString(FILE), VoiceSettings.class);
+                String raw = Files.readString(FILE);
+                VoiceSettings s = JSON.fromJson(raw, VoiceSettings.class);
                 if (s != null && s.endpoint != null && s.microphone != null && s.aliases != null) {
+                    // (settings from before this was asked: set up already, as they were used)
+                    if (!JsonParser.parseString(raw).getAsJsonObject().has("configured")) s.configured = true;
                     if (!Set.of("vosk", "whisper", "hybrid").contains(s.engine == null ? "" : s.engine)) s.engine = "vosk";
                     if (!Set.of("tiny", "base", "small", "medium", "large-v3", "turbo").contains(s.model == null ? "" : s.model)) s.model = "small";
                     if (!Set.of("auto", "cpu", "cuda").contains(s.device == null ? "" : s.device)) s.device = "auto";

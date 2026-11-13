@@ -76,13 +76,15 @@ def serve(backends, port, default_engine, model="", device="cpu"):
                 grammar = json.loads(raw).get("grammar", {})
                 start = time.monotonic()
                 out = backends[engine].recognize(audio, grammar if engine == "vosk" else vocabulary)
+                out["model"] = model if engine == "whisper" else "small-pt"
+                out["device"] = getattr(backends[engine], "device", "cpu")
                 out["fallback_available"] = engine == "vosk" and "whisper" in backends
                 out["inference_ms"] = round((time.monotonic() - start) * 1000, 1)
                 self.respond(200, out)
             except (ValueError, KeyError, TypeError, wave.Error):
                 self.respond(400, {"error": "invalid audio"})
-            except Exception:
-                self.respond(503, {"error": "recognizer failed"})
+            except Exception as error:
+                self.respond(503, {"error": "recognizer failed", "exception": type(error).__name__, "detail": str(error)[:512]})
             finally:
                 gate.release()
 
@@ -149,7 +151,7 @@ def main():
         serve(backends, args.port, "whisper" if args.engine == "whisper" else "vosk", args.model if "whisper" in backends else "small-pt", backends["whisper"].device if "whisper" in backends else "cpu")
 
 
-def download_vosk(cache):
+def download_vosk(cache, progress=None):
     import hashlib
     import urllib.request
     import zipfile
@@ -157,8 +159,13 @@ def download_vosk(cache):
     target = cache / "vosk-pt.zip"
     url = "https://huggingface.co/localstack/vosk-models/resolve/a0cabdd6801bd201c783afcc096208cde59fa182/vosk-model-small-pt-0.3.zip"
     with urllib.request.urlopen(url, timeout=60) as response, target.open("wb") as output:
+        size = int(response.headers.get("Content-Length") or 0)
+        got = 0
         while data := response.read(1024 * 1024):
             output.write(data)
+            got += len(data)
+            if progress:
+                progress(got, size)
     if hashlib.sha256(target.read_bytes()).hexdigest() != "6e1ce909032e1afa7a88e68a3d628ecafff302bdf195befab308826c395e93b7":
         raise ValueError("Model checksum mismatch")
     with zipfile.ZipFile(target) as archive:

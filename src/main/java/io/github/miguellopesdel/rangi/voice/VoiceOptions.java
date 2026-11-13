@@ -98,7 +98,7 @@ public final class VoiceOptions {
             for (Uproot.Scope scope : Uproot.Scope.values()) {
                 String label = name("rangi.uproot.scope." + scope.name().toLowerCase(Locale.ROOT));
                 String[] synonyms = switch (scope.name()) {
-                    case "BLOCK" -> new String[]{"so um bloco", "um bloco"};
+                    case "BLOCK" -> new String[]{"so um bloco", "um bloco", "pegar bloco", "pega bloco", "pegue bloco", "pegar um bloco", "pegar esse bloco"};
                     case "SET" -> new String[]{"mesmo tipo", "conjunto de blocos"};
                     case "STRUCTURE" -> new String[]{"estrutura inteira", "toda a estrutura"};
                     default -> new String[]{label};

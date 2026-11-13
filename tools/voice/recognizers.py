@@ -119,6 +119,7 @@ class VoskBackend:
                 parts.append(json.loads(recognizer.Result()))
         parts.append(json.loads(recognizer.FinalResult()))
         text = " ".join(p.get("text", "") for p in parts).strip()
+        raw_text = text
         words = [w for p in parts for w in p.get("result", [])]
         self.last_words = words
         checked, reason = keep_prefix(text, words, raw)
@@ -129,9 +130,11 @@ class VoskBackend:
             text = checked
         if len(text) > 256:
             text, blocked = "", "transcript-limit"
-        if "[unk]" in text:
+        unknown = "[unk]" in text
+        if unknown:
             text = ""
-        return {"text": text, "engine": "vosk", "blocked": blocked, "coverage_warning": warning}
+        return {"text": text, "engine": "vosk", "blocked": blocked, "coverage_warning": warning, "raw_text": raw_text[:512],
+                "diagnostics": {"filterReason": blocked or ("unknown_word" if unknown else "")}}
 
 
 def load_cuda_libraries():
@@ -197,7 +200,7 @@ class WhisperBackend:
     def recognize(self, audio, vocabulary):
         import numpy as np
         samples = np.frombuffer(pcm(audio), dtype="<i2").astype(np.float32) / 32768.0
-        segments, _ = self.model.transcribe(
+        segments, info = self.model.transcribe(
             samples, language="pt", beam_size=self.beam_size, best_of=1, temperature=0,
             condition_on_previous_text=False, vad_filter=True,
             vad_parameters={"min_silence_duration_ms": 300},
@@ -206,9 +209,15 @@ class WhisperBackend:
             max_new_tokens=64,
         )
         decoded = list(segments)
+        raw_text = " ".join(s.text.strip() for s in decoded).strip()[:512]
+        diagnostics = {"durationAfterVad": getattr(info, "duration_after_vad", None),
+                       "segments": [{"noSpeechProbability": s.no_speech_prob, "averageLogProbability": s.avg_logprob,
+                                     "tokens": len(s.tokens)} for s in decoded[:8]]}
         if any(len(s.tokens) >= 62 for s in decoded):
-            return {"text": "", "engine": "whisper", "blocked": "decoder-limit"}
+            return {"text": "", "engine": "whisper", "blocked": "decoder-limit", "raw_text": raw_text, "diagnostics": {**diagnostics, "filterReason": "decoder_limit"}}
         text = " ".join(s.text.strip() for s in decoded if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
+        kept = sum(s.no_speech_prob < 0.6 and s.avg_logprob > -1.0 for s in decoded)
+        diagnostics["filterReason"] = "no_segments_after_vad_or_decoding" if not decoded else "all_segments_below_confidence_threshold" if not kept else "some_segments_below_confidence_threshold" if kept < len(decoded) else ""
         if len(text) > 256:
-            return {"text": "", "engine": "whisper", "blocked": "transcript-limit"}
-        return {"text": text, "engine": "whisper", "blocked": None}
+            return {"text": "", "engine": "whisper", "blocked": "transcript-limit", "raw_text": raw_text, "diagnostics": {**diagnostics, "filterReason": "transcript_limit"}}
+        return {"text": text, "engine": "whisper", "blocked": None, "raw_text": raw_text, "diagnostics": diagnostics}

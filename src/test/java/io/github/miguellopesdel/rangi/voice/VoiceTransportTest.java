@@ -48,4 +48,25 @@ class VoiceTransportTest {
             assertThrows(java.io.IOException.class, () -> LocalTranscriber.transcribe(new byte[6400], base + "/large"));
         } finally { server.stop(0); }
     }
+    @Test void recognitionMetadataAndBackendFailureArePreservedForDiagnostics() throws Exception {
+        HttpServer server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/metadata",e->{
+            byte[] body="{\"text\":\"caçar\",\"raw_text\":\"Caçar.\",\"model\":\"turbo\",\"engine\":\"whisper\",\"device\":\"cuda\",\"inference_ms\":42.5,\"diagnostics\":{\"filterReason\":\"\"}}".getBytes(StandardCharsets.UTF_8);
+            e.sendResponseHeaders(200,body.length);e.getResponseBody().write(body);e.close();
+        });
+        server.createContext("/failure",e->{
+            byte[] body="{\"error\":\"recognizer failed\",\"detail\":\"CUDA library missing\"}".getBytes(StandardCharsets.UTF_8);
+            e.sendResponseHeaders(503,body.length);e.getResponseBody().write(body);e.close();
+        });server.start();
+        try {
+            String base="http://127.0.0.1:"+server.getAddress().getPort();
+            var response=LocalTranscriber.recognize(new byte[6400],base+"/metadata","",null,null);
+            assertEquals("Caçar.",response.rawText());assertEquals("caçar",response.text());
+            assertEquals("turbo",response.model());assertEquals("cuda",response.device());assertEquals(42.5,response.inferenceMs());
+            assertTrue(response.diagnostics().contains("filterReason"));
+            var failure=assertThrows(java.io.IOException.class,()->LocalTranscriber.transcribe(new byte[6400],base+"/failure"));
+            assertTrue(failure.getMessage().contains("503"));assertTrue(failure.getMessage().contains("CUDA library missing"));
+        }finally{server.stop(0);}
+    }
+
 }

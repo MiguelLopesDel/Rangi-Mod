@@ -35,7 +35,11 @@ public final class LocalTranscriber {
     public static String transcribe(byte[] pcm, String address) throws IOException, InterruptedException {
         return transcribe(pcm, address, "");
     }
-    public record Transcription(String text, boolean fallback, String blockedReason, String engine, String coverageWarning) {
+    public record Transcription(String text, boolean fallback, String blockedReason, String engine, String coverageWarning,
+                                String rawText, String model, String device, double inferenceMs, String diagnostics) {
+        public Transcription(String text, boolean fallback, String blockedReason, String engine, String coverageWarning) {
+            this(text, fallback, blockedReason, engine, coverageWarning, text, "", "", -1, "{}");
+        }
         public boolean blocked() { return !blockedReason.isEmpty(); }
     }
     public static String transcribe(byte[] pcm, String address, String vocabulary) throws IOException, InterruptedException {
@@ -54,13 +58,18 @@ public final class LocalTranscriber {
         var request = HttpRequest.newBuilder(endpoint(address)).timeout(Duration.ofSeconds(7))
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(payload)).build();
         var response = CLIENT.send(request, ignored -> new LimitedBody());
-        if (response.statusCode() != 200) throw new IOException("Recognizer unavailable");
+        if (response.statusCode() != 200) throw new IOException("Recognizer HTTP status " + response.statusCode() + ": " + new String(response.body(), StandardCharsets.UTF_8));
         JsonObject result = JsonParser.parseString(new String(response.body(), StandardCharsets.UTF_8)).getAsJsonObject();
         String text = result.get("text").getAsString().trim();
         if (text.length() > 256) throw new IOException("Transcript too long");
         return new Transcription(text, result.has("fallback_available") && result.get("fallback_available").getAsBoolean(),
                 result.has("blocked") && !result.get("blocked").isJsonNull() ? result.get("blocked").getAsString() : "", result.has("engine") ? result.get("engine").getAsString() : "",
-                result.has("coverage_warning") && !result.get("coverage_warning").isJsonNull() ? result.get("coverage_warning").getAsString() : "");
+                result.has("coverage_warning") && !result.get("coverage_warning").isJsonNull() ? result.get("coverage_warning").getAsString() : "",
+                result.has("raw_text") ? result.get("raw_text").getAsString() : text,
+                result.has("model") ? result.get("model").getAsString() : "",
+                result.has("device") ? result.get("device").getAsString() : "",
+                result.has("inference_ms") ? result.get("inference_ms").getAsDouble() : -1,
+                result.has("diagnostics") ? result.get("diagnostics").toString() : "{}");
     }
     public static byte[] wave(byte[] pcm) throws IOException {
         var out = new ByteArrayOutputStream(pcm.length + 44); var b = new DataOutputStream(out);

@@ -9,7 +9,15 @@ public final class VoiceInterpreter {
     public record Option(Kind kind, int ability, int value, String label, List<String> aliases) {
         public Option { aliases = aliases.stream().map(VoiceInterpreter::normalize).filter(s -> !s.isEmpty()).distinct().toList(); }
     }
-    public record Intent(Option option, boolean execute) { }
+    /** Whether something is to be turned on or off (said so: "ligar X", "desligar X"), or neither. */
+    public enum Switch { NONE, ON, OFF }
+    public record Intent(Option option, boolean execute, Switch turn) {
+        public Intent(Option option, boolean execute) { this(option, execute, Switch.NONE); }
+    }
+    /** The ways of saying a thing is to be turned off, and on. */
+    private static final Set<String> OFF_WORDS = Set.of("desligar", "desliga", "desligue", "desabilitar", "desabilita", "desabilite",
+            "desativar", "desativa", "desative", "encerrar", "encerra", "encerre", "dispensar", "dispensa", "dispense");
+    private static final Set<String> ON_WORDS = Set.of("ligar", "liga", "ligue", "habilitar", "habilita", "habilite");
     public enum Review { DIRECT, CONFIRM, REJECT }
     public static Review review(Result result, boolean uncertainCoverage) {
         if (!uncertainCoverage || !result.accepted()) return Review.DIRECT;
@@ -36,6 +44,24 @@ public final class VoiceInterpreter {
         if (transcript == null || transcript.length() > 256) return new Result(null, "rangi.voice.unknown");
         String text = correct(normalize(transcript), options);
         if (text.isEmpty()) return new Result(null, "rangi.voice.silence");
+        // turning something on or off: what is to be is the rest, said as any command is
+        Switch turn = Switch.NONE;
+        StringBuilder rest = new StringBuilder();
+        for (String word : text.split(" ")) {
+            if (OFF_WORDS.contains(word)) turn = Switch.OFF;
+            else if (ON_WORDS.contains(word) && turn == Switch.NONE) turn = Switch.ON;
+            else rest.append(rest.length() == 0 ? "" : " ").append(word);
+        }
+        if (turn != Switch.NONE) {
+            if (rest.length() == 0) return new Result(null, "rangi.voice.unknown");
+            Result what = resolve(rest.toString(), options, true);
+            if (!what.accepted()) return what;
+            Kind kind = what.intent().option().kind();
+            if (kind != Kind.ABILITY && kind != Kind.ORDER) return new Result(null, "rangi.voice.unknown");
+            // (turning off is always heard; turning on carries something out, so only where that is allowed)
+            if (turn == Switch.ON && !allowExecution) return new Result(new Intent(what.intent().option(), false), null);
+            return new Result(new Intent(what.intent().option(), true, turn), null);
+        }
         if (contains(text, "cancelar") || contains(text, "cancela"))
             return new Result(new Intent(new Option(Kind.CANCEL, -1, 0, "", List.of()), false), null);
         String guarded = text;
@@ -120,7 +146,7 @@ public final class VoiceInterpreter {
     /** Words never corrected to, nor from: refusals and conditions must be heard as they were said. */
     private static final Set<String> GUARDED = Set.of("nao", "nunca", "nem", "sem", "depois", "talvez", "se", "quando", "como", "cancelar", "cancela");
     /** Words of the commands themselves, besides the options' names (corrected to, as those are). */
-    private static final List<String> COMMON = List.of("usar", "modo", "agora", "executar", "selecionar", "ativar", "trocar", "mudar",
+    private static final List<String> COMMON = List.of("desligar", "desabilitar", "desativar", "ligar", "habilitar", "encerrar", "pegar", "usar", "modo", "agora", "executar", "selecionar", "ativar", "trocar", "mudar",
             "quero", "habilidade", "poder", "comando", "legiao", "bracos", "sombras", "blocos", "estrutura", "criatura", "ajuda");
 
     /**

@@ -26,6 +26,70 @@ public final class VoiceService {
                 : net.minecraft.network.chat.Component.literal(activeDescription);
     }
     public static boolean changing() { return changing.get(); }
+
+    /** What was last found installed (by model), and when (looked for again every few seconds, not each frame). */
+    private static final java.util.Map<VoiceModels.Model, Boolean> INSTALLED = new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile long installedAt;
+
+    /** Whether a model's files are already in the runtime (ready to use without downloading). */
+    public static boolean installed(VoiceModels.Model m) {
+        long now = System.currentTimeMillis();
+        if (now - installedAt > 3000 && !changing()) {
+            INSTALLED.clear();
+            installedAt = now;
+        }
+        return INSTALLED.computeIfAbsent(m, VoiceService::lookInstalled);
+    }
+
+    private static boolean lookInstalled(VoiceModels.Model m) {
+        Path dir = locate(Path.of(""), ClientVoice.settings().serviceDirectory);
+        if (dir == null) return false;
+        Path models = dir.resolve(".runtime/models");
+        if (m.engine().equals("vosk")) return Files.isRegularFile(models.resolve("vosk-model-small-pt-0.3/final.mdl"));
+        String repo = m.url().replace("https://huggingface.co/", "");
+        Path snapshots = models.resolve("models--" + repo.replace("/", "--")).resolve("snapshots");
+        if (!Files.isDirectory(snapshots)) return false;
+        try (var walk = Files.walk(snapshots, 2)) {
+            return walk.anyMatch(p -> p.getFileName().toString().equals("model.bin"));
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * How a preparation is going, as the installer tells it (see tools/voice/manage.py): its step, how far
+     * through it (total 0: not known), and, if it failed, why.
+     */
+    public record Progress(boolean running, String stage, long done, long total, String error) {
+        public double fraction() { return total > 0 ? Math.min(1, done / (double) total) : -1; }
+    }
+    private static volatile Progress progress = new Progress(false, "", 0, 0, "");
+    public static Progress progress() { return progress; }
+
+    /** Reads what the installer says as it goes, every line kept in the log too. */
+    private static void follow(Process process, Path log) throws IOException {
+        try (var in = new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
+             var out = Files.newBufferedWriter(log, java.nio.charset.StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+            String line;
+            while ((line = in.readLine()) != null) {
+                out.write(line);
+                out.newLine();
+                if (!line.startsWith("@")) continue;
+                String[] words = line.substring(1).split(" ", 3);
+                Progress p = progress;
+                switch (words[0]) {
+                    case "stage" -> progress = new Progress(true, words.length > 1 ? words[1] : "", 0, 0, "");
+                    case "progress" -> {
+                        try {
+                            progress = new Progress(true, p.stage(), Long.parseLong(words[1]), Long.parseLong(words[2]), "");
+                        } catch (RuntimeException ignored) { }
+                    }
+                    case "error" -> progress = new Progress(true, p.stage(), p.done(), p.total(), line.substring(Math.min(line.length(), 7)).trim());
+                    default -> { }
+                }
+            }
+        }
+    }
     public static void configure(VoiceSettings settings, boolean install) {
         if (!changing.compareAndSet(false, true)) return;
         cancelledDownload = false;
@@ -33,23 +97,32 @@ public final class VoiceService {
         snapshot.enabled = settings.enabled; snapshot.autoStartService = settings.autoStartService;
         snapshot.endpoint = settings.endpoint; snapshot.serviceDirectory = settings.serviceDirectory;
         snapshot.engine = settings.engine; snapshot.model = settings.model; snapshot.device = settings.device;
+        snapshot.hints = settings.hints; snapshot.configured = true;
         MANAGER.execute(() -> {
             try {
                 if (install) {
                     state = "rangi.voice.service_downloading";
+                    progress = new Progress(true, "starting", 0, 0, "");
                     Path directory = locate(Path.of(""), snapshot.serviceDirectory);
                     if (directory == null) throw new IOException("Voice tools not found");
                     Path python = directory.resolve(".runtime/venv/bin/python");
                     Path log = Path.of("logs/rangi-voice-download.log").toAbsolutePath(); Files.createDirectories(log.getParent());
                     download = new ProcessBuilder(Files.isExecutable(python) ? python.toString() : "python3", directory.resolve("manage.py").toString(),
                             "--engine", snapshot.engine, "--model", snapshot.model, "--device", snapshot.device).directory(directory.toFile())
-                            .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
-                    if (download.waitFor() != 0) throw new IOException("Model download failed; check logs/rangi-voice-download.log");
+                            .redirectErrorStream(true).start();
+                    follow(download, log);
+                    if (download.waitFor() != 0) {
+                        String why = progress.error();
+                        throw new IOException(why.isEmpty() ? "falhou; veja logs/rangi-voice-download.log" : why);
+                    }
                     download = null;
+                    progress = new Progress(false, "done", 1, 1, "");
                 }
                 start(snapshot);
             } catch (IOException | InterruptedException e) {
                 state = cancelledDownload ? "rangi.voice.cancelled" : "rangi.voice.service_failed";
+                Progress p = progress;
+                progress = new Progress(false, p.stage(), p.done(), p.total(), cancelledDownload ? "" : e.getMessage() == null ? e.toString() : e.getMessage());
                 if (!cancelledDownload) io.github.miguellopesdel.rangi.Rangi.LOGGER.warn("Voice model preparation failed", e);
                 if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             } finally { download = null; changing.set(false); }
@@ -67,6 +140,8 @@ public final class VoiceService {
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
     public static synchronized void start(VoiceSettings settings) {
+        // (nothing is started, nor downloaded, until a model has been chosen on the voice screen)
+        if (!settings.configured) { state = "rangi.voice.service_not_configured"; return; }
         if (!settings.enabled || !settings.autoStartService) { state = "rangi.voice.service_disabled"; return; }
         String key = settings.endpoint + "|" + settings.engine + "|" + settings.model + "|" + settings.device + "|" + settings.hints;
         if (owned != null && owned.isAlive()) { if (active.equals(key)) { state = "rangi.voice.service_ready"; return; } stop(); }

@@ -24,6 +24,19 @@ public final class ClientVoice {
     private record Pending(long id, String text, Context context, long deadline) { }
     private static final ExecutorService WORKER = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> { Thread t = new Thread(r, "rangi-voice"); t.setDaemon(true); return t; });
     private static final MicrophoneCapture MICROPHONE = new MicrophoneCapture();
+    /**
+     * Endless listening: a microphone of its own, kept open, whose stretches of speech wait here to be heard one
+     * after another (the oldest dropped if they pile up); what is not a command in them is let go in silence.
+     */
+    private static final java.util.concurrent.LinkedBlockingDeque<byte[]> HEARD = new java.util.concurrent.LinkedBlockingDeque<>(3);
+    private static volatile MicrophoneCapture ear;
+    private static volatile int listenEpoch;
+    private static volatile boolean listening;
+    private static String listenKey = "";
+    /** Whether the recording being heard now came from endless listening. */
+    private static boolean segment;
+    private static final java.util.Set<String> QUIET = java.util.Set.of("rangi.voice.too_short", "rangi.voice.input_silent",
+            "rangi.voice.unrecognized_audio", "rangi.voice.incomplete", "rangi.voice.uncovered");
     private static VoiceSettings settings;
     private static Future<?> task;
     private static volatile boolean held;
@@ -52,6 +65,56 @@ public final class ClientVoice {
         return busy && held ? Component.translatable("rangi.voice.input_level", notice, Math.min(100, (int)(MICROPHONE.level() * 1000))) : notice;
     }
     public static boolean busy() { return busy; }
+    public static boolean listening() { return listening; }
+    /** What endless listening was started with: if any of it changes, it starts again with the new. */
+    private static String listenKey() {
+        var s = settings();
+        return s.enabled + "|" + s.configured + "|" + s.microphone + "|" + s.silenceRms + "|" + s.pauseMs;
+    }
+    public static void toggleListening() { if (listening) stopListening("user"); else startListening(); }
+    private static void startListening() {
+        var s = settings();
+        if (!s.enabled) return;
+        if (!s.configured) { show("rangi.voice.not_configured", SETTINGS.getTranslatedKeyMessage()); return; }
+        if (busy && !segment) cancel("listening_started");
+        HEARD.clear();
+        listening = true;
+        listenKey = listenKey();
+        int epoch = ++listenEpoch;
+        MicrophoneCapture mine = new MicrophoneCapture();
+        ear = mine;
+        String device = s.microphone;
+        double silence = Math.max(0.001, Math.min(0.2, s.silenceRms));
+        int pause = s.pauseMs;
+        VoiceDiagnostics.event("client", generation, "listening_started", "pauseMs", pause, "silenceThreshold", silence);
+        Thread t = new Thread(() -> {
+            try {
+                mine.listen(device, () -> listening && listenEpoch == epoch, new SpeechSegmenter(silence, pause), pcm -> {
+                    while (!HEARD.offerLast(pcm)) HEARD.pollFirst();
+                });
+            } catch (Exception e) {
+                VoiceDiagnostics.exception("client", generation, "listening", e);
+                Rangi.LOGGER.warn("Endless voice listening stopped", e);
+                Minecraft.getInstance().execute(() -> {
+                    if (listening && listenEpoch == epoch) { listening = false; show("rangi.voice.microphone_error"); }
+                });
+            }
+        }, "rangi-voice-listen");
+        t.setDaemon(true);
+        t.start();
+        show("rangi.voice.listening_on", TALK.getTranslatedKeyMessage());
+    }
+    private static void stopListening(String reason) {
+        if (!listening) return;
+        listening = false;
+        listenEpoch++;
+        MicrophoneCapture mine = ear;
+        if (mine != null) mine.stop();
+        ear = null;
+        HEARD.clear();
+        VoiceDiagnostics.event("client", generation, "listening_stopped", "reason", reason);
+        show("rangi.voice.listening_off");
+    }
     private static Context context(Minecraft mc) {
         return new Context(mc.player, mc.level, ClientAbilityState.selected().ordinal(), ClientAbilityState.mode(ClientAbilityState.selected()),
                 ClientAbilityState.grantedMask(), ClientUproot.voiceContext(), ClientUproot.voiceSelectable(), ClientGrasp.ownHolding());
@@ -74,14 +137,16 @@ public final class ClientVoice {
         show("rangi.voice.cancelled");
     }
     public static void test() { if (busy) held = false; else start(true); }
-    private static void start(boolean demo) {
+    private static void start(boolean demo) { start(demo, null); }
+    /** heard: a stretch already caught by endless listening (null: record while the key is held). */
+    private static void start(boolean demo, byte[] heard) {
         Minecraft mc = Minecraft.getInstance();
         if (busy || !settings().enabled) return;
         if (!settings().configured) { show("rangi.voice.not_configured", SETTINGS.getTranslatedKeyMessage()); return; }
         if (pending != null) cancel("new_recording");
         try { LocalTranscriber.endpoint(settings().endpoint); }
         catch (RuntimeException e) { VoiceDiagnostics.exception("client", generation, "endpoint", e); show("rangi.voice.endpoint_error"); return; }
-        busy = true; held = true; testing = demo; lastTranscript = ""; long id = ++generation;
+        busy = true; held = heard == null; segment = heard != null; boolean fromEar = segment; testing = demo; lastTranscript = ""; long id = ++generation;
         started = System.nanoTime(); context = context(mc); Context captured = context;
         boolean execute = settings().allowExecution; String address = settings().endpoint, device = settings().microphone;
         boolean legion = ClientLegion.ownActive();
@@ -94,11 +159,11 @@ public final class ClientVoice {
                 "selectedAbility", captured.selected, "selectedVariant", captured.mode, "grants", captured.grants,
                 "uproot", captured.uproot, "pieceReady", ready, "grasp", captured.grasp, "legion", legion);
         if (!demo) RangiNetwork.CHANNEL.sendToServer(new VoiceCommandPacket(VoiceCommandPacket.BEGIN, id, "", execute));
-        show("rangi.voice.preparing");
+        if (!fromEar) show("rangi.voice.preparing");
         try { task = WORKER.submit(() -> {
             boolean capturedAudio = false;
             try {
-                byte[] pcm = MICROPHONE.record(device, () -> held && generation == id,
+                byte[] pcm = heard != null ? heard : MICROPHONE.record(device, () -> held && generation == id,
                         () -> mc.execute(() -> { if (generation == id) show("rangi.voice.listening"); }));
                 VoiceDiagnostics.event("client", id, "audio_captured", "durationMs", pcm.length / 32,
                         "rms", MicrophoneCapture.rms(pcm), "silenceThreshold", silence);
@@ -171,6 +236,11 @@ public final class ClientVoice {
                 mc.execute(() -> {
                     if (generation != id) { VoiceDiagnostics.event("client", id, "discarded", "reason", "generation_changed_before_delivery"); return; }
                     busy = false; held = false; context = null; lastTranscript = raw;
+                    // (endless listening hears everything said: what is no command is let go in silence)
+                    if (fromEar && !finalIntent.accepted()) {
+                        VoiceDiagnostics.event("client", id, "ignored", "reason", finalIntent.error(), "text", raw);
+                        sendCancel(id); return;
+                    }
                     if (review == VoiceInterpreter.Review.REJECT && !demo) {
                         VoiceDiagnostics.event("client", id, "rejected", "reason", "rangi.voice.execution_unclear", "text", raw);
                         show("rangi.voice.execution_unclear", raw); sendCancel(id); return;
@@ -245,7 +315,9 @@ public final class ClientVoice {
     private static void finishError(long id, String key) {
         VoiceDiagnostics.event("client", id, "error", "reason", key, "currentRecording", generation == id);
         if (generation != id) return;
-        busy = false; held = false; context = null; show(key); sendCancel(id);
+        busy = false; held = false; context = null;
+        if (!(segment && QUIET.contains(key))) show(key);
+        sendCancel(id);
     }
     public static void result(VoiceResultPacket packet) {
         VoiceDiagnostics.event("client", packet.recording(), "server_response", "outcome", packet.key(), "detail", packet.detail(),
@@ -270,7 +342,12 @@ public final class ClientVoice {
         @SubscribeEvent public static void keys(net.minecraftforge.client.event.RegisterKeyMappingsEvent e) { e.register(TALK); e.register(SETTINGS); e.register(CONFIRM); }
         @SubscribeEvent public static void overlay(net.minecraftforge.client.event.RegisterGuiOverlaysEvent e) {
             e.registerAboveAll("rangi_voice", (gui, g, partial, w, h) -> {
-                if (busy || pending != null || orderSelected || System.nanoTime() < noticeUntil)
+                boolean quiet = !busy && pending == null && !orderSelected && System.nanoTime() >= noticeUntil;
+                MicrophoneCapture mine = ear;
+                if (listening && quiet)
+                    g.drawCenteredString(Minecraft.getInstance().font, Component.translatable("rangi.voice.listening_hud",
+                            Math.min(100, (int) ((mine == null ? 0 : mine.level()) * 1000)), TALK.getTranslatedKeyMessage()), w / 2, h - 76, 0xB89BE0);
+                else if (!quiet)
                     g.drawCenteredString(Minecraft.getInstance().font, !busy && pending == null && orderSelected ? pendingOrder : status(), w / 2, h - 76, 0xD9BAFF);
             });
         }
@@ -290,7 +367,7 @@ public final class ClientVoice {
         @SubscribeEvent public static void tick(TickEvent.ClientTickEvent e) {
             if (e.phase != TickEvent.Phase.END) return;
             Minecraft mc = Minecraft.getInstance();
-            if (mc.player == null || mc.level == null) { cancel("left_world"); context = null; orderSelected = false; }
+            if (mc.player == null || mc.level == null) { cancel("left_world"); stopListening("left_world"); context = null; orderSelected = false; }
             if (orderSelected && (mc.player == null || ClientAbilityState.selected() != io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS
                     || ClientAbilityState.mode(io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS) != io.github.miguellopesdel.rangi.arms.ManifestArms.LEGION)) orderSelected = false;
             if (pending != null && (mc.player == null || mc.level == null || mc.screen != null
@@ -310,8 +387,23 @@ public final class ClientVoice {
                     || RangiKeys.ABILITY_WHEEL.isDown() || RangiKeys.CYCLE_MODE.isDown() || RangiKeys.USE_ABILITY.isDown() || RangiKeys.FIRE_COSMIC_EYE.isDown())) cancel("recording_context_changed");
             if (busy && System.nanoTime() - started > 12_000_000_000L) cancel("recording_timeout");
             if (!down && wasDown && !testing) held = false;
-            if (down && !wasDown && mc.player != null && mc.player.isAlive() && mc.screen == null && ClientAbilityState.hasPower()) start(false);
+            if (down && !wasDown && mc.screen == null) {
+                boolean toggle = net.minecraft.client.gui.screens.Screen.hasShiftDown() || "toggle".equals(settings().talkMode);
+                // (while listening, the key alone stops it, whatever it is set to)
+                if (listening) stopListening("user");
+                else if (toggle && mc.player != null && ClientAbilityState.hasPower()) startListening();
+                else if (!toggle && mc.player != null && mc.player.isAlive() && ClientAbilityState.hasPower()) start(false);
+            }
             wasDown = down;
+            if (listening) {
+                if (!settings().enabled || !settings().configured) stopListening("disabled");
+                else if (!listenKey.equals(listenKey())) { stopListening("settings_changed"); startListening(); }
+                else if (mc.player == null || !mc.player.isAlive() || mc.screen != null) HEARD.clear();
+                else if (!busy) {
+                    byte[] pcm = HEARD.pollFirst();
+                    if (pcm != null && ClientAbilityState.hasPower()) start(false, pcm);
+                }
+            }
         }
     }
     private ClientVoice() { }

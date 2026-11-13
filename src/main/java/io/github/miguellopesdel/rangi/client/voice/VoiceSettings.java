@@ -25,6 +25,10 @@ public final class VoiceSettings {
     public String endpoint = "http://127.0.0.1:17863/transcribe";
     public String microphone = "";
     public double silenceRms = 0.008;
+    /** What the talk key does: "hold" to speak, or "toggle" endless listening on and off (Shift + the key always toggles). */
+    public String talkMode = "hold";
+    /** While listening endlessly: how long a pause ends one command (ms). */
+    public int pauseMs = 700;
     public Map<String, String> aliases = new LinkedHashMap<>();
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
     public static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("rangi-voice.json");
@@ -41,6 +45,8 @@ public final class VoiceSettings {
                     if (!Set.of("auto", "cpu", "cuda").contains(s.device == null ? "" : s.device)) s.device = "auto";
                     if (!Set.of("none", "prompt", "hotwords").contains(s.hints == null ? "" : s.hints)) s.hints = "none";
                     if (!Double.isFinite(s.silenceRms)) s.silenceRms = 0.008;
+                    if (!Set.of("hold", "toggle").contains(s.talkMode == null ? "" : s.talkMode)) s.talkMode = "hold";
+                    s.pauseMs = s.pauseMs <= 0 ? 700 : Math.max(300, Math.min(2000, s.pauseMs));
                     s.aliases.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null || e.getKey().length() > 256 || e.getValue().length() > 256);
                     return s;
                 }

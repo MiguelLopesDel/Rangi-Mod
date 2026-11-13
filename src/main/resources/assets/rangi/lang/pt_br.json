@@ -907,7 +907,7 @@
   "rangi.voice.tab.general": "Geral",
   "rangi.voice.tab.model": "Modelo",
   "rangi.voice.tab.phrases": "Frases",
-  "rangi.voice.footer": "%s: segure para falar  ·  Tab: abas  ·  Esc: fechar",
+  "rangi.voice.footer": "%s: falar (Shift: ouvir sem parar)  ·  Tab: abas  ·  Esc: fechar",
   "rangi.voice.first_time": "A voz ainda não foi configurada. Nada é baixado nem iniciado até você escolher um modelo.",
   "rangi.voice.choose_model": "Escolher modelo",
   "rangi.voice.not_configured": "Voz ainda não configurada: abra a tela de voz (%s) e escolha um modelo.",
@@ -960,5 +960,13 @@
   "rangi.voice.phrases.everyday.title": "No dia a dia",
   "rangi.voice.phrases.everyday": "\"abrir mochila\" ou \"abrir inventário\" (com o poder da bolsa, abre a bolsa), \"pegar bloco\", \"cancelar\", \"o que posso fazer\".",
   "rangi.voice.phrases.aliases.title": "Suas próprias frases",
-  "rangi.voice.phrases.aliases": "Em config/rangi-voice.json, dentro de \"aliases\": \"modo construtor\": \"usar sombras modo arrancar\"."
+  "rangi.voice.phrases.aliases": "Em config/rangi-voice.json, dentro de \"aliases\": \"modo construtor\": \"usar sombras modo arrancar\".",
+  "rangi.voice.listening_on": "Ouvindo sem parar; diga os comandos. %s para.",
+  "rangi.voice.listening_off": "Parou de ouvir.",
+  "rangi.voice.listening_hud": "● Ouvindo (%s%%)  ·  %s para",
+  "rangi.voice.talk_mode_row": "Tecla %s (com Shift: ouvir sem parar)",
+  "rangi.voice.talk_mode.hold": "segurar para falar",
+  "rangi.voice.talk_mode.toggle": "ouvir sem parar",
+  "rangi.voice.pause_row": "Pausa que encerra um comando",
+  "rangi.voice.listen_stop": "Parar de ouvir"
 }

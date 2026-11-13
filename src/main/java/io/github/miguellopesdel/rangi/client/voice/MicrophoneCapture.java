@@ -5,7 +5,7 @@ import java.io.*;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 
-/** Capture is bounded to eight seconds and is stopped by closing the input line. */
+/** Capture (held: bounded to eight seconds; listening: endless) is stopped by closing the input line. */
 public final class MicrophoneCapture {
     private volatile TargetDataLine line;
     private volatile double level;
@@ -25,15 +25,37 @@ public final class MicrophoneCapture {
     }
     public byte[] record(String device, BooleanSupplier held, Runnable ready) throws LineUnavailableException, IOException {
         level = 0;
+        return capture(input(device), held, ready, System::nanoTime);
+    }
+    private static TargetDataLine input(String device) throws LineUnavailableException {
         var info = new DataLine.Info(TargetDataLine.class, FORMAT);
-        TargetDataLine input;
-        if (device.isEmpty()) input = (TargetDataLine) AudioSystem.getLine(info);
-        else {
-            Mixer.Info selected = Arrays.stream(AudioSystem.getMixerInfo()).filter(i -> i.getName().equals(device)).findFirst()
-                    .orElseThrow(() -> new IllegalArgumentException("Input device unavailable"));
-            input = (TargetDataLine) AudioSystem.getMixer(selected).getLine(info);
-        }
-        return capture(input, held, ready, System::nanoTime);
+        if (device.isEmpty()) return (TargetDataLine) AudioSystem.getLine(info);
+        Mixer.Info selected = Arrays.stream(AudioSystem.getMixerInfo()).filter(i -> i.getName().equals(device)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Input device unavailable"));
+        return (TargetDataLine) AudioSystem.getMixer(selected).getLine(info);
+    }
+    /**
+     * Listens without end (while on holds, or until stop), handing each stretch of speech the segmenter
+     * finds to heard, as it ends.
+     */
+    public void listen(String device, BooleanSupplier on, SpeechSegmenter segmenter, java.util.function.Consumer<byte[]> heard)
+            throws LineUnavailableException {
+        level = 0;
+        TargetDataLine input = input(device);
+        line = input;
+        try {
+            if (!on.getAsBoolean()) return;
+            input.open(FORMAT, 6400); input.start();
+            byte[] block = new byte[SpeechSegmenter.FRAME];
+            while (on.getAsBoolean()) {
+                int count = input.read(block, 0, block.length);
+                if (count <= 0) break;
+                byte[] frame = Arrays.copyOf(block, count);
+                level = rms(frame);
+                byte[] said = segmenter.feed(frame);
+                if (said != null) heard.accept(said);
+            }
+        } finally { input.close(); line = null; level = 0; }
     }
     byte[] capture(TargetDataLine input, BooleanSupplier held, Runnable ready, java.util.function.LongSupplier clock)
             throws LineUnavailableException, IOException {

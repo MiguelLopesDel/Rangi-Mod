@@ -907,7 +907,7 @@
   "rangi.voice.tab.general": "General",
   "rangi.voice.tab.model": "Model",
   "rangi.voice.tab.phrases": "Phrases",
-  "rangi.voice.footer": "%s: hold to speak  ·  Tab: tabs  ·  Esc: close",
+  "rangi.voice.footer": "%s: speak (Shift: listen without pause)  ·  Tab: tabs  ·  Esc: close",
   "rangi.voice.first_time": "Voice is not set up yet. Nothing is downloaded or started until you choose a model.",
   "rangi.voice.choose_model": "Choose model",
   "rangi.voice.not_configured": "Voice is not set up: open the voice screen (%s) and choose a model.",
@@ -960,5 +960,13 @@
   "rangi.voice.phrases.everyday.title": "Everyday",
   "rangi.voice.phrases.everyday": "\"abrir mochila\" or \"abrir inventário\" (with the bag's power, opens the bag), \"pegar bloco\", \"cancelar\", \"o que posso fazer\".",
   "rangi.voice.phrases.aliases.title": "Your own phrases",
-  "rangi.voice.phrases.aliases": "In config/rangi-voice.json, under \"aliases\": \"modo construtor\": \"usar sombras modo arrancar\"."
+  "rangi.voice.phrases.aliases": "In config/rangi-voice.json, under \"aliases\": \"modo construtor\": \"usar sombras modo arrancar\".",
+  "rangi.voice.listening_on": "Listening without pause; say your commands. %s stops it.",
+  "rangi.voice.listening_off": "Stopped listening.",
+  "rangi.voice.listening_hud": "● Listening (%s%%)  ·  %s stops",
+  "rangi.voice.talk_mode_row": "%s key (Shift + it: listen without pause)",
+  "rangi.voice.talk_mode.hold": "hold to speak",
+  "rangi.voice.talk_mode.toggle": "listen without pause",
+  "rangi.voice.pause_row": "Pause that ends a command",
+  "rangi.voice.listen_stop": "Stop listening"
 }

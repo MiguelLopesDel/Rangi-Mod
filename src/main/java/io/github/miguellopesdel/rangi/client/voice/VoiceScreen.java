@@ -17,6 +17,7 @@ import java.util.Locale;
  */
 public final class VoiceScreen extends RangiPanelScreen {
     private static final double[] SENSITIVITY = {0.008, 0.004, 0.002};
+    private static final int[] PAUSES = {500, 700, 1000, 1500};
     private List<String> devices = List.of("");
     /** The model chosen in the list (not yet applied), and how it is to run. */
     private int chosen;
@@ -67,7 +68,7 @@ public final class VoiceScreen extends RangiPanelScreen {
 
     @Override
     protected int maxHeight() {
-        return 300;
+        return 340;
     }
 
     @Override
@@ -121,8 +122,23 @@ public final class VoiceScreen extends RangiPanelScreen {
             s.silenceRms = SENSITIVITY[next];
             s.save();
         });
-        int by = y + 4 * ROW_H + 8;
+        choice(g, mx, my, x, y + 4 * ROW_H, w, 4, text("rangi.voice.talk_mode_row", ClientVoice.TALK.getTranslatedKeyMessage()),
+                text("rangi.voice.talk_mode." + s.talkMode), () -> {
+                    s.talkMode = "hold".equals(s.talkMode) ? "toggle" : "hold";
+                    s.save();
+                });
+        int pause = 0;
+        for (int i = 0; i < PAUSES.length; i++) if (PAUSES[i] <= s.pauseMs) pause = i;
+        int nextPause = PAUSES[(pause + 1) % PAUSES.length];
+        choice(g, mx, my, x, y + 5 * ROW_H, w, 5, text("rangi.voice.pause_row"),
+                Component.literal(String.format(Locale.ROOT, "%.1f s", s.pauseMs / 1000.0)), () -> {
+                    s.pauseMs = nextPause;
+                    s.save();
+                });
+        int by = y + 6 * ROW_H + 8;
         button(g, mx, my, x, by, 160, 20, text(ClientVoice.busy() ? "rangi.voice.test_stop" : "rangi.voice.test_button"), true, s.configured, ClientVoice::test);
+        if (ClientVoice.listening())
+            button(g, mx, my, x + 166, by, 160, 20, text("rangi.voice.listen_stop"), true, true, ClientVoice::toggleListening);
         int ty = by + 28;
         ty += paragraph(g, x, ty, w, ClientVoice.status(), 0xFFD9BAFF) + 4;
         if (!ClientVoice.lastTranscript().isEmpty())

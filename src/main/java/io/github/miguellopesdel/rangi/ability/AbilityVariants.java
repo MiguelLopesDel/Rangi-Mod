@@ -86,6 +86,12 @@ public final class AbilityVariants {
             io.github.miguellopesdel.rangi.heart.Hearts.selectVariant(player, index); // picked directly
             return;
         }
+        if (ability == RangiAbility.ARMS) {
+            // picked directly: stepping there as B does would, with the legion standing or the hands busy, bid
+            // the legion or turn a held thing's fate instead, step after step (and never get there)
+            io.github.miguellopesdel.rangi.arms.ManifestArms.selectMode(player, index);
+            return;
+        }
         for (int guard = 0; guard < count && current(player, ability) != index; guard++) {
             cycle(player, ability);
         }
@@ -117,9 +123,11 @@ public final class AbilityVariants {
                 int mode = Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), io.github.miguellopesdel.rangi.arms.ManifestArms.MODES);
                 boolean legionMode = mode == io.github.miguellopesdel.rangi.arms.ManifestArms.LEGION
                         || mode == io.github.miguellopesdel.rangi.arms.ManifestArms.REARGUARD || mode == io.github.miguellopesdel.rangi.arms.ManifestArms.BEATDOWN;
-                if (mode == 4 && io.github.miguellopesdel.rangi.arms.Grasp.holding(player)) io.github.miguellopesdel.rangi.arms.Grasp.cycle(player);
-                else if (mode == 7 && io.github.miguellopesdel.rangi.arms.Uproot.holding(player)) io.github.miguellopesdel.rangi.arms.Uproot.cycle(player);
-                else if (legionMode && io.github.miguellopesdel.rangi.arms.Legion.active(player)) io.github.miguellopesdel.rangi.arms.Legion.cycle(player);
+                // and while the hand or the hands that tear up are busy at all (still reaching, still taking it up), B is
+                // theirs, whatever technique is chosen: never a change of technique that would leave them holding on
+                if (legionMode && io.github.miguellopesdel.rangi.arms.Legion.active(player)) io.github.miguellopesdel.rangi.arms.Legion.cycle(player);
+                else if (io.github.miguellopesdel.rangi.arms.Grasp.busy(player)) io.github.miguellopesdel.rangi.arms.Grasp.cycle(player);
+                else if (io.github.miguellopesdel.rangi.arms.Uproot.busy(player)) io.github.miguellopesdel.rangi.arms.Uproot.cycle(player);
                 else io.github.miguellopesdel.rangi.arms.ManifestArms.cycleMode(player);
             }
             default -> {

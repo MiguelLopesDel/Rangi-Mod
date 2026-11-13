@@ -64,7 +64,12 @@ public final class Lift {
     /** Set down gently, on safe ground. */
     public static void stop(ServerPlayer player) {
         BorneHands hands = hands(player);
-        if (hands == null || hands.landing()) return;
+        if (hands == null) return;
+        // asked again while already on the way down (held up by something, say): set down at once
+        if (hands.landing()) {
+            hands.setDownNow();
+            return;
+        }
         hands.land();
         player.displayClientMessage(Component.translatable("rangi.lift.off").withStyle(ChatFormatting.DARK_PURPLE), true);
     }

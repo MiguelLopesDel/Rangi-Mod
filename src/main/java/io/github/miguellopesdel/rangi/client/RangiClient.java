@@ -138,10 +138,11 @@ public final class RangiClient {
             boolean arms = ability == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS;
             boolean legion = arms && ClientLegion.ownActive() && (armsMode == io.github.miguellopesdel.rangi.arms.ManifestArms.LEGION
                     || armsMode == io.github.miguellopesdel.rangi.arms.ManifestArms.REARGUARD || armsMode == io.github.miguellopesdel.rangi.arms.ManifestArms.BEATDOWN);
-            // with the hand holding something, B chooses what it does with it
-            boolean grasp = arms && ClientGrasp.ownHolding() && armsMode == 4;
-            // with a piece of the world held, B chooses what is done with it
-            boolean uproot = arms && ClientUproot.ownHolding() && armsMode == 7;
+            // with the hand out (reaching, or holding something), B chooses what it does with it; with the arms on a
+            // piece of the world (taking it up, or holding it), what is done with it: whatever technique is chosen
+            // (as the server has it too: B never changes the technique while they are busy)
+            boolean grasp = arms && !legion && ClientGrasp.ownBusy();
+            boolean uproot = arms && !legion && !grasp && ClientUproot.ownBusy();
             boolean wheel = uproot || grasp || legion || io.github.miguellopesdel.rangi.ability.AbilityGroup.of(ability).choices(ClientAbilityState.grantedMask()).size() >= 2;
             boolean down = RangiKeys.CYCLE_MODE.isDown();
             if (!wheel) {
@@ -152,7 +153,9 @@ public final class RangiClient {
                 return;
             }
             if (down) {
-                if (modeHeld >= 0 && ++modeHeld >= VARIANT_HOLD_TICKS) {
+                // (a piece still being taken up: its wheel once it is held, B still down)
+                boolean ready = !uproot || ClientUproot.ownHolding();
+                if (modeHeld >= 0 && ++modeHeld >= VARIANT_HOLD_TICKS && ready) {
                     modeHeld = -1;
                     mc.setScreen(uproot ? new UprootWheelScreen() : grasp ? new GraspWheelScreen() : legion ? new LegionWheelScreen() : new VariantWheelScreen(ability));
                 }

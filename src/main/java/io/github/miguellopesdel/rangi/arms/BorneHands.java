@@ -62,6 +62,9 @@ public class BorneHands extends Entity {
     private BlockPos spot;
     private boolean letting;
     private int searched;
+    /** Landing: the nearest they have come to the spot so far, and when they last came nearer. */
+    private double nearest = Double.MAX_VALUE;
+    private int nearer;
     /** Smoothing of where others see them go. */
     private int lerpSteps;
     private double lerpX, lerpY, lerpZ;
@@ -105,6 +108,8 @@ public class BorneHands extends Entity {
         spot = null;
         searched = 0;
         landingSince = tickCount;
+        nearest = Double.MAX_VALUE;
+        nearer = tickCount;
     }
 
     // ------------------------------------------------------------------ as a thing in the world
@@ -266,12 +271,22 @@ public class BorneHands extends Entity {
                 return;
             }
             entityData.set(SPOT, java.util.Optional.of(spot));
+            // (a new spot: how near they come is counted afresh)
+            nearest = Double.MAX_VALUE;
+            nearer = tickCount;
             entityData.set(CROSS, (float) crossing(spot));
         }
         double across = Math.hypot(spot.getX() + 0.5 - getX(), spot.getZ() + 0.5 - getZ());
         boolean resting = across < 0.35 && getY() - spot.getY() < 0.15;
+        // getting no nearer for a while (something in the way they cannot get past): set down there and then
+        double left = position().distanceTo(Vec3.atBottomCenterOf(spot));
+        if (left < nearest - 0.2) {
+            nearest = left;
+            nearer = tickCount;
+        }
+        boolean stuck = tickCount - Math.max(nearer, landingSince) > 60;
         // there (or, whatever kept them, long enough): set down
-        if (resting || tickCount - landingSince > 600) letDown(rider);
+        if (resting || stuck || tickCount - landingSince > 400) letDown(rider);
     }
 
     /**

@@ -107,9 +107,16 @@ public final class Uproot {
          * (for its dust and crumbs), and it is torn out, flown and broken as a whole, never block by block.
          */
         Mountain mountain;
+        /** A mountain's blocks as they are torn out, kind by kind; and whether all of it is out yet. */
+        java.util.Map<BlockState, java.util.concurrent.atomic.LongAdder> tally;
+        java.util.function.BooleanSupplier carved;
         /** Being crushed: which way ({@link Crush}), the order its blocks break in, and how many have so far. */
         int crush = -1, crushed;
         int[] order;
+        /** Once its owner's hands have let go of it: the key it is told apart by (0: its owner's own, while held). */
+        int key;
+        /** How long its crushing takes; how long a crushed mountain has waited, about to burst, on its last blocks to be out. */
+        int crushTicks = Crush.TICKS, waited;
 
     }
 
@@ -134,6 +141,12 @@ public final class Uproot {
     public static boolean holding(ServerPlayer player) {
         Piece p = PIECES.get(player.getUUID());
         return p != null && canExecuteFate(p.stage.ordinal(), p.released);
+    }
+
+    /** Whether its owner's hands are on a piece at all (taking it up, holding it, doing with it what was chosen). */
+    public static boolean busy(ServerPlayer player) {
+        Piece p = PIECES.get(player.getUUID());
+        return p != null && !p.released;
     }
 
     /** How much each owner's arms take next (as their client last said; a block until it says). */
@@ -340,10 +353,11 @@ public final class Uproot {
         Mountain m = p.mountain;
         BlockPos centre = new BlockPos((m.minX + m.maxX) >> 1, m.base, (m.minZ + m.maxZ) >> 1);
         int reach = (int) Math.ceil(Math.hypot((m.maxX - m.minX) * 0.5, (m.maxZ - m.minZ) * 0.5)) + 2;
-        io.github.miguellopesdel.rangi.firmament.CraterCarver.startColumns(level, centre, reach, 30, (x, z) -> {
+        p.tally = new java.util.concurrent.ConcurrentHashMap<>();
+        p.carved = io.github.miguellopesdel.rangi.firmament.CraterCarver.startColumns(level, centre, reach, 30, (x, z) -> {
             int low = m.low(x, z);
             return low == Integer.MIN_VALUE ? Integer.MIN_VALUE : low - 1;
-        });
+        }, p.tally);
         for (int n = 0; n < 128; n++) level.destroyBlockProgress(-1000 - n - (p.origin.hashCode() & 0xffff) * 128, p.origin, -1);
         // the ground gives all over it at once: earth and dust bursting up along it, and the shock of it
         if (p.chosen != null)
@@ -404,7 +418,7 @@ public final class Uproot {
 
     /** It is gone without striking anything (out of the world, or never come down): its blocks no longer drawn. */
     private static void vanish(ServerPlayer player, Piece p, long now) {
-        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(key(player, p)));
         p.stage = Stage.DONE;
         if (p.handsGone < 0) p.handsGone = now;
         p.released = true;
@@ -459,7 +473,7 @@ public final class Uproot {
             BlockState s = p.states.get(level.random.nextInt(p.states.size()));
             level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, s), at.x, at.y + 2, at.z, 40, radius * 0.3, 10, radius * 0.3, 1.5);
         }
-        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(key(player, p)));
         p.pos = at;
         p.kick = 4.0F;
         p.stage = Stage.DONE;
@@ -492,7 +506,8 @@ public final class Uproot {
     /** B: the next fate. */
     public static void cycle(ServerPlayer player) {
         Piece p = PIECES.get(player.getUUID());
-        if (p == null || p.stage != Stage.HOLD) return;
+        // (chosen ahead while it is still being taken up, as well as once it is held)
+        if (p == null || !canChooseFate(p.stage.ordinal(), p.released)) return;
         p.fate = Fate.values()[(p.fate.ordinal() + 1) % Fate.values().length];
         player.displayClientMessage(Component.translatable("rangi.uproot.chosen", name(p.fate)).withStyle(ChatFormatting.DARK_PURPLE), true);
     }
@@ -541,15 +556,22 @@ public final class Uproot {
     }
 
     public static void dismiss(ServerPlayer player) {
+        dropLoose(player);
         Piece p = PIECES.remove(player.getUUID());
         if (p == null) return;
-        // half crushed: the rest of it goes to what it drops (what broke already is not made whole again)
-        if (p.stage == Stage.SQUEEZE) crumble(player.serverLevel(), player, p, p.order.length);
+        // half crushed: the rest of it goes to what it drops (what broke already is not made whole again); a
+        // mountain not yet burst gives all it was, straight into its owner's inventory (they are going)
+        if (p.stage == Stage.SQUEEZE) {
+            if (p.mountain != null) {
+                if (p.tally != null) yieldMountain(player.serverLevel(), player, p.tally, player.position(), p.carved, true);
+                p.tally = null;
+            } else if (p.order != null) crumble(player.serverLevel(), player, p, p.order.length);
+        }
         // what is still held is not lost: it is put back where it came from
         else if (p.mountain == null && p.stage.ordinal() >= Stage.RISE.ordinal() && !p.states.isEmpty() && p.stage != Stage.FLY && p.stage != Stage.DONE) {
             place(player.serverLevel(), player, p, p.origin, 0);
         }
-        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(key(player, p)));
         p.released = true;
         p.handsGone = player.level().getGameTime() - GROW - 1;
         sync(player, p, player.level().getGameTime());
@@ -608,8 +630,16 @@ public final class Uproot {
     // ------------------------------------------------------------------ doing it
 
     private static void perform(ServerPlayer player, Piece p, Fate fate) {
-        if (p.mountain != null) fate = Fate.HURL; // a mountain is only ever thrown
+        // a mountain is thrown, or crushed whole by hands as great as it (see squeezeMountain): nothing else
+        if (p.mountain != null && fate != Fate.CRUSH) fate = Fate.HURL;
         p.fate = fate;
+        if (p.mountain != null && fate == Fate.CRUSH) {
+            p.stage = Stage.SQUEEZE;
+            p.timer = p.crushTicks = MOUNTAIN_CRUSH;
+            p.crush = Crush.packFor(Crush.CLAP, p.yaw, player.getYRot());
+            p.crushed = 0;
+            return;
+        }
         switch (fate) {
             case PLACE, RETURN -> { p.stage = Stage.CARRY; p.timer = 200; }
             case HURL -> { p.stage = Stage.WIND; p.timer = 10; }
@@ -701,6 +731,10 @@ public final class Uproot {
     @SubscribeEvent
     public static void tick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
+        if (LOOSE.containsKey(player.getUUID())) {
+            if (!player.isAlive() || player.isSpectator()) dropLoose(player);
+            else tickLoose(player.serverLevel(), player, player.level().getGameTime());
+        }
         Piece p = PIECES.get(player.getUUID());
         if (p == null) return;
         if (!player.isAlive() || player.isSpectator() || !RangiPowers.can(player, RangiAbility.ARMS)) {
@@ -722,6 +756,8 @@ public final class Uproot {
         }
         carryRiders(p);
         sync(player, p, now);
+        // let go of: on its way by itself, its owner free to take another
+        if (p.released && PIECES.get(player.getUUID()) == p) loosen(player, p);
     }
 
     private static void step(ServerLevel level, ServerPlayer player, Piece p, long now) {
@@ -937,7 +973,7 @@ public final class Uproot {
         p.chosen = null;
         if (p.states.isEmpty()) return;
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-                UprootPiecePacket.of(player.getId(), p.origin, p.states, p.local));
+                UprootPiecePacket.of(key(player, p), p.origin, p.states, p.local));
         // the ground gives: a burst of it about the edges, a deep crack and a groan
         float size = (float) Math.min(4, 1 + p.radius / 5);
         level.playSound(null, p.origin, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.5F + size * 0.5F, 0.45F);
@@ -972,7 +1008,7 @@ public final class Uproot {
 
     /** Every block of it set down with its origin at a block, turned so many quarters (overwriting what is there). */
     private static void place(ServerLevel level, ServerPlayer player, Piece p, BlockPos at, int turns) {
-        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(key(player, p)));
         if (p.states.isEmpty()) return;
         Rotation rotation = switch (turns & 3) {
             case 1 -> Rotation.COUNTERCLOCKWISE_90;
@@ -1030,6 +1066,10 @@ public final class Uproot {
      * hands have opened (or risen) they let go and fade.
      */
     private static void squeeze(ServerLevel level, ServerPlayer player, Piece p, long now) {
+        if (p.mountain != null) {
+            squeezeMountain(level, player, p, now);
+            return;
+        }
         double before = 1 - p.timer / (double) Crush.TICKS;
         p.timer--;
         double t = 1 - p.timer / (double) Crush.TICKS;
@@ -1107,7 +1147,7 @@ public final class Uproot {
                 l.invulnerableTime = 0;
                 ArmLoot.hurt(player, l, Math.max(200.0F, l.getMaxHealth() * 2));
             }
-            RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
+            RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(key(player, p)));
             p.riders.clear();
             p.riderAt.clear();
             p.kick = Math.max(p.kick, 0.8F);
@@ -1115,6 +1155,175 @@ public final class Uproot {
         if (p.timer > 0) return;
         p.states.clear();
         release(p, now);
+    }
+
+    /** How long hands as great as a mountain take to crush it; how far through, it bursts. */
+    static final int MOUNTAIN_CRUSH = 80, MOUNTAIN_WAIT = 40;
+    public static final double MOUNTAIN_GONE = 0.78;
+
+    /**
+     * A mountain crushed: two hands as great as it pressing in on it from its two sides, it groaning and
+     * shedding as it gives, until it bursts into dust and rubble; and all it was made of, every block of it as
+     * counted when it was torn out, given its owner (see yieldMountain). It does not burst before it is all out.
+     */
+    private static void squeezeMountain(ServerLevel level, ServerPlayer player, Piece p, long now) {
+        double before = 1 - p.timer / (double) p.crushTicks;
+        // (it waits a little on its last blocks to be out and counted, no longer: what is not yet comes after it)
+        boolean ready = p.carved == null || p.carved.getAsBoolean() || p.waited >= MOUNTAIN_WAIT;
+        double next = 1 - (p.timer - 1) / (double) p.crushTicks;
+        if (ready || next < MOUNTAIN_GONE) p.timer--;
+        else p.waited++;
+        double t = 1 - p.timer / (double) p.crushTicks;
+        Vec3 middle = middle(p);
+        BlockPos here = BlockPos.containing(middle);
+        double shake = t < MOUNTAIN_GONE ? 0.003 + 0.01 * t : 0;
+        p.pitch = Math.sin(now * 1.7) * shake;
+        p.roll = Math.cos(now * 2.3) * shake;
+        if (t < MOUNTAIN_GONE && !p.states.isEmpty()) {
+            if (p.timer % 10 == 0) {
+                // groaning as it gives, deeper and the ground shaking harder the further it is pressed
+                BlockState state = p.states.get(level.random.nextInt(p.states.size()));
+                level.playSound(null, here, state.getSoundType().getBreakSound(), SoundSource.PLAYERS, 6.0F, 0.3F);
+                level.playSound(null, here, SoundEvents.WARDEN_DIG, SoundSource.PLAYERS, 5.0F, 0.4F + (float) t * 0.3F);
+                level.playSound(null, here, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 2.0F + (float) t * 3, 0.3F);
+                p.kick = Math.max(p.kick, (float) (0.4 + 1.6 * t));
+            }
+            if (p.timer % 3 == 0) {
+                // shedding: rock and earth breaking off it, all over
+                double r = Math.max(4, p.radius * 0.6);
+                for (int i = 0; i < 4; i++) {
+                    BlockState state = p.states.get(level.random.nextInt(p.states.size()));
+                    Vec3 at = middle.add((level.random.nextDouble() - .5) * r * 2, (level.random.nextDouble() - .3) * r, (level.random.nextDouble() - .5) * r * 2);
+                    level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, state), at.x, at.y, at.z, 40, r * 0.15, r * 0.1, r * 0.15, 0.4);
+                }
+            }
+        }
+        if (before < MOUNTAIN_GONE && t >= MOUNTAIN_GONE) {
+            // it bursts: dust and rubble everywhere, the shock of it
+            double r = Math.max(6, p.radius * 0.7);
+            for (int i = 0; i < 24 && !p.states.isEmpty(); i++) {
+                BlockState state = p.states.get(level.random.nextInt(p.states.size()));
+                Vec3 at = middle.add((level.random.nextDouble() - .5) * r, (level.random.nextDouble() - .5) * r, (level.random.nextDouble() - .5) * r);
+                level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, state), at.x, at.y, at.z, 200, r * 0.3, r * 0.3, r * 0.3, 1.2);
+            }
+            for (int i = 0; i < 12; i++) {
+                Vec3 at = middle.add((level.random.nextDouble() - .5) * r, (level.random.nextDouble() - .5) * r, (level.random.nextDouble() - .5) * r);
+                level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, at.x, at.y, at.z, 1, 0, 0, 0, 0);
+                level.sendParticles(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, at.x, at.y, at.z, 30, r * 0.3, r * 0.2, r * 0.3, 0.05);
+            }
+            level.playSound(null, here, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 10.0F, 0.25F);
+            level.playSound(null, here, SoundEvents.DRAGON_FIREBALL_EXPLODE, SoundSource.PLAYERS, 8.0F, 0.3F);
+            level.playSound(null, here, SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 6.0F, 0.4F);
+            p.kick = 5.0F;
+            for (Entity e : p.riders) if (e instanceof LivingEntity l && l.isAlive()) {
+                l.invulnerableTime = 0;
+                ArmLoot.hurt(player, l, Math.max(200.0F, l.getMaxHealth() * 2));
+            }
+            p.riders.clear();
+            p.riderAt.clear();
+            yieldMountain(level, player, p.tally, middle, p.carved, false);
+            p.tally = null;
+        }
+        if (p.timer > 0) return;
+        p.states.clear();
+        release(p, now);
+    }
+
+    /**
+     * All a crushed mountain gives: each kind of block in it, as counted when it was torn out, broken as with
+     * its owner's tool if that is right for it (else as with the best pickaxe) a few times over, and what
+     * that gives scaled up to how many of it there were. However much it is, each kind of thing comes in one
+     * bundle (see CrushedBundle), the hands bringing the bundles to its owner.
+     */
+    static void yieldMountain(ServerLevel level, ServerPlayer player, java.util.Map<BlockState, java.util.concurrent.atomic.LongAdder> tally,
+                              Vec3 at, java.util.function.BooleanSupplier carved, boolean direct) {
+        if (tally == null) return;
+        // what is counted so far is given now; what is still being torn out, once it is (see LATE)
+        java.util.Map<BlockState, Long> now = new java.util.HashMap<>();
+        for (var e : tally.entrySet()) now.put(e.getKey(), e.getValue().sum());
+        if (carved != null && !carved.getAsBoolean())
+            LATE.add(new Late(player.getUUID(), level, tally, now, carved, at, level.getGameTime() + 20 * 60 * 20));
+        give(level, player, now, at, false, direct);
+    }
+
+    /** What a crushed mountain gave before all of it was out, and what of it is still to come. */
+    private record Late(UUID owner, ServerLevel level, java.util.Map<BlockState, java.util.concurrent.atomic.LongAdder> tally,
+                        java.util.Map<BlockState, Long> given, java.util.function.BooleanSupplier carved, Vec3 at, long until) { }
+    private static final List<Late> LATE = new ArrayList<>();
+
+    /**
+     * The rest of each crushed mountain, once all of it is out: a great one reaches past what is loaded about its
+     * owner, and its far parts are torn out only once they load (or, if they never do in a while, what was).
+     */
+    @SubscribeEvent
+    public static void lateYield(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || LATE.isEmpty()) return;
+        for (var it = LATE.iterator(); it.hasNext(); ) {
+            Late l = it.next();
+            boolean late = l.level().getGameTime() >= l.until();
+            if (!l.carved().getAsBoolean() && !late) continue;
+            ServerPlayer player = event.getServer().getPlayerList().getPlayer(l.owner());
+            // (its owner away: it waits for them, while there is time)
+            if (player == null) {
+                if (late) it.remove();
+                continue;
+            }
+            it.remove();
+            java.util.Map<BlockState, Long> rest = new java.util.HashMap<>();
+            for (var e : l.tally().entrySet()) {
+                long n = e.getValue().sum() - l.given().getOrDefault(e.getKey(), 0L);
+                if (n > 0) rest.put(e.getKey(), n);
+            }
+            // (brought by the hands where they are; into their inventory if they are in another world now)
+            if (!rest.isEmpty()) give(player.serverLevel(), player, rest, player.position().add(0, 6, 0), true, player.serverLevel() != l.level());
+        }
+    }
+
+    private static void give(ServerLevel level, ServerPlayer player, java.util.Map<BlockState, Long> counts, Vec3 at, boolean rest, boolean direct) {
+        ItemStack own = player.getMainHandItem();
+        BlockPos here = BlockPos.containing(at);
+        java.util.Map<CompoundTag, ItemStack> kinds = new java.util.LinkedHashMap<>();
+        java.util.Map<CompoundTag, double[]> amounts = new java.util.HashMap<>();
+        double experience = 0;
+        for (var entry : counts.entrySet()) {
+            BlockState s = entry.getKey();
+            long n = entry.getValue();
+            if (n <= 0 || s.isAir() || s.getBlock() instanceof LiquidBlock) continue;
+            ItemStack tool = !own.isEmpty() && own.isCorrectToolForDrops(s) ? own : new ItemStack(Items.NETHERITE_PICKAXE);
+            int samples = (int) Math.min(n, 4);
+            for (int i = 0; i < samples; i++) {
+                for (ItemStack stack : Block.getDrops(s, level, here, null, player, tool)) {
+                    if (stack.isEmpty()) continue;
+                    CompoundTag key = stack.copyWithCount(1).save(new CompoundTag());
+                    key.remove("Count");
+                    kinds.putIfAbsent(key, stack.copyWithCount(1));
+                    amounts.computeIfAbsent(key, k -> new double[1])[0] += stack.getCount() * (double) n / samples;
+                }
+                experience += s.getExpDrop(level, level.random, here, 0, 0) * (double) n / samples;
+            }
+        }
+        long total = 0;
+        int index = 0;
+        for (var e : kinds.entrySet()) {
+            long amount = Math.round(amounts.get(e.getKey())[0]);
+            if (amount <= 0) continue;
+            total += amount;
+            double angle = index++ * 2.399963;
+            ItemStack bundle = CrushedBundle.of(e.getValue(), amount);
+            if (direct) {
+                if (!player.getInventory().add(bundle)) player.drop(bundle, false);
+                continue;
+            }
+            Vec3 from = at.add(Math.cos(angle) * 3, 1 + (index % 3), Math.sin(angle) * 3);
+            ItemEntity item = new ItemEntity(level, from.x, from.y, from.z, bundle);
+            item.setDeltaMovement(Vec3.ZERO);
+            level.addFreshEntity(item);
+            ArmLoot.deliver(player, item);
+        }
+        if (experience > 0) player.giveExperiencePoints((int) Math.min(Integer.MAX_VALUE / 2, experience));
+        if (total <= 0) return;
+        player.displayClientMessage(Component.translatable(rest ? "rangi.uproot.mountain_rest" : "rangi.uproot.mountain_crushed",
+                CrushedBundle.number(total), index).withStyle(ChatFormatting.GOLD), false);
     }
 
     /**
@@ -1279,7 +1488,7 @@ public final class Uproot {
         }
         for (Entity e : p.riders) e.setDeltaMovement(e.getDeltaMovement().add(0, 1.2, 0));
         p.riders.clear();
-        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(player.getId()));
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(key(player, p)));
         p.states.clear();
         p.pos = at;
         p.kick = Ballistics.shake(energy);
@@ -1312,13 +1521,72 @@ public final class Uproot {
 
     // ------------------------------------------------------------------ telling the clients
 
+    /** What a piece is told apart by on the clients: its owner, while their hands hold it; its own key once let go. */
+    private static int key(ServerPlayer player, Piece p) {
+        return p.key != 0 ? p.key : player.getId();
+    }
+
+    /**
+     * Pieces their owners' hands have let go of, going their own way (flying on, landing, the hands fading
+     * off them): its owner is free to take another meanwhile.
+     */
+    private static final Map<UUID, List<Piece>> LOOSE = new HashMap<>();
+    private static int nextKey = Integer.MIN_VALUE / 2;
+
+    /** Let go of: told apart from its owner's hands from now on, and on its way by itself. */
+    private static void loosen(ServerPlayer player, Piece p) {
+        PIECES.remove(player.getUUID(), p);
+        p.key = nextKey++;
+        if (nextKey > -1_000_000) nextKey = Integer.MIN_VALUE / 2;
+        LOOSE.computeIfAbsent(player.getUUID(), k -> new ArrayList<>()).add(p);
+        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                new io.github.miguellopesdel.rangi.network.UprootLoosePacket(player.getId(), p.key));
+    }
+
+    /** A tick of each piece let go of: on its way, and once its hands are gone and it has landed, gone. */
+    private static void tickLoose(ServerLevel level, ServerPlayer player, long now) {
+        List<Piece> loose = LOOSE.get(player.getUUID());
+        if (loose == null) return;
+        for (var it = loose.iterator(); it.hasNext(); ) {
+            Piece q = it.next();
+            if (q.stage == Stage.DONE && q.handsGone >= 0 && now - q.handsGone > GROW) {
+                it.remove();
+                sync(player, q, now);
+                continue;
+            }
+            LimboProtection.push(player);
+            try {
+                step(level, player, q, now);
+            } finally {
+                LimboProtection.pop();
+            }
+            carryRiders(q);
+            sync(player, q, now);
+        }
+        if (loose.isEmpty()) LOOSE.remove(player.getUUID());
+    }
+
+    /** Pieces let go of, gone at once (their owner gone, or out of this world). */
+    private static void dropLoose(ServerPlayer player) {
+        List<Piece> loose = LOOSE.remove(player.getUUID());
+        if (loose == null) return;
+        long now = player.level().getGameTime();
+        for (Piece q : loose) {
+            RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(q.key));
+            q.released = true;
+            q.stage = Stage.DONE;
+            q.handsGone = now - GROW - 1;
+            sync(player, q, now);
+        }
+    }
+
     private static void sync(ServerPlayer player, Piece p, long now) {
         float grow = (float) (p.handsGone >= 0 ? Mth.clamp(1 - (now - p.handsGone) / (double) GROW, 0, 1)
                 : Mth.clamp((now - p.born) / (double) GROW, 0, 1));
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-                new UprootMovePacket(player.getId(), p.pos, (float) p.yaw, (float) p.pitch, (float) p.roll, (float) p.scale, p.kick,
+                new UprootMovePacket(key(player, p), p.pos, (float) p.yaw, (float) p.pitch, (float) p.roll, (float) p.scale, p.kick,
                         p.stage == Stage.HOLD ? p.fate.ordinal() : -1, p.stage.ordinal(), grow, p.released,
-                        p.crush, (float) Mth.clamp(1 - p.timer / (double) Crush.TICKS, 0, 1)));
+                        p.crush, (float) Mth.clamp(1 - p.timer / (double) p.crushTicks, 0, 1)));
         p.kick = 0;
     }
 
@@ -1328,5 +1596,15 @@ public final class Uproot {
             dismiss(p);
             SCOPES.remove(p.getUUID());
         }
+    }
+
+    /** The world closing: nothing of it kept for the next (pieces, crushings' rests, ways of crushing). */
+    @SubscribeEvent
+    public static void stopped(net.minecraftforge.event.server.ServerStoppedEvent event) {
+        PIECES.clear();
+        LOOSE.clear();
+        LATE.clear();
+        LAST_CRUSH.clear();
+        SCOPES.clear();
     }
 }

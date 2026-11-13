@@ -88,7 +88,8 @@ public final class ClientArms {
         if (key > -3_000_000) return -key - 2_000_000;  // parrying
         if (key > -4_000_000) return -key - 3_000_000;  // prospecting
         if (key > -5_000_000) return -key - 4_000_000;  // tearing up the world
-        return -key - 5_000_000;                         // digging
+        if (key > -6_000_000) return -key - 5_000_000;  // digging
+        return -key - 6_000_000;                         // the hand under one's feet as one falls
     }
 
     public static void accept(ArmsPacket packet) {

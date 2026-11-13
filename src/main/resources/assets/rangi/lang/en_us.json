@@ -979,5 +979,14 @@
   "item.rangi.rainbow_shard.desc": "Broken off a rainbow's end. Use for luck (20 minutes).",
   "item.rangi.moon_dust": "Moon Dust",
   "item.rangi.moon_dust.desc": "Scraped off the moon. Use to leap as if on it (2 minutes).",
-  "rangi.gift.brought": "A hand came out of nowhere and brought you: %s"
+  "rangi.gift.brought": "A hand came out of nowhere and brought you: %s",
+  "item.rangi.crushed_bundle": "Crushed Bundle",
+  "item.rangi.crushed_bundle.of": "Bundle of %s (%s)",
+  "item.rangi.crushed_bundle.desc": "All of one kind a crushed mountain gave. Use to take as much as fits in your inventory; crouching on a chest, to store it there. With the bag's power, all of it goes into the bag.",
+  "rangi.bundle.bagged": "%s × %s went into the bag",
+  "rangi.bundle.taken": "Took %s × %s; %s left",
+  "rangi.bundle.stored": "Stored %s × %s; %s left",
+  "rangi.bundle.full": "Inventory full",
+  "rangi.uproot.mountain_crushed": "The mountain turned to dust: %s items, in %s bundles, on their way",
+  "rangi.uproot.mountain_rest": "The rest of the mountain came: %s items, in %s bundles"
 }

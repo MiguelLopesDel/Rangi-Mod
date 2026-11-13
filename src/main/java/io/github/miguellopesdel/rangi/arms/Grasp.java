@@ -174,6 +174,12 @@ public final class Grasp {
         return -owner - 1;
     }
 
+    /** Whether the hand is out at all (reaching for something, holding it, doing with it what was chosen). */
+    public static boolean busy(ServerPlayer player) {
+        Hand hand = HANDS.get(player.getUUID());
+        return hand != null && hand.fading < 0;
+    }
+
     public static boolean holding(ServerPlayer player) {
         Hand hand = HANDS.get(player.getUUID());
         return hand != null && hand.held != null && hand.fading < 0;

@@ -354,7 +354,7 @@ final class CrushHands {
      * A hand whose palm's middle is at `palm` (in the piece's own space), fingers along `forward`, the back
      * of the hand toward `back`, the thumb toward `thumb`; in the world, as the piece is now.
      */
-    private static HandShape.Pose place(ClientUproot.Pose at, Vec3 palm, Vec3 forward, Vec3 back, Vec3 thumb, double len, double curl, double spread) {
+    static HandShape.Pose place(ClientUproot.Pose at, Vec3 palm, Vec3 forward, Vec3 back, Vec3 thumb, double len, double curl, double spread) {
         Vec3 wrist = palm.subtract(forward.scale(len * 0.22));
         int side = handed(forward, back, thumb);
         return new HandShape.Pose(at.world(wrist), at.turn(forward), at.turn(back), side, len,

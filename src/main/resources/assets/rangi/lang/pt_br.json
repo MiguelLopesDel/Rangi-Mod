@@ -979,5 +979,14 @@
   "item.rangi.rainbow_shard.desc": "Quebrada da ponta de um arco-íris. Use para ter sorte (20 minutos).",
   "item.rangi.moon_dust": "Poeira lunar",
   "item.rangi.moon_dust.desc": "Raspada da lua. Use para saltar como se estivesse nela (2 minutos).",
-  "rangi.gift.brought": "Uma mão surgiu do nada e te trouxe: %s"
+  "rangi.gift.brought": "Uma mão surgiu do nada e te trouxe: %s",
+  "item.rangi.crushed_bundle": "Fardo esmagado",
+  "item.rangi.crushed_bundle.of": "Fardo de %s (%s)",
+  "item.rangi.crushed_bundle.desc": "Tudo de um tipo que uma montanha esmagada rendeu. Use para tirar o quanto couber no inventário; agachado num baú, para guardá-lo lá. Com o poder da bolsa, vai todo para ela.",
+  "rangi.bundle.bagged": "%s × %s foram para a bolsa",
+  "rangi.bundle.taken": "Tirou %s × %s; restam %s",
+  "rangi.bundle.stored": "Guardou %s × %s; restam %s",
+  "rangi.bundle.full": "Inventário cheio",
+  "rangi.uproot.mountain_crushed": "A montanha virou pó: %s itens, em %s fardos, a caminho",
+  "rangi.uproot.mountain_rest": "O resto da montanha chegou: %s itens, em %s fardos"
 }

@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 /** What this client knows of its own player's hand: whether it holds something, and the fate chosen for it. */
 public final class ClientGrasp {
     private static int held = -1, fate;
+    private static boolean present;
     private static Object world;
 
     private ClientGrasp() {
@@ -17,6 +18,7 @@ public final class ClientGrasp {
         if (world != current) {
             world = current;
             held = -1;
+            present = false;
         }
     }
 
@@ -27,10 +29,18 @@ public final class ClientGrasp {
         if (mc.player == null || packet.owner() != Grasp.key(mc.player.getId())) return;
         if (!packet.present()) {
             held = -1;
+            present = false;
             return;
         }
+        present = true;
         fate = packet.behavior();
         held = packet.captives().length > 0 ? packet.captives()[0] : -1;
+    }
+
+    /** Whether one's own hand is out at all (reaching for something, or holding it). */
+    public static boolean ownBusy() {
+        sync();
+        return present;
     }
 
     public static boolean ownHolding() {

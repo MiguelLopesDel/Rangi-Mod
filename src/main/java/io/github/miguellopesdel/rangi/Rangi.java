@@ -31,6 +31,7 @@ public final class Rangi {
         io.github.miguellopesdel.rangi.registry.ModShrine.BLOCKS.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.ITEMS.register(modBus);
         io.github.miguellopesdel.rangi.gift.ModGifts.ITEMS.register(modBus);
+        io.github.miguellopesdel.rangi.arms.CrushedBundle.ITEMS.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.BLOCK_ENTITIES.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.STRUCTURE_TYPES.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.PIECES.register(modBus);

@@ -45,6 +45,13 @@ public final class ManifestArms {
     public static void use(ServerPlayer player) {
         if (player.isSpectator() || !player.isAlive()) return;
         if (player.isShiftKeyDown()) { dismiss(player); return; }
+        // what the hands are busy with is theirs to finish, whatever technique is chosen meanwhile (one changed in a
+        // hurry must not leave a piece or a creature held with no way to let it go); only what goes on beside them
+        // (the legion, guarding, lifting) is used as itself
+        int chosen = Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES);
+        boolean beside = chosen == LEGION || chosen == PARRY || chosen == REARGUARD || chosen == BEATDOWN || chosen == 5;
+        if (!beside && chosen != 7 && Grasp.busy(player)) { Grasp.use(player); return; }
+        if (!beside && chosen != 4 && Uproot.busy(player)) { Uproot.use(player); return; }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == LEGION) {
             if (!Legion.executeVoiceOrder(player)) Legion.toggle(player);
             return;
@@ -149,6 +156,13 @@ public final class ManifestArms {
     private static void tellHidden(net.minecraft.world.entity.player.Player player) {
         if (player instanceof ServerPlayer p && hidden(p))
             RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new io.github.miguellopesdel.rangi.network.ArmsHiddenPacket(p.getId(), true));
+    }
+
+    /** A technique chosen outright (on a wheel, say): that one, whatever the arms are doing meanwhile. */
+    public static void selectMode(ServerPlayer player, int mode) {
+        mode = Math.floorMod(mode, MODES);
+        RangiPowers.setMode(player, RangiAbility.ARMS, mode);
+        player.displayClientMessage(Component.translatable("rangi.arms." + mode), true);
     }
 
     public static void cycleMode(ServerPlayer player) {

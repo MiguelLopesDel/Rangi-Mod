@@ -17,4 +17,12 @@ class ClearViewTest {
         assertEquals(1, ClientLegion.seen(0, 1, -3, LOOK), 1.0E-9, "an arm behind is faded");
         assertEquals(1, ClientLegion.seen(3, 0, 0.5, LOOK), 1.0E-9, "an arm well aside is faded");
     }
+
+    @org.junit.jupiter.api.Test
+    void armsCrossingTheMiddleOfTheViewFadeButTheirHandsDoNot() {
+        assertTrue(ClientLegion.across(0, 1, 10, LOOK, 8) < 0.3, "an arm's length right across the middle, far off, still stands in the way");
+        assertEquals(1, ClientLegion.across(0, 1, 14, LOOK, 1), 1.0E-9, "the hand at its work is faded");
+        assertEquals(1, ClientLegion.across(8, 2, 6, LOOK, 8), 1.0E-9, "an arm off to the side is faded");
+        assertEquals(1, ClientLegion.across(0, 0, -5, LOOK, 8), 1.0E-9, "an arm behind is faded");
+    }
 }

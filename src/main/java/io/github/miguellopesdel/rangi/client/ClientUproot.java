@@ -411,6 +411,14 @@ public final class ClientUproot {
         return new Pose(at.world(new Vec3((cell - 1) * 0.5, 0, (cell - 1) * 0.5)), at.yaw(), at.pitch(), at.roll(), at.scale() * cell);
     }
 
+    /** A piece let go of by its owner's hands: told apart by its own key from now on (see Uproot.loosen). */
+    public static void loose(io.github.miguellopesdel.rangi.network.UprootLoosePacket packet) {
+        Piece piece = PIECES.remove(packet.owner());
+        if (piece == null) return;
+        Piece old = PIECES.put(packet.key(), piece);
+        if (old != null && old != piece) old.close();
+    }
+
     public static void move(UprootMovePacket packet) {
         if (packet.kick() > 0) ClientShake.kick(packet.pos(), packet.kick());
         Piece piece = PIECES.get(packet.owner());
@@ -458,6 +466,14 @@ public final class ClientUproot {
         if (mc.player == null) return false;
         Piece p = PIECES.get(mc.player.getId());
         return p != null && p.last != null && p.last.fate() >= 0;
+    }
+
+    /** Whether one's own arms are on a piece at all (taking it up, holding it, doing with it what was chosen). */
+    public static boolean ownBusy() {
+        var mc = Minecraft.getInstance();
+        if (mc.player == null) return false;
+        Piece p = PIECES.get(mc.player.getId());
+        return p != null && (p.last == null || !p.last.released());
     }
 
     public static int fate() {
@@ -712,6 +728,7 @@ public final class ClientUproot {
                     Pose at = pose(p, now);
                     // hidden arms: what they hold is seen, and breaks as it is crushed, the hands are not
                     if (ClientArms.hidden(p.last.owner())) {
+                        if (MountainCrush.crushing(p)) continue;
                         if (CrushHands.crushing(p)) {
                             remeshed(p);
                             CrushHands.crumble(p, at, CrushHands.progress(p, now), mc.level);
@@ -729,6 +746,15 @@ public final class ClientUproot {
                     }
                     // being crushed: broken up block by block as it is, its own hands (each of its own size) bearing
                     // on what is left of it; the hands that held it letting go as they come
+                    if (MountainCrush.crushing(p)) {
+                        // a mountain: crushed whole by hands as great as it, the hands that held it letting go as they come
+                        double handover = Math.min(1, CrushHands.progress(p, now) / 0.12);
+                        if (handover < 1)
+                            hands(FRAME, p, coarse(at, p.cell), p.last.grow() * (1 - handover * handover * (3 - 2 * handover)), mc.level.getGameTime() + partial, cam, around, now);
+                        MountainCrush.hands(FRAME, p, at, p.last.grow(), mc.level.getGameTime() + partial, cam, now);
+                        anyHands = true;
+                        continue;
+                    }
                     if (CrushHands.crushing(p)) {
                         remeshed(p);
                         double t = CrushHands.progress(p, now);
@@ -756,10 +782,19 @@ public final class ClientUproot {
                     pose.mulPose(Axis.XP.rotation(at.pitch()));
                     pose.mulPose(Axis.ZP.rotation(at.roll()));
                     pose.scale(at.scale(), at.scale(), at.scale());
-                    if (CrushHands.crushing(p)) CrushHands.twist(pose, p, CrushHands.progress(p, now));
+                    boolean mountainCrush = MountainCrush.crushing(p);
+                    if (mountainCrush) {
+                        double t = CrushHands.progress(p, now);
+                        // (burst: nothing left of it to draw)
+                        if (MountainCrush.gone(t)) {
+                            pose.popPose();
+                            continue;
+                        }
+                        MountainCrush.squash(pose, p, t);
+                    } else if (CrushHands.crushing(p)) CrushHands.twist(pose, p, CrushHands.progress(p, now));
                     pose.translate(-0.5, 0, -0.5);
                     Matrix4f matrix = pose.last().pose();
-                    boolean crushing = CrushHands.crushing(p);
+                    boolean crushing = CrushHands.crushing(p) && !mountainCrush;
                     for (Map.Entry<RenderType, VertexBuffer> e : p.meshes.entrySet()) {
                         RenderType type = e.getKey();
                         type.setupRenderState();

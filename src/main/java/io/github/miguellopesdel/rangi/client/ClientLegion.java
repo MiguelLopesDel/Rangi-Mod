@@ -179,7 +179,9 @@ public final class ClientLegion {
                 // a hand's or a ward's arm breaks nothing: it goes round the world instead of through it
                 // (but the prospecting hand, which goes into the ground after what it seeks)
                 // a parrying hand is as big as the blow it takes (told where a held thing would be)
-                boolean parrying = e.getKey() <= -2_000_000 && e.getKey() > -3_000_000;
+                boolean parrying = e.getKey() <= -2_000_000 && e.getKey() > -3_000_000
+                        // (and the hand that breaks a fall, under one's feet, as big as it is told)
+                        || e.getKey() <= -6_000_000 && e.getKey() > -7_000_000;
                 // (and a hand come to play with what the single hand holds, as big as it is told)
                 boolean single = e.getKey() < 0 && e.getKey() > -1_000_000;
                 sized = parrying ? b.arms()[i * S + 7] / 0.3 : single && b.arms()[i * S + 7] > 0 ? b.arms()[i * S + 7] / 0.3 : Double.NaN;
@@ -209,8 +211,14 @@ public final class ClientLegion {
     static void clearView(ClientArms.Frame frame, int firstTube, int firstPalm, Vec3 look) {
         for (int t = firstTube; t < frame.tubes.size(); t++) {
             ClientArms.SurfacePath tube = frame.tubes.get(t);
-            for (int k = 0; k < tube.radius.length; k++) {
-                tube.alpha[k] *= (float) seen(tube.coordinates[k * 3], tube.coordinates[k * 3 + 1], tube.coordinates[k * 3 + 2], look);
+            int n = tube.radius.length;
+            if (n == 0) continue;
+            // (where it ends: its hand, or a finger's tip)
+            double ex = tube.coordinates[(n - 1) * 3], ey = tube.coordinates[(n - 1) * 3 + 1], ez = tube.coordinates[(n - 1) * 3 + 2];
+            for (int k = 0; k < n; k++) {
+                double x = tube.coordinates[k * 3], y = tube.coordinates[k * 3 + 1], z = tube.coordinates[k * 3 + 2];
+                double fromHand = Math.sqrt((x - ex) * (x - ex) + (y - ey) * (y - ey) + (z - ez) * (z - ez));
+                tube.alpha[k] *= (float) (seen(x, y, z, look) * across(x, y, z, look, fromHand));
             }
         }
         for (int p = firstPalm; p < frame.palms.size(); p++) {
@@ -218,6 +226,21 @@ public final class ClientLegion {
             Vec3 c = palm.centre();
             frame.palms.set(p, new ClientArms.Palm(c, palm.across(), palm.thick(), palm.along(), (float) (palm.alpha() * seen(c.x, c.y, c.z, look)), palm.rounded()));
         }
+    }
+
+    /**
+     * How much of an arm's length crossing the middle of the view is still to be seen, however far: many
+     * arms going for one thing ahead (beating it down, say) would stand between it and the eye like bars;
+     * the length of each that crosses the middle is all but gone, its last few blocks to the hand whole (the
+     * blows are seen), and whatever is off the middle of the view whole too.
+     */
+    static double across(double x, double y, double z, Vec3 look, double fromHand) {
+        double d = Math.sqrt(x * x + y * y + z * z);
+        if (d < 1.0E-6) return 1;
+        double ahead = (x * look.x + y * look.y + z * look.z) / d;
+        double middle = net.minecraft.util.Mth.clamp((ahead - 0.8) / 0.12, 0, 1);
+        double body = net.minecraft.util.Mth.clamp((fromHand - 3) / 4, 0, 1);
+        return 1 - 0.85 * middle * body;
     }
 
     /** How much of a point before the eye is still to be seen: little, near and right ahead; all of it aside, behind or far. */

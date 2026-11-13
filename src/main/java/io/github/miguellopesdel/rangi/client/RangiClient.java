@@ -103,8 +103,6 @@ public final class RangiClient {
     public static final class ForgeBus {
         /** Whether the use key was already held last tick (see onClientTick). */
         private static boolean useWasDown;
-        /** The shape digging takes next (the server is told whenever it changes). */
-        private static int digShape;
         /** Ticks B has been held (-1: the variant wheel already opened for this press). */
         private static int modeHeld;
         /** Holding B this long opens the variant wheel; a shorter tap steps to the next variant. */
@@ -226,11 +224,7 @@ public final class RangiClient {
                 if (mc.screen == null && ClientAbilityState.selected() == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS
                         && Math.floorMod(ClientAbilityState.mode(io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS),
                         io.github.miguellopesdel.rangi.arms.ManifestArms.MODES) == io.github.miguellopesdel.rangi.arms.ManifestArms.EXCAVATE) {
-                    digShape = (digShape + 1) % io.github.miguellopesdel.rangi.arms.Excavate.Shape.values().length;
-                    RangiNetwork.CHANNEL.sendToServer(new io.github.miguellopesdel.rangi.network.SelectVariantPacket(
-                            io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal(), 600 + digShape));
-                    mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("rangi.excavate.shape",
-                            io.github.miguellopesdel.rangi.arms.Excavate.name(digShape)).withStyle(net.minecraft.ChatFormatting.DARK_PURPLE), true);
+                    ClientExcavate.cycle(mc);
                     continue;
                 }
                 // tearing up the world: how much is taken (holding a piece, R turns it instead, on the server)

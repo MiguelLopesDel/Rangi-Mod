@@ -829,6 +829,10 @@ public final class ClientUproot {
 
     /** What one's own arms would tear up, outlined while it is looked at. */
     private static void outline(PoseStack pose, Vec3 cam, Minecraft mc) {
+        if (mc.player != null && ClientExcavate.chosen()) {
+            ClientExcavate.outline(pose, cam, mc);
+            return;
+        }
         if (mc.player == null || !chosen() || PIECES.containsKey(mc.player.getId())) return;
         UprootHands.warm();
         // looked for as far as the arms reach (as the server looks), not only as far as a hand reaches
@@ -878,6 +882,11 @@ public final class ClientUproot {
                 outlineFor = outline;
             }
         }
+        drawEdges(pose, cam, mc, outlineEdges, 0.62F, 0.25F, 0.95F);
+    }
+
+    /** Edges (pairs of points, in the world) drawn as lines, pulsing, in a colour. */
+    static void drawEdges(PoseStack pose, Vec3 cam, Minecraft mc, float[] edges, float red, float green, float blue) {
         float pulse = 0.55F + 0.25F * (float) Math.sin(Util.getMillis() * 0.006);
         // drawn already turned to the eye, each edge cut where it passes behind it (a line with an end behind
         // the eye is drawn by the game's line shader as a streak right across the screen)
@@ -886,7 +895,7 @@ public final class ClientUproot {
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
         VertexConsumer lines = buffers.getBuffer(RenderType.lines());
         org.joml.Vector4f a = new org.joml.Vector4f(), b = new org.joml.Vector4f();
-        float[] e = outlineEdges;
+        float[] e = edges;
         for (int i = 0; i < e.length; i += 6) {
             view.transform(a.set((float) (e[i] - cam.x), (float) (e[i + 1] - cam.y), (float) (e[i + 2] - cam.z), 1));
             view.transform(b.set((float) (e[i + 3] - cam.x), (float) (e[i + 4] - cam.y), (float) (e[i + 5] - cam.z), 1));
@@ -900,8 +909,8 @@ public final class ClientUproot {
             dx /= len;
             dy /= len;
             dz /= len;
-            lines.vertex(flat.last().pose(), a.x, a.y, a.z).color(0.62F, 0.25F, 0.95F, pulse).normal(dx, dy, dz).endVertex();
-            lines.vertex(flat.last().pose(), b.x, b.y, b.z).color(0.62F, 0.25F, 0.95F, pulse).normal(dx, dy, dz).endVertex();
+            lines.vertex(flat.last().pose(), a.x, a.y, a.z).color(red, green, blue, pulse).normal(dx, dy, dz).endVertex();
+            lines.vertex(flat.last().pose(), b.x, b.y, b.z).color(red, green, blue, pulse).normal(dx, dy, dz).endVertex();
         }
         // (the world's own view was set aside: these are already where the eye sees them)
         PoseStack global = RenderSystem.getModelViewStack();

@@ -422,7 +422,7 @@ public final class ClientArms {
     static void arm(Frame frame, Vec3 a, Vec3 b, Vec3 c, Vec3 d, double grow, double clock, double phase, double grown, Vec3 cam) {
         double[][] samples=io.github.miguellopesdel.rangi.arms.ArmGeometry.samples(frame.lod);
         int n=samples.length-1;
-        SurfacePath tube = frame.tube(n + 1, frame.lod==2?8:frame.lod==1?12:grow>2?16:10, false);
+        SurfacePath tube = frame.tube(n + 1, frame.lod==2?10:frame.lod==1?14:grow>2?18:12, false);
         double[] pts = tube.coordinates, radius = tube.radius;
         float[] alpha = tube.alpha;
         double dx = d.x - a.x, dy = d.y - a.y, dz = d.z - a.z;

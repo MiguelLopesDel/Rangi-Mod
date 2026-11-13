@@ -299,11 +299,32 @@ public final class ClientLegion {
     static void arm(ClientArms.Frame frame, Vec3 root, Vec3 tip, Legion.Grip grip, double grow, double clock, int i, Vec3 cam, Entity captive,
                             Vec3 shell, io.github.miguellopesdel.rangi.arms.Contact.Solid keepClear) {
         int previous=frame.lod;
-        double distance=tip.distanceToSqr(cam);
-        frame.lod=captive!=null||shell!=null||keepClear!=null?0:distance>48*48?2:distance>18*18?1:0;
+        // (as fine as the nearest of its body to the eye needs, not its hand: an arm reaching far off may pass
+        // right by the eye on its way, and drawn coarse there it is a great faceted spar across the view)
+        double distance=nearestBody(root,tip,i,cam);
+        frame.lod=captive!=null||shell!=null||keepClear!=null?0:distance>48?2:distance>16?1:0;
         try { buildArm(frame,root,tip,grip,grow,clock,i,cam,captive,shell,keepClear); }
         finally {frame.lod=previous;}
     }
+    /**
+     * How near to the eye the thick of an arm comes (its body from its bend on out to its hand, as it is drawn:
+     * by the line through the points its curve is drawn by; its thin start, by the body, does not count).
+     */
+    static double nearestBody(Vec3 root, Vec3 tip, int i, Vec3 cam) {
+        Vec3 rise = Legion.rise(root, tip, i);
+        double reach = Math.max(2, tip.distanceTo(root));
+        Vec3 along = tip.subtract(rise);
+        Vec3 dir = along.lengthSqr() < 1.0E-4 ? new Vec3(0, 1, 0) : along.normalize();
+        Vec3 c = tip.subtract(dir.scale(Math.min(reach * 0.3, 6)));
+        return Math.min(segment(rise, c, cam), segment(c, tip, cam));
+    }
+
+    private static double segment(Vec3 a, Vec3 b, Vec3 p) {
+        Vec3 ab = b.subtract(a);
+        double t = ab.lengthSqr() < 1.0E-9 ? 0 : Math.max(0, Math.min(1, p.subtract(a).dot(ab) / ab.lengthSqr()));
+        return p.distanceTo(a.add(ab.scale(t)));
+    }
+
     /** How big the arm being drawn is, if it is not as big as the legion's (NaN: it is). */
     private static double sized = Double.NaN;
 

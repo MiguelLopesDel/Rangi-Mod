@@ -4,7 +4,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Immutable curve coefficients and local collision templates, shared by every arm. */
 public final class ArmGeometry {
-    private static final double[][] HIGH=curve(40,0),MEDIUM=curve(20,0),LOW=curve(12,0),COLLISION=curve(13,.12);
+    private static final double[][] HIGH=curve(40,0),MEDIUM=curve(24,0),LOW=curve(16,0),COLLISION=curve(13,.12);
     private static final double[][][][] FINGERS=fingers();
     private static final double[][][][] HANDS=hands();
     private static final Vec3[] ORIGINS=origins();

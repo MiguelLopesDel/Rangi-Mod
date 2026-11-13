@@ -59,7 +59,7 @@ public final class Excavate {
 
     /** The most blocks one digging breaks; how deep a tunnel goes; how many it breaks a tick; how far it reaches for what it is looked at. */
     static final int MOST = 256, DEPTH = 16, PER_TICK = 5;
-    static final double REACH = 64;
+    public static final double REACH = 64;
     private static final int GROW = 8;
 
     private static final class Dig {
@@ -123,7 +123,7 @@ public final class Excavate {
             player.displayClientMessage(Component.translatable("rangi.excavate.nothing").withStyle(ChatFormatting.GRAY), true);
             return;
         }
-        List<BlockPos> blocks = blocks(level, player, block.getBlockPos(), block.getDirection(), shape(player));
+        List<BlockPos> blocks = blocks(level, player.blockPosition(), player.getDirection(), block.getBlockPos(), block.getDirection(), shape(player));
         blocks.removeIf(p -> !breakable(level, player, p));
         if (blocks.isEmpty()) {
             player.displayClientMessage(Component.translatable("rangi.excavate.nothing").withStyle(ChatFormatting.GRAY), true);
@@ -135,8 +135,12 @@ public final class Excavate {
 
     // ------------------------------------------------------------------ the shapes
 
-    /** The blocks to break, in the order the hand gets to them (from where it begins, out). */
-    static List<BlockPos> blocks(ServerLevel level, ServerPlayer player, BlockPos start, Direction face, Shape shape) {
+    /**
+     * The blocks to break, in the order the hand gets to them (from where it begins, out): for one standing at
+     * `feet`, facing `facing`, looking at `start` on its face `face`. The same on the server, which breaks them,
+     * and on its owner's client, which outlines them beforehand.
+     */
+    public static List<BlockPos> blocks(net.minecraft.world.level.BlockGetter level, BlockPos feet, Direction facing, BlockPos start, Direction face, Shape shape) {
         List<BlockPos> out = new ArrayList<>();
         Direction into = face.getOpposite();
         switch (shape) {
@@ -163,7 +167,7 @@ public final class Excavate {
                 // into the face looked at, as far as a tunnel goes: one by two (the start and the one above, or
                 // beside it on a floor or a ceiling), or three by three about it
                 boolean large = shape == Shape.LARGE_TUNNEL;
-                Direction[] across = across(into, player);
+                Direction[] across = across(into, facing);
                 for (int d = 0; d < DEPTH; d++)
                     for (int a = large ? -1 : 0; a <= (large ? 1 : 0); a++)
                         for (int b = large ? -1 : 0; b <= 1; b++)
@@ -171,8 +175,7 @@ public final class Excavate {
             }
             case ESCAPE -> {
                 // a stair up and away, the way they look (along the level), high enough to walk up
-                Direction ahead = player.getDirection();
-                BlockPos feet = player.blockPosition();
+                Direction ahead = facing;
                 for (int i = 0; i < 24; i++) {
                     BlockPos step = feet.relative(ahead, i + 1).above(i);
                     for (int h = 0; h < 3; h++) out.add(step.above(h));
@@ -180,25 +183,31 @@ public final class Excavate {
                 }
             }
             case WALL -> {
-                Direction[] across = across(into, player);
+                Direction[] across = across(into, facing);
                 for (int a = -2; a <= 2; a++)
                     for (int b = -2; b <= 2; b++) out.add(start.relative(across[0], a).relative(across[1], b));
             }
         }
         // (each once; the nearest to where it begins first)
         List<BlockPos> unique = new ArrayList<>(new java.util.LinkedHashSet<>(out));
-        BlockPos from = shape == Shape.ESCAPE ? player.blockPosition() : start;
+        BlockPos from = shape == Shape.ESCAPE ? feet : start;
         if (shape != Shape.VEIN) unique.sort(Comparator.comparingDouble(p -> p.distSqr(from)));
         return unique.size() > MOST ? new ArrayList<>(unique.subList(0, MOST)) : unique;
     }
 
     /** The two ways square to the way a tunnel goes: the second up where it can be (a tunnel is high, not wide). */
-    private static Direction[] across(Direction into, ServerPlayer player) {
+    private static Direction[] across(Direction into, Direction facing) {
         if (into.getAxis() == Direction.Axis.Y) {
-            Direction ahead = player.getDirection();
+            Direction ahead = facing;
             return new Direction[]{ahead.getClockWise(), ahead};
         }
         return new Direction[]{into.getClockWise(), Direction.UP};
+    }
+
+    /** Whether a block is there to break at all (something, not a liquid's source, not unbreakable): as the client can tell. */
+    public static boolean diggable(net.minecraft.world.level.BlockGetter level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        return !state.isAir() && !(state.getFluidState().isSource() && !state.getFluidState().isEmpty()) && state.getDestroySpeed(level, pos) >= 0;
     }
 
     /** Whether a block may be broken by its owner's hand: something there, mineable at all, not protected. */

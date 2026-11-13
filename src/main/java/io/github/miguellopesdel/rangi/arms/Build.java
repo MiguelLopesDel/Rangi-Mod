@@ -4,6 +4,7 @@ import io.github.miguellopesdel.rangi.Rangi;
 import io.github.miguellopesdel.rangi.ability.RangiAbility;
 import io.github.miguellopesdel.rangi.ability.RangiPowers;
 import io.github.miguellopesdel.rangi.limbo.LimboProtection;
+import io.github.miguellopesdel.rangi.network.LegionClusterPacket;
 import io.github.miguellopesdel.rangi.network.LegionPacket;
 import io.github.miguellopesdel.rangi.network.RangiNetwork;
 import net.minecraft.ChatFormatting;
@@ -18,6 +19,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -42,8 +44,9 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Building, the other way round from digging: a hand comes out over its owner's shoulder and lays blocks
- * from their own inventory (the block in hand, else the first in the hotbar, else any), a few at a time, in
+ * Building, the other way round from digging: hands come out of tears in the air over the work, each taking a
+ * block from its owner's inventory (the block in hand, else the first in the hotbar, else any), bringing it down
+ * and pressing it into its place, then going back up for the next, many at once, in
  * one of a few shapes (chosen with R): a wall on what is looked at, a pillar up from it, a bridge out ahead,
  * a stair up and away, or a dome of stone over its owner. Only where nothing stands (air, water, grass) is a
  * block laid; nothing protected is built on.
@@ -52,24 +55,60 @@ import java.util.UUID;
 public final class Build {
     public enum Shape { WALL, PILLAR, BRIDGE, STAIR, DOME }
 
-    /** The most blocks one building lays; how many a tick; how far it reaches for what is looked at. */
-    static final int MOST = 512, PER_TICK = 4;
+    /** The most blocks one building lays; how far it reaches for what is looked at. */
+    static final int MOST = 512;
     public static final double REACH = 64;
     private static final int GROW = 8;
 
+    /** Hands at once, at most (fewer for little work); how fast a hand goes (blocks a tick). */
+    private static final int HANDS = 10;
+    private static final double SPEED = 2.6;
+
+    /** One of the hands: out of its own tear in the air near the work, to and fro with a block at a time. */
+    private static final class Placer {
+        final Vec3 root;
+        Vec3 tip, goal;
+        BlockPos target;
+        BlockState carried;
+        /** 0 at its tear, empty; 1 bringing a block; 2 setting it in; 3 going back for the next. */
+        int phase;
+        int wait;
+
+        Placer(Vec3 root) {
+            this.root = root;
+            this.tip = root;
+            this.goal = root;
+        }
+    }
+
     private static final class Work {
         final ArrayDeque<BlockPos> left;
-        Vec3 root, tip, goal;
+        final List<Placer> hands = new ArrayList<>();
         final long born;
         long fading = -1;
-        int laid, tap;
+        int laid;
+        boolean empty;
 
         Work(ServerPlayer player, List<BlockPos> blocks) {
             left = new ArrayDeque<>(blocks);
-            root = shoulder(player);
-            tip = root;
-            goal = root;
             born = player.level().getGameTime();
+            // their tears in a ring over the middle of the work, high enough to come down onto any of it
+            double x = 0, y = 0, z = 0;
+            int top = Integer.MIN_VALUE;
+            for (BlockPos p : blocks) {
+                x += p.getX() + 0.5;
+                y += p.getY();
+                z += p.getZ() + 0.5;
+                top = Math.max(top, p.getY());
+            }
+            int n = blocks.size();
+            Vec3 middle = new Vec3(x / n, top + 5, z / n);
+            int count = Math.max(2, Math.min(HANDS, (n + 5) / 6));
+            double r = 3 + Math.min(4, Math.sqrt(n) * 0.4);
+            for (int i = 0; i < count; i++) {
+                double a = Math.PI * 2 * i / count;
+                hands.add(new Placer(middle.add(Math.cos(a) * r, (i % 2) * 1.2, Math.sin(a) * r)));
+            }
         }
     }
 
@@ -107,7 +146,7 @@ public final class Build {
         }
         Work w = WORKS.get(player.getUUID());
         if (w != null && w.fading < 0) {
-            w.left.clear();
+            w.left.clear(); // (stopped: what is in hand is still set down)
             return;
         }
         ServerLevel level = player.serverLevel();
@@ -224,94 +263,140 @@ public final class Build {
             gone(player);
             return;
         }
-        w.root = w.root.lerp(shoulder(player), 0.3);
-        if (w.fading < 0 && w.left.isEmpty()) {
+        boolean busy = false;
+        for (int i = 0; i < w.hands.size(); i++) {
+            Placer h = w.hands.get(i);
+            step(level, player, w, h, i);
+            busy |= h.phase != 0;
+            Vec3 to = h.goal.subtract(h.tip);
+            double d = to.length();
+            h.tip = d <= SPEED ? h.goal : h.tip.add(to.scale(SPEED / d));
+        }
+        if (w.fading < 0 && w.left.isEmpty() && !busy) {
             w.fading = now;
             if (w.laid > 0)
                 player.displayClientMessage(Component.translatable("rangi.build.done", w.laid).withStyle(ChatFormatting.DARK_PURPLE), true);
+            if (w.empty) player.displayClientMessage(Component.translatable("rangi.build.no_blocks").withStyle(ChatFormatting.GRAY), true);
         }
-        if (w.fading >= 0) {
-            w.goal = w.root;
-            if (now - w.fading > GROW) {
-                gone(player);
-                return;
-            }
-        } else {
-            // to the next place, setting each down with a tap; those within its reach there laid a few at a time
-            BlockPos next = w.left.peek();
-            Vec3 centre = Vec3.atCenterOf(next);
-            w.tap++;
-            w.goal = centre.add(0, 1.2 + 0.4 * Math.sin(w.tap * 1.3), 0);
-            if (w.tip.distanceTo(centre) < 3.5) {
-                int done = 0;
-                while (!w.left.isEmpty() && done < PER_TICK) {
-                    BlockPos p = w.left.peek();
-                    if (Vec3.atCenterOf(p).distanceTo(w.tip) > 4.5 && done > 0) break;
-                    w.left.poll();
-                    if (!lay(level, player, w, p)) {
-                        w.left.clear(); // (out of blocks)
-                        player.displayClientMessage(Component.translatable("rangi.build.no_blocks").withStyle(ChatFormatting.GRAY), true);
-                        break;
-                    }
-                    done++;
-                }
-            }
+        if (w.fading >= 0 && now - w.fading > GROW) {
+            gone(player);
+            return;
         }
-        double speed = w.fading >= 0 ? 2.6 : 3.2;
-        Vec3 to = w.goal.subtract(w.tip);
-        double d = to.length();
-        w.tip = d <= speed ? w.goal : w.tip.add(to.scale(speed / d));
         sync(player, w, now);
     }
 
-    /** One block laid there, from its owner's inventory (none taken in creative); false once there are none. */
-    private static boolean lay(ServerLevel level, ServerPlayer player, Work w, BlockPos pos) {
-        if (!placeable(level, pos) || !allowed(level, player, pos)) return true;
+    /** One hand's part: take a block from its owner, bring it, set it in its place, and go back for the next. */
+    private static void step(ServerLevel level, ServerPlayer player, Work w, Placer h, int index) {
+        switch (h.phase) {
+            case 0 -> { // at its tear: the next place, and a block for it
+                h.goal = h.root;
+                if (w.fading >= 0 || h.tip.distanceTo(h.root) > 0.5) return;
+                while (!w.left.isEmpty()) {
+                    BlockPos p = w.left.poll();
+                    if (!placeable(level, p) || !allowed(level, player, p)) continue;
+                    BlockState state = take(player);
+                    if (state == null) {
+                        w.left.clear();
+                        w.empty = true;
+                        return;
+                    }
+                    h.target = p;
+                    h.carried = state;
+                    h.phase = 1;
+                    RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                            new LegionClusterPacket(key(player.getId()), index, new int[]{Block.getId(state)}, new float[]{0, 0, 0}));
+                    return;
+                }
+            }
+            case 1 -> { // down over its place
+                h.goal = Vec3.atCenterOf(h.target).add(0, 1.4, 0);
+                if (h.tip.distanceTo(h.goal) < 0.3) {
+                    h.phase = 2;
+                    h.wait = 2;
+                }
+            }
+            case 2 -> { // pressed into it
+                h.goal = Vec3.atCenterOf(h.target).add(0, 0.9, 0);
+                if (h.tip.distanceTo(h.goal) < 0.2 && --h.wait <= 0) {
+                    lay(level, player, w, h.target, h.carried);
+                    h.carried = null;
+                    h.phase = 3;
+                    RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                            LegionClusterPacket.gone(key(player.getId()), index));
+                }
+            }
+            default -> { // back up to its tear for the next
+                h.goal = h.root;
+                if (h.tip.distanceTo(h.root) < 0.5) h.phase = 0;
+            }
+        }
+    }
+
+    /** A block taken from its owner for a place (none taken in creative); null once they have none. */
+    private static BlockState take(ServerPlayer player) {
         int slot = material(player);
-        if (slot < 0) return false;
+        if (slot < 0) return null;
         ItemStack stack = slot == 40 ? player.getOffhandItem() : player.getInventory().getItem(slot);
-        if (!(stack.getItem() instanceof BlockItem item)) return false;
+        if (!(stack.getItem() instanceof BlockItem item)) return null;
         BlockState state = item.getBlock().defaultBlockState();
-        if (!state.canSurvive(level, pos)) return true;
+        if (!player.getAbilities().instabuild) stack.shrink(1);
+        return state;
+    }
+
+    /** The block set in its place (given back to its owner if it cannot be after all). */
+    private static void lay(ServerLevel level, ServerPlayer player, Work w, BlockPos pos, BlockState state) {
+        if (!placeable(level, pos) || !allowed(level, player, pos) || !state.canSurvive(level, pos)) {
+            giveBack(player, state);
+            return;
+        }
         BlockSnapshot before = BlockSnapshot.create(level.dimension(), level, pos);
         LimboProtection.push(player);
         try {
             level.setBlock(pos, state, 3);
             if (MinecraftForge.EVENT_BUS.post(new BlockEvent.EntityPlaceEvent(before, level.getBlockState(pos.below()), player))) {
                 before.restore(true, false);
-                return true;
+                giveBack(player, state);
+                return;
             }
         } finally {
             LimboProtection.pop();
         }
-        if (!player.getAbilities().instabuild) stack.shrink(1);
         var sound = state.getSoundType(level, pos, player);
         level.playSound(null, pos, sound.getPlaceSound(), SoundSource.BLOCKS, (sound.getVolume() + 1.0F) / 2.0F, sound.getPitch() * 0.8F);
         w.laid++;
-        return true;
     }
 
-    /** Where the hand comes out of the air: behind and above its owner's left shoulder (digging takes the right). */
-    private static Vec3 shoulder(ServerPlayer player) {
-        Vec3 fwd = Vec3.directionFromRotation(0, player.yBodyRot);
-        Vec3 right = fwd.cross(new Vec3(0, 1, 0)).normalize();
-        return player.position().add(0, 4.2, 0).subtract(fwd.scale(2.6)).subtract(right.scale(2.4));
+    private static void giveBack(ServerPlayer player, BlockState state) {
+        if (player.getAbilities().instabuild) return;
+        ItemStack stack = new ItemStack(state.getBlock().asItem());
+        if (!stack.isEmpty() && !player.getInventory().add(stack)) player.drop(stack, false);
     }
 
     private static void sync(ServerPlayer player, Work w, long now) {
         float grow = (float) (w.fading >= 0 ? Mth.clamp(1 - (now - w.fading) / (double) GROW, 0, 1)
                 : Mth.clamp((now - w.born) / (double) GROW, 0, 1));
         Vec3 anchor = player.position();
-        float[] arm = new float[Legion.STRIDE];
-        arm[0] = (float) (w.root.x - anchor.x);
-        arm[1] = (float) (w.root.y - anchor.y);
-        arm[2] = (float) (w.root.z - anchor.z);
-        arm[3] = (float) (w.tip.x - anchor.x);
-        arm[4] = (float) (w.tip.y - anchor.y);
-        arm[5] = (float) (w.tip.z - anchor.z);
-        arm[6] = Legion.Grip.OPEN.ordinal();
+        int s = Legion.STRIDE;
+        float[] arms = new float[w.hands.size() * s];
+        int[] none = new int[w.hands.size()];
+        for (int i = 0; i < w.hands.size(); i++) {
+            Placer h = w.hands.get(i);
+            int o = i * s;
+            arms[o] = (float) (h.root.x - anchor.x);
+            arms[o + 1] = (float) (h.root.y - anchor.y);
+            arms[o + 2] = (float) (h.root.z - anchor.z);
+            arms[o + 3] = (float) (h.tip.x - anchor.x);
+            arms[o + 4] = (float) (h.tip.y - anchor.y);
+            arms[o + 5] = (float) (h.tip.z - anchor.z);
+            arms[o + 6] = (h.carried != null ? Legion.Grip.HOLD : Legion.Grip.OPEN).ordinal();
+            // (where the block it brings is drawn: just under the palm)
+            arms[o + 7] = (float) (h.tip.x - anchor.x);
+            arms[o + 8] = (float) (h.tip.y - 0.9 - anchor.y);
+            arms[o + 9] = (float) (h.tip.z - anchor.z);
+            none[i] = -1;
+        }
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-                new LegionPacket(key(player.getId()), true, 0, grow, anchor, arm, new int[]{-1}));
+                new LegionPacket(key(player.getId()), true, 0, grow, anchor, arms, none));
     }
 
     private static void gone(ServerPlayer player) {

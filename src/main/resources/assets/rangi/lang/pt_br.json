@@ -897,6 +897,7 @@
   "rangi.excavate.shape.large_tunnel": "túnel grande",
   "rangi.excavate.shape.escape": "escada de fuga",
   "rangi.excavate.shape.wall": "parede",
+  "rangi.excavate.preview": "Escavar (%s): %s blocos",
   "rangi.excavate.nothing": "Nada que dê para escavar ali",
   "rangi.excavate.done": "%s blocos escavados",
   "rangi.legion.techniques": "Técnicas…",

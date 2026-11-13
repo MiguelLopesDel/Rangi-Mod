@@ -922,13 +922,18 @@ public final class ClientUproot {
 
     /** Edges (pairs of points, in the world) drawn as lines, pulsing, in a colour. */
     static void drawEdges(PoseStack pose, Vec3 cam, Minecraft mc, float[] edges, float red, float green, float blue) {
-        float pulse = 0.55F + 0.25F * (float) Math.sin(Util.getMillis() * 0.006);
+        drawEdges(pose, cam, mc, edges, red, green, blue, RenderType.lines(), 1F);
+    }
+
+    /** As above, drawn as `type` draws lines (seen through the world, say), so much fainter. */
+    static void drawEdges(PoseStack pose, Vec3 cam, Minecraft mc, float[] edges, float red, float green, float blue, RenderType type, float alpha) {
+        float pulse = (0.55F + 0.25F * (float) Math.sin(Util.getMillis() * 0.006)) * alpha;
         // drawn already turned to the eye, each edge cut where it passes behind it (a line with an end behind
         // the eye is drawn by the game's line shader as a streak right across the screen)
         Matrix4f view = pose.last().pose();
         PoseStack flat = new PoseStack();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-        VertexConsumer lines = buffers.getBuffer(RenderType.lines());
+        VertexConsumer lines = buffers.getBuffer(type);
         org.joml.Vector4f a = new org.joml.Vector4f(), b = new org.joml.Vector4f();
         float[] e = edges;
         for (int i = 0; i < e.length; i += 6) {
@@ -953,7 +958,7 @@ public final class ClientUproot {
         global.setIdentity();
         RenderSystem.applyModelViewMatrix();
         try {
-            buffers.endBatch(RenderType.lines());
+            buffers.endBatch(type);
         } finally {
             global.popPose();
             RenderSystem.applyModelViewMatrix();

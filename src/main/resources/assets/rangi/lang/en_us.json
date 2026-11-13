@@ -897,6 +897,7 @@
   "rangi.excavate.shape.large_tunnel": "large tunnel",
   "rangi.excavate.shape.escape": "escape stair",
   "rangi.excavate.shape.wall": "wall",
+  "rangi.excavate.preview": "Dig (%s): %s blocks",
   "rangi.excavate.nothing": "Nothing to dig there",
   "rangi.excavate.done": "%s blocks dug",
   "rangi.legion.techniques": "Techniques…",

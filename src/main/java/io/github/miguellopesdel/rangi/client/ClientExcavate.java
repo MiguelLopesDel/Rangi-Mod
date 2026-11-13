@@ -30,7 +30,9 @@ public final class ClientExcavate {
     private static BlockPos outlinedFeet;
     private static int outlinedShape = -1;
     private static long outlinedTick;
-    private static float[] edges = new float[0];
+    private static float[] edges = new float[0], cells = new float[0];
+    /** How many blocks the outline was last told to take (shown when it changes). */
+    private static int told = -1;
 
     private ClientExcavate() {
     }
@@ -62,6 +64,12 @@ public final class ClientExcavate {
             List<BlockPos> blocks = Excavate.blocks(mc.level, feet, mc.player.getDirection(), looked, hit.getDirection(), Excavate.Shape.values()[shape]);
             blocks.removeIf(p -> !Excavate.diggable(mc.level, p));
             edges = ClientUproot.edges(blocks);
+            cells = cells(blocks);
+            if (blocks.size() != told || outlinedShape != shape) {
+                told = blocks.size();
+                mc.player.displayClientMessage(Component.translatable("rangi.excavate.preview", Excavate.name(shape), told)
+                        .withStyle(ChatFormatting.GOLD), true);
+            }
             outlinedAt = looked.immutable();
             outlinedFace = hit.getDirection();
             outlinedFacing = mc.player.getDirection();
@@ -69,6 +77,27 @@ public final class ClientExcavate {
             outlinedShape = shape;
             outlinedTick = tick;
         }
-        if (edges.length > 0) ClientUproot.drawEdges(pose, cam, mc, edges, 0.95F, 0.62F, 0.2F);
+        if (edges.length == 0) return;
+        // every block it would take, one by one, seen through what stands before it (faint); then the whole, bright
+        ClientUproot.drawEdges(pose, cam, mc, cells, 0.95F, 0.62F, 0.2F, RevelationRenderTypes.EDGES, 0.5F);
+        ClientUproot.drawEdges(pose, cam, mc, edges, 0.95F, 0.62F, 0.2F);
+    }
+
+    /** The twelve edges of each block, drawn a little in from its sides so that blocks side by side stay apart. */
+    static float[] cells(List<BlockPos> blocks) {
+        float in = 0.06F;
+        float[] out = new float[blocks.size() * 12 * 6];
+        int k = 0;
+        for (BlockPos p : blocks) {
+            float x0 = p.getX() + in, y0 = p.getY() + in, z0 = p.getZ() + in, x1 = p.getX() + 1 - in, y1 = p.getY() + 1 - in, z1 = p.getZ() + 1 - in;
+            float[][] c = {{x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1}, {x0, y1, z0}, {x1, y1, z0}, {x1, y1, z1}, {x0, y1, z1}};
+            int[][] e = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+            for (int[] pair : e) {
+                float[] a = c[pair[0]], b = c[pair[1]];
+                out[k++] = a[0]; out[k++] = a[1]; out[k++] = a[2];
+                out[k++] = b[0]; out[k++] = b[1]; out[k++] = b[2];
+            }
+        }
+        return out;
     }
 }

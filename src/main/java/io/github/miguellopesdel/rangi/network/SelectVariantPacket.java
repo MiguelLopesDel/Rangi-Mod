@@ -13,6 +13,8 @@ import java.util.function.Supplier;
 public record SelectVariantPacket(int ability, int variant) {
     /** Variants from here on, for the arms, are the legion's orders (picked on its own wheel). */
     public static final int LEGION_ORDERS = 100;
+    /** The arms' postures, turned on or off (legion, parrying, lifting: see PostureWheelScreen). */
+    public static final int POSTURES = 700;
 
     public SelectVariantPacket(int variant) { this(-1, variant); }
     public void encode(FriendlyByteBuf buf) {
@@ -30,6 +32,18 @@ public record SelectVariantPacket(int ability, int variant) {
             return;
         }
         int target = ability == -1 ? RangiPowers.selected(player).ordinal() : ability;
+        // the arms' postures, whatever is chosen (700 on)
+        if (target == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal() && variant >= POSTURES) {
+            if (RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS)) {
+                switch (variant - POSTURES) {
+                    case 0 -> io.github.miguellopesdel.rangi.arms.Legion.toggle(player);
+                    case 1 -> io.github.miguellopesdel.rangi.arms.Parry.toggle(player);
+                    case 2 -> io.github.miguellopesdel.rangi.arms.Lift.toggle(player);
+                    default -> { }
+                }
+            }
+            return;
+        }
         // digging: in what shape (600 on)
         if (target == io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal() && variant >= 600) {
             if (RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS))

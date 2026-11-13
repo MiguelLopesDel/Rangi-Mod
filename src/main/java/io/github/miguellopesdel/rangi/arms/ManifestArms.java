@@ -154,6 +154,7 @@ public final class ManifestArms {
 
     /** A player whose arms are hidden, in a world new to their client: told so again (the client forgets with the world). */
     private static void tellHidden(net.minecraft.world.entity.player.Player player) {
+        if (player instanceof ServerPlayer p) Parry.tell(p);
         if (player instanceof ServerPlayer p && hidden(p))
             RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new io.github.miguellopesdel.rangi.network.ArmsHiddenPacket(p.getId(), true));
     }

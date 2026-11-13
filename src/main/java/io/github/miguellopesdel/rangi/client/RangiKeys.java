@@ -19,6 +19,10 @@ public final class RangiKeys {
     public static final KeyMapping FIRE_COSMIC_EYE = new KeyMapping("key.rangi.cosmic_eye_fire",
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, CATEGORY);
 
+    /** The arms' postures: a tap turns the last one on or off again; held, their wheel. */
+    public static final KeyMapping POSTURES = new KeyMapping("key.rangi.postures",
+            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Z, CATEGORY);
+
     public static final KeyMapping MANAGE_LIMBO = new KeyMapping("key.rangi.manage_limbo",
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, CATEGORY);
 

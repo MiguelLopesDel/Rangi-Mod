@@ -1,0 +1,112 @@
+package io.github.miguellopesdel.rangi.client;
+
+import io.github.miguellopesdel.rangi.ability.RangiAbility;
+import io.github.miguellopesdel.rangi.arms.BorneHands;
+import io.github.miguellopesdel.rangi.arms.Legion;
+import io.github.miguellopesdel.rangi.network.RangiNetwork;
+import io.github.miguellopesdel.rangi.network.SelectVariantPacket;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+
+import java.util.Locale;
+
+/**
+ * The arms' postures: what they keep up, beside anything else they do, and never in its way (the legion
+ * standing, parrying, lifting their owner). Each turned on or off here, whatever technique (or power) is
+ * chosen; and, the legion standing, its orders too.
+ */
+public class PostureWheelScreen extends RadialWheelScreen {
+    /** The postures, as the server knows them (see SelectVariantPacket.POSTURES). */
+    public static final int LEGION = 0, PARRY = 1, LIFT = 2, COUNT = 3;
+    private static final String[] NAMES = {"rangi.arms.3", "rangi.arms.8", "rangi.arms.5"};
+    private static final Legion.Behavior[] ORDERS = Legion.Behavior.values();
+    /** Whether parrying is on (told by the server); the last posture turned on or off (a tap of the key turns it again). */
+    private static boolean parry;
+    private static int last = LEGION;
+
+    public PostureWheelScreen() {
+        super(Component.translatable("rangi.posture.wheel"), -1);
+    }
+
+    public static void parry(boolean on) {
+        parry = on;
+    }
+
+    /** Whether a posture is up just now, as this client sees it. */
+    public static boolean on(int posture) {
+        var mc = Minecraft.getInstance();
+        return switch (posture) {
+            case LEGION -> ClientLegion.ownActive();
+            case PARRY -> parry;
+            default -> mc.player != null && mc.player.getVehicle() instanceof BorneHands;
+        };
+    }
+
+    /** A posture turned on or off. */
+    public static void toggle(int posture) {
+        last = posture;
+        RangiNetwork.CHANNEL.sendToServer(new SelectVariantPacket(RangiAbility.ARMS.ordinal(), SelectVariantPacket.POSTURES + posture));
+    }
+
+    /** A tap of the key: the last posture turned on or off again. */
+    public static void tap() {
+        toggle(last);
+    }
+
+    /** The legion's orders, past the postures, while it stands. */
+    private static int orders() {
+        return ClientLegion.ownActive() ? ORDERS.length : 0;
+    }
+
+    @Override
+    protected int size() {
+        return COUNT + orders();
+    }
+
+    @Override
+    protected Component shortLabel(int index) {
+        if (index >= COUNT) return Component.translatable("rangi.legion." + ORDERS[index - COUNT].name().toLowerCase(Locale.ROOT));
+        return Component.translatable(NAMES[index]);
+    }
+
+    @Override
+    protected Component label(int index) {
+        if (index >= COUNT) return Component.translatable("rangi.posture.order", shortLabel(index));
+        return Component.translatable(on(index) ? "rangi.posture.on" : "rangi.posture.off", shortLabel(index));
+    }
+
+    @Override
+    protected Component description(int index) {
+        if (index >= COUNT) return Component.translatable("rangi.legion." + ORDERS[index - COUNT].name().toLowerCase(Locale.ROOT) + ".desc");
+        return Component.translatable(on(index) ? "rangi.posture.turn_off" : "rangi.posture.turn_on");
+    }
+
+    @Override
+    protected int color(int index) {
+        // (what is up shown in the arms' own colour; what is down, dimmed)
+        return index >= COUNT || on(index) ? RangiAbility.ARMS.color : 0x6A5A7A;
+    }
+
+    @Override
+    protected int current() {
+        return ClientLegion.ownActive() ? COUNT + ClientLegion.ownBehavior() : -1;
+    }
+
+    @Override
+    protected void pick(int index) {
+        if (index >= COUNT)
+            RangiNetwork.CHANNEL.sendToServer(new SelectVariantPacket(RangiAbility.ARMS.ordinal(), SelectVariantPacket.LEGION_ORDERS + index - COUNT));
+        else toggle(index);
+    }
+
+    @Override
+    protected KeyMapping key() {
+        return RangiKeys.POSTURES;
+    }
+
+    @Override
+    protected Component header() {
+        return Component.translatable("rangi.posture.wheel").withStyle(s -> s.withColor(RangiAbility.ARMS.color));
+    }
+}

@@ -988,5 +988,12 @@
   "rangi.bundle.stored": "Guardou %s × %s; restam %s",
   "rangi.bundle.full": "Inventário cheio",
   "rangi.uproot.mountain_crushed": "A montanha virou pó: %s itens, em %s fardos, a caminho",
-  "rangi.uproot.mountain_rest": "O resto da montanha chegou: %s itens, em %s fardos"
+  "rangi.uproot.mountain_rest": "O resto da montanha chegou: %s itens, em %s fardos",
+  "key.rangi.postures": "Posturas dos braços (tocar: alterna a última; segurar: roda)",
+  "rangi.posture.wheel": "Posturas",
+  "rangi.posture.on": "%s: ligada",
+  "rangi.posture.off": "%s: desligada",
+  "rangi.posture.turn_on": "Clique para ligar. Funciona junto com qualquer técnica ou poder.",
+  "rangi.posture.turn_off": "Clique para desligar.",
+  "rangi.posture.order": "Legião: %s"
 }

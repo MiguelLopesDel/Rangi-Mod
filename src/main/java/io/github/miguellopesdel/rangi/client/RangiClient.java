@@ -58,6 +58,7 @@ public final class RangiClient {
             event.register(RangiKeys.CYCLE_MODE);
             event.register(RangiKeys.FIRE_COSMIC_EYE);
             event.register(RangiKeys.MANAGE_LIMBO);
+            event.register(RangiKeys.POSTURES);
         }
 
         /** The shadow's embrace is drawn as part of every player, wide-armed skins and slim ones alike. */
@@ -120,6 +121,31 @@ public final class RangiClient {
          * B: a tap steps to the next variant of the selected ability (as it always did); held, it
          * opens the variant wheel, for abilities with more than two to choose from at a glance.
          */
+        private static int postureHeld;
+
+        /**
+         * The postures' key: a tap turns the last posture on or off again; held, opens their wheel. Whatever
+         * power or technique is chosen: they go on beside anything.
+         */
+        private static void tickPostureKey(Minecraft mc) {
+            boolean clicked = false;
+            while (RangiKeys.POSTURES.consumeClick()) clicked = true;
+            boolean armed = (ClientAbilityState.grantedMask() & (1 << io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal())) != 0;
+            if (mc.screen != null || mc.player == null || !armed) {
+                postureHeld = 0;
+                return;
+            }
+            if (RangiKeys.POSTURES.isDown()) {
+                if (postureHeld >= 0 && ++postureHeld >= VARIANT_HOLD_TICKS) {
+                    postureHeld = -1;
+                    mc.setScreen(new PostureWheelScreen());
+                }
+                return;
+            }
+            if (postureHeld > 0 || (clicked && postureHeld == 0)) PostureWheelScreen.tap();
+            postureHeld = 0;
+        }
+
         private static void tickModeKey(Minecraft mc) {
             boolean clicked = false;
             while (RangiKeys.CYCLE_MODE.consumeClick()) {
@@ -217,6 +243,7 @@ public final class RangiClient {
             }
             useWasDown = down;
             tickModeKey(mc);
+            tickPostureKey(mc);
             while (RangiKeys.FIRE_COSMIC_EYE.consumeClick()) {
                 // prospecting: what to go after is chosen on the search screen
                 if (mc.screen == null && choosesProspect(mc)) {

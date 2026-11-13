@@ -988,5 +988,12 @@
   "rangi.bundle.stored": "Stored %s × %s; %s left",
   "rangi.bundle.full": "Inventory full",
   "rangi.uproot.mountain_crushed": "The mountain turned to dust: %s items, in %s bundles, on their way",
-  "rangi.uproot.mountain_rest": "The rest of the mountain came: %s items, in %s bundles"
+  "rangi.uproot.mountain_rest": "The rest of the mountain came: %s items, in %s bundles",
+  "key.rangi.postures": "Arms' postures (tap: toggle the last; hold: wheel)",
+  "rangi.posture.wheel": "Postures",
+  "rangi.posture.on": "%s: on",
+  "rangi.posture.off": "%s: off",
+  "rangi.posture.turn_on": "Click to turn on. Works alongside any technique or power.",
+  "rangi.posture.turn_off": "Click to turn off.",
+  "rangi.posture.order": "Legion: %s"
 }

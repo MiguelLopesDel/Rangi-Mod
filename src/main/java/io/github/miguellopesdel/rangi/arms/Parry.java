@@ -104,6 +104,12 @@ public final class Parry {
         return -owner - 2_000_000;
     }
 
+    /** Its owner's client told whether parrying is on (for the postures' wheel). */
+    public static void tell(ServerPlayer player) {
+        RangiNetwork.CHANNEL.send(net.minecraftforge.network.PacketDistributor.PLAYER.with(() -> player),
+                new io.github.miguellopesdel.rangi.network.PosturePacket(on(player)));
+    }
+
     public static boolean on(ServerPlayer player) {
         return player.getPersistentData().getBoolean(ON);
     }
@@ -112,6 +118,7 @@ public final class Parry {
     public static void toggle(ServerPlayer player) {
         boolean on = !on(player);
         player.getPersistentData().putBoolean(ON, on);
+        tell(player);
         player.displayClientMessage(Component.translatable(on ? "rangi.parry.on" : "rangi.parry.off").withStyle(ChatFormatting.DARK_PURPLE), true);
         player.serverLevel().playSound(null, player.blockPosition(), on ? SoundEvents.ARMOR_EQUIP_NETHERITE : SoundEvents.ARMOR_EQUIP_LEATHER,
                 SoundSource.PLAYERS, 1.0F, 0.7F);

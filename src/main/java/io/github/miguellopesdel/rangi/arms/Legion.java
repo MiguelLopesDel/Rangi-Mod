@@ -769,8 +769,9 @@ public final class Legion {
                 boolean shut = host.behavior == Behavior.CLOSED;
                 // (nothing comes nearer than the hands of the shut dome; within the open one's, a little)
                 double keep = shut ? DomeHands.SHUT + 0.6 : DomeHands.RADIUS - 1;
-                DOMES.put(player.getUUID(), new Dome(level.dimension(), domeCentre(player), player.getUUID(), keep));
+                DOMES.put(player.getUUID(), new Dome(level.dimension(), domeCentre(player), player.getUUID(), keep, shut));
                 shield(level, player);
+                if (shut && now % 2 == 0) dry(level, player, keep);
             } else {
                 DOMES.remove(player.getUUID());
             }
@@ -2024,7 +2025,65 @@ public final class Legion {
     // ------------------------------------------------------------------ the closed dome
 
     /** A closed dome: in which world, about what point, whose. */
-    record Dome(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> level, Vec3 centre, UUID owner, double keep) { }
+    record Dome(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> level, Vec3 centre, UUID owner, double keep, boolean shut) { }
+
+    /** Whether this player stands inside their own shut dome (nothing reaches them there, and nothing moves them). */
+    public static boolean shut(Entity player) {
+        Dome d = DOMES.get(player.getUUID());
+        return d != null && d.shut();
+    }
+
+    /**
+     * Inside a shut dome no water, lava or any other fluid comes to its owner: whatever of it is within is
+     * taken away (a waterlogged block let dry, a plant that only grows in water gone with it); none comes in from
+     * outside afterward, as no block within changes but by its owner (see sealed).
+     */
+    private static void dry(ServerLevel level, ServerPlayer player, double keep) {
+        Vec3 c = domeCentre(player);
+        int r = (int) Math.ceil(keep);
+        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+        UUID before = acting;
+        long beforeAt = actingAt;
+        acting = player.getUUID();
+        actingAt = level.getGameTime();
+        try {
+            for (int dx = -r; dx <= r; dx++) for (int dy = -r; dy <= r; dy++) for (int dz = -r; dz <= r; dz++) {
+                at.set(Mth.floor(c.x) + dx, Mth.floor(c.y) + dy, Mth.floor(c.z) + dz);
+                double ox = at.getX() + 0.5 - c.x, oy = at.getY() + 0.5 - c.y, oz = at.getZ() + 0.5 - c.z;
+                if (ox * ox + oy * oy + oz * oz > keep * keep || !level.isLoaded(at)) continue;
+                var state = level.getBlockState(at);
+                if (state.getFluidState().isEmpty()) continue;
+                if (state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED))
+                    level.setBlock(at, state.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, false), 3);
+                else
+                    level.setBlock(at, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+            }
+        } finally {
+            acting = before;
+            actingAt = beforeAt;
+        }
+    }
+
+    /**
+     * After everything in a world has moved this tick: whatever set the owner of a shut dome moving (a pull, a
+     * shove, a gust, anything that would tell their client to go) is undone before it is told.
+     */
+    static void stayPut(ServerLevel level) {
+        if (DOMES.isEmpty()) return;
+        for (Dome d : DOMES.values()) {
+            if (!d.shut() || d.level() != level.dimension()) continue;
+            if (level.getPlayerByUUID(d.owner()) instanceof ServerPlayer owner && owner.hurtMarked) {
+                owner.hurtMarked = false;
+                owner.setDeltaMovement(Vec3.ZERO);
+            }
+        }
+    }
+
+    /** No blast reaches into a shut dome: its owner is not among what it hurts or throws. */
+    static void blast(net.minecraftforge.event.level.ExplosionEvent.Detonate event) {
+        if (DOMES.isEmpty()) return;
+        event.getAffectedEntities().removeIf(e -> e instanceof ServerPlayer p && shut(p));
+    }
 
     /** Closed domes, by owner; and when each owner last had something turned aside by theirs. */
     private static final Map<UUID, Dome> DOMES = new HashMap<>();
@@ -2157,6 +2216,12 @@ public final class Legion {
                         e.hurtMarked = true;
                     }
                 }
+            } else if (shut(player) && d < KEEP) {
+                // a shut dome: nothing at all within but its owner (a lingering cloud is blown apart; the rest put out)
+                if (e instanceof net.minecraft.world.entity.AreaEffectCloud) { e.discard(); continue; }
+                e.setPos(centre.add(out.scale(KEEP + 0.2)).subtract(0, e.getBbHeight() * 0.5, 0));
+                e.setDeltaMovement(out.scale(Math.max(0.5, e.getDeltaMovement().length())));
+                e.hurtMarked = true;
             } else if (e.getDeltaMovement().lengthSqr() > 0.0025 && (d < KEEP || entering)) {
                 Vec3 v = e.getDeltaMovement();
                 e.setDeltaMovement(out.scale(Math.max(0.5, v.length())));

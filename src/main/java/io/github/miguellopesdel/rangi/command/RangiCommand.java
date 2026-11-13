@@ -25,6 +25,10 @@ public final class RangiCommand {
     private RangiCommand() {
     }
 
+    private static int gift(CommandSourceStack source, String id) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return io.github.miguellopesdel.rangi.gift.Gifts.bring(source.getPlayerOrException(), id) ? 1 : 0;
+    }
+
     public static void register(RegisterCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
         dispatcher.register(Commands.literal("rangi")
@@ -36,6 +40,13 @@ public final class RangiCommand {
                         .requires(source -> source.hasPermission(2))
                         .then(Commands.argument("players", EntityArgument.players())
                                 .executes(ctx -> setPower(ctx.getSource(), EntityArgument.getPlayers(ctx, "players"), false))))
+                .then(Commands.literal("gift")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> gift(ctx.getSource(), ""))
+                        .then(Commands.argument("id", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                .suggests((ctx, builder) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
+                                        io.github.miguellopesdel.rangi.gift.Gifts.ALL.stream().map(io.github.miguellopesdel.rangi.gift.Gifts.Gift::id), builder))
+                                .executes(ctx -> gift(ctx.getSource(), com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "id")))))
                 .then(Commands.literal("eye")
                         .then(Commands.literal("single").executes(ctx -> cast(ctx.getSource(), EyeMode.SINGLE)))
 .then(Commands.literal("range").executes(ctx -> cast(ctx.getSource(), EyeMode.RANGE)))

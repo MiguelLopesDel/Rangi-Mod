@@ -30,6 +30,7 @@ public final class Rangi {
         ModWorldgen.CHUNK_GENERATORS.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.BLOCKS.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.ITEMS.register(modBus);
+        io.github.miguellopesdel.rangi.gift.ModGifts.ITEMS.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.BLOCK_ENTITIES.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.STRUCTURE_TYPES.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.PIECES.register(modBus);
@@ -48,6 +49,7 @@ public final class Rangi {
             event.accept(io.github.miguellopesdel.rangi.registry.ModShrine.BLACK_SOUL_FRAGMENT);
             event.accept(io.github.miguellopesdel.rangi.registry.ModFlora.PRIMORDIAL_FRUIT);
             event.accept(io.github.miguellopesdel.rangi.registry.ModFlora.WORLD_NECTAR);
+            for (var gift : io.github.miguellopesdel.rangi.gift.ModGifts.ITEMS.getEntries()) event.accept(gift);
         }
     }
 

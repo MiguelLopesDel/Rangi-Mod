@@ -968,5 +968,16 @@
   "rangi.voice.talk_mode.hold": "segurar para falar",
   "rangi.voice.talk_mode.toggle": "ouvir sem parar",
   "rangi.voice.pause_row": "Pausa que encerra um comando",
-  "rangi.voice.listen_stop": "Parar de ouvir"
+  "rangi.voice.listen_stop": "Parar de ouvir",
+  "item.rangi.cloud_piece": "Pedaço de nuvem",
+  "item.rangi.cloud_piece.desc": "Macio e frio. Use para cair devagar como ele (2 minutos).",
+  "item.rangi.star_fragment": "Fragmento de estrela",
+  "item.rangi.star_fragment.desc": "Ainda morno da queda. Use para enxergar no escuro (5 minutos).",
+  "item.rangi.bottled_breeze": "Brisa engarrafada",
+  "item.rangi.bottled_breeze.desc": "Uma rajada de vento presa num vidro. Abra para ser levado pelos ares.",
+  "item.rangi.rainbow_shard": "Lasca de arco-íris",
+  "item.rangi.rainbow_shard.desc": "Quebrada da ponta de um arco-íris. Use para ter sorte (20 minutos).",
+  "item.rangi.moon_dust": "Poeira lunar",
+  "item.rangi.moon_dust.desc": "Raspada da lua. Use para saltar como se estivesse nela (2 minutos).",
+  "rangi.gift.brought": "Uma mão surgiu do nada e te trouxe: %s"
 }

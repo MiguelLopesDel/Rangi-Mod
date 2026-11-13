@@ -87,6 +87,17 @@ public final class Ward {
         Legion.attacked(event);
     }
 
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void domeStill(net.minecraftforge.event.TickEvent.LevelTickEvent event) {
+        if (event.phase == net.minecraftforge.event.TickEvent.Phase.END && event.level instanceof net.minecraft.server.level.ServerLevel level)
+            Legion.stayPut(level);
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void domeBlast(net.minecraftforge.event.level.ExplosionEvent.Detonate event) {
+        Legion.blast(event);
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void domeKnocked(net.minecraftforge.event.entity.living.LivingKnockBackEvent event) {
         Legion.knocked(event);

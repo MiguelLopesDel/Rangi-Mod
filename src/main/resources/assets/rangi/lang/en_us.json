@@ -968,5 +968,16 @@
   "rangi.voice.talk_mode.hold": "hold to speak",
   "rangi.voice.talk_mode.toggle": "listen without pause",
   "rangi.voice.pause_row": "Pause that ends a command",
-  "rangi.voice.listen_stop": "Stop listening"
+  "rangi.voice.listen_stop": "Stop listening",
+  "item.rangi.cloud_piece": "Piece of Cloud",
+  "item.rangi.cloud_piece.desc": "Soft and cold. Use to drift down as lightly as it does (2 minutes).",
+  "item.rangi.star_fragment": "Star Fragment",
+  "item.rangi.star_fragment.desc": "Still warm from its fall. Use to see in the dark (5 minutes).",
+  "item.rangi.bottled_breeze": "Bottled Breeze",
+  "item.rangi.bottled_breeze.desc": "A gust of wind kept in glass. Open it to be carried up.",
+  "item.rangi.rainbow_shard": "Rainbow Shard",
+  "item.rangi.rainbow_shard.desc": "Broken off a rainbow's end. Use for luck (20 minutes).",
+  "item.rangi.moon_dust": "Moon Dust",
+  "item.rangi.moon_dust.desc": "Scraped off the moon. Use to leap as if on it (2 minutes).",
+  "rangi.gift.brought": "A hand came out of nowhere and brought you: %s"
 }

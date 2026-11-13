@@ -58,20 +58,23 @@ public final class Gestures {
         }
         Vec3 anchor = player.position();
         Vec3 fwd = Vec3.directionFromRotation(0, player.yBodyRot), right = fwd.cross(new Vec3(0, 1, 0)).normalize();
-        Vec3 root = anchor.add(0, 4.5, 0).subtract(fwd.scale(2.5)).add(right.scale(2.2));
-        Vec3 tip;
+        Vec3 shoulder = anchor.add(0, 4.5, 0).subtract(fwd.scale(2.5)).add(right.scale(2.2));
+        Vec3 root, tip;
         Legion.Grip grip;
         switch (g.kind()) {
-            case WAVE -> { // high over the shoulder, side to side
-                tip = anchor.add(0, 6.5, 0).add(fwd.scale(1.5)).add(right.scale(2.5 + Math.sin(k * 0.45) * 2.2));
-                grip = Legion.Grip.OPEN;
+            case WAVE -> { // the arm up beside them, the hand high and upright, waving from the wrist
+                root = shoulder;
+                tip = anchor.add(0, 7.5, 0).add(fwd.scale(1.5)).add(right.scale(3.0 + Math.sin(k * 0.25) * 0.6));
+                grip = Legion.Grip.WAVE;
             }
-            case POINT -> { // at what they look at
-                tip = player.getEyePosition().add(0, 1.5, 0).add(player.getLookAngle().scale(7)).add(right.scale(1.5));
-                grip = Legion.Grip.POINT;
+            case POINT -> { // out ahead, the finger at what they look at
+                root = shoulder;
+                tip = player.getEyePosition().add(0, 0.8, 0).add(player.getLookAngle().scale(7)).add(right.scale(1.5));
+                grip = Legion.Grip.AIM;
             }
-            default -> { // raised, shaken a little
-                tip = anchor.add(0, 7.5 + Math.abs(Math.sin(k * 0.3)) * 0.8, 0).add(right.scale(2.0));
+            default -> { // straight up from beside them, the fist at the top, pumped
+                root = anchor.add(0, 1.2, 0).add(right.scale(2.6)).subtract(fwd.scale(0.6));
+                tip = anchor.add(0, 8.5 + Math.abs(Math.sin(k * 0.3)) * 0.8, 0).add(right.scale(2.6)).subtract(fwd.scale(0.3));
                 grip = Legion.Grip.FIST;
             }
         }

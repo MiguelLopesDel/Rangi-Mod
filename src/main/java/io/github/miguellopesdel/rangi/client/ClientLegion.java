@@ -184,7 +184,8 @@ public final class ClientLegion {
                 if (HELD.containsKey(key)) hands.put(key, at(anchorA, a.arms(), i * S + 7).lerp(at(anchorB, b.arms(), i * S + 7), t));
                 if(ordinary&&!visibility.visible(rx,ry,rz,tx,ty,tz,1+(GIANT-1)*grow,grow))continue;
                 Vec3 root=new Vec3(rx,ry,rz),tip=new Vec3(tx,ty,tz);
-                Legion.Grip grip=switch((int)b.arms()[i*S+6]) {case 1->Legion.Grip.REACH;case 2->Legion.Grip.HOLD;case 3->Legion.Grip.FIST;case 4->Legion.Grip.SHELL;case 5->Legion.Grip.SEAL;case 6->Legion.Grip.POINT;default->Legion.Grip.OPEN;};
+                int gripId=(int)b.arms()[i*S+6];
+                Legion.Grip grip=gripId>0&&gripId<Legion.Grip.values().length?Legion.Grip.values()[gripId]:Legion.Grip.OPEN;
                 // Include the arch, fitted hand and haze, including oversized captives.
                 double margin = captive == null ? 12 : Math.max(12, GripShape.radius(captive.getBbWidth(), captive.getBbHeight()) * 3);
                 if (!ordinary&&!mc.levelRenderer.getFrustum().isVisible(new AABB(root, tip).inflate(margin))) continue;
@@ -418,6 +419,19 @@ public final class ClientLegion {
             Vec3 fwd = up.scale(Math.cos(wag)).add(side.scale(Math.sin(wag))).normalize();
             Vec3 palmBack = away.scale(-1);
             ClientArms.hand(frame, new io.github.miguellopesdel.rangi.arms.HandShape.Pose(tip, fwd, palmBack, i % 2 == 0 ? 1 : -1, 0.3 * scale,
+                    new double[]{-0.05, 1.35, 1.35, 1.35, 0.95}, 0), grow, root, cam);
+        } else if (captive == null && grip == Legion.Grip.WAVE) {
+            // waving: the hand upright, its palm out the way it reaches, all the fingers open, swung from the wrist
+            Vec3 away = new Vec3(tip.x - root.x, 0, tip.z - root.z);
+            away = away.lengthSqr() < 1e-6 ? new Vec3(1, 0, 0) : away.normalize();
+            double swing = Math.sin(clock * 0.55) * 0.5;
+            Vec3 up = new Vec3(0, 1, 0), side = up.cross(away).normalize();
+            Vec3 fwd = up.scale(Math.cos(swing)).add(side.scale(Math.sin(swing))).normalize();
+            ClientArms.hand(frame, new io.github.miguellopesdel.rangi.arms.HandShape.Pose(tip, fwd, away.scale(-1), i % 2 == 0 ? 1 : -1, 0.3 * scale,
+                    new double[]{0.05, 0.0, 0.0, 0.05, 0.2}, 0.3), grow, root, cam);
+        } else if (captive == null && grip == Legion.Grip.AIM) {
+            // pointing at something: the forefinger straight on along the arm, the others closed, the thumb over them
+            ClientArms.hand(frame, new io.github.miguellopesdel.rangi.arms.HandShape.Pose(tip, dir, back, i % 2 == 0 ? 1 : -1, 0.3 * scale,
                     new double[]{-0.05, 1.35, 1.35, 1.35, 0.95}, 0), grow, root, cam);
         } else if (captive == null) ClientArms.hand(frame, tip, dir, back, i % 2 == 0 ? 1 : -1, 0.3 * scale, curl, spread, clock, phase, grow, root, cam);
         // the tear in the air it comes out of

@@ -163,7 +163,8 @@ public final class Legion {
     }
 
     /** How an arm's hand is: open, reaching, holding something, or clenched. */
-    public enum Grip { OPEN, REACH, HOLD, FIST, SHELL, SEAL, POINT }
+    /** How a hand is held; the last two only for gestures: waving (upright, palm out) and pointing at something. */
+    public enum Grip { OPEN, REACH, HOLD, FIST, SHELL, SEAL, POINT, WAVE, AIM }
 
     public static final int COUNT = 120;
     /** Floats per arm in a snapshot: its root, its hand, its grip, and where what it holds is drawn. */

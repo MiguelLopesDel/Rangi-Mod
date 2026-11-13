@@ -134,6 +134,7 @@ public final class Grasp {
         for (Hand hand : HANDS.values()) {
             Entity e = hand.held;
             if (e == null || hand.pinned == null || !e.isAlive() || hand.fading >= 0) continue;
+            Restless.put(e, hand.pinned);
             if (e.position().distanceToSqr(hand.pinned) > 1.0E-4) e.teleportTo(hand.pinned.x, hand.pinned.y, hand.pinned.z);
             e.setDeltaMovement(Vec3.ZERO);
             e.fallDistance = 0;

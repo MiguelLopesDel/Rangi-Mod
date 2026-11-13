@@ -54,6 +54,8 @@ public class BorneHands extends Entity {
     /** Where they are landing, and the height they cross at to get over it (chosen by the server, flown by the rider's side). */
     private static final EntityDataAccessor<java.util.Optional<BlockPos>> SPOT = SynchedEntityData.defineId(BorneHands.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
     private static final EntityDataAccessor<Float> CROSS = SynchedEntityData.defineId(BorneHands.class, EntityDataSerializers.FLOAT);
+    /** Landing in a hurry (asked again, or held up by something): faster down, through whatever is in the way. */
+    private static final EntityDataAccessor<Boolean> HURRY = SynchedEntityData.defineId(BorneHands.class, EntityDataSerializers.BOOLEAN);
 
     /** The rider's bidding, set on the rider's own side every tick. */
     public float forward, strafe;
@@ -80,6 +82,7 @@ public class BorneHands extends Entity {
     @Override
     protected void defineSynchedData() {
         entityData.define(LANDING, false);
+        entityData.define(HURRY, false);
         entityData.define(SPOT, java.util.Optional.empty());
         entityData.define(CROSS, 0F);
     }
@@ -104,6 +107,7 @@ public class BorneHands extends Entity {
     public void land() {
         if (level().isClientSide || landing()) return;
         entityData.set(LANDING, true);
+        entityData.set(HURRY, false);
         entityData.set(SPOT, java.util.Optional.empty());
         spot = null;
         searched = 0;
@@ -213,7 +217,7 @@ public class BorneHands extends Entity {
             if (landing() && getDeltaMovement().y < -0.02 && Math.abs(getY() - lastY) < 0.01) held++;
             else held = 0;
             lastY = getY();
-            noPhysics = landing() && held > 10;
+            noPhysics = landing() && (held > 10 || entityData.get(HURRY));
             move(MoverType.SELF, getDeltaMovement());
         } else if (lerpSteps > 0) {
             // as others see them: on their way to where they were last told
@@ -264,6 +268,7 @@ public class BorneHands extends Entity {
                 if (searched >= 3) {
                     // nowhere safe to set them down here: back to their rider's bidding
                     entityData.set(LANDING, false);
+                    entityData.set(HURRY, false);
                     if (rider instanceof ServerPlayer p) {
                         p.displayClientMessage(Component.translatable("rangi.lift.unsafe").withStyle(ChatFormatting.GRAY), true);
                     }
@@ -284,9 +289,10 @@ public class BorneHands extends Entity {
             nearest = left;
             nearer = tickCount;
         }
-        boolean stuck = tickCount - Math.max(nearer, landingSince) > 60;
+        // (getting no nearer: in a hurry, through whatever holds them up, still flown down to it)
+        if (tickCount - Math.max(nearer, landingSince) > 60) hurry();
         // there (or, whatever kept them, long enough): set down
-        if (resting || stuck || tickCount - landingSince > 400) letDown(rider);
+        if (resting || tickCount - landingSince > 400) letDown(rider);
     }
 
     /**
@@ -303,17 +309,23 @@ public class BorneHands extends Entity {
         BlockPos s = chosen.get();
         double sx = s.getX() + 0.5, sz = s.getZ() + 0.5, floor = s.getY(), cross = entityData.get(CROSS);
         double dx = sx - getX(), dz = sz - getZ(), across = Math.hypot(dx, dz);
+        // (in a hurry: straight there, faster, through what is in the way)
+        boolean hurry = entityData.get(HURRY);
+        double pace = hurry ? 1.7 : 1;
         Vec3 want;
-        if (across > 0.3 && getY() < cross - 0.1) {
-            want = new Vec3(0, Mth.clamp((cross - getY()) * 0.2, 0.08, 0.45), 0);
+        if (!hurry && across > 0.3 && getY() < cross - 0.1) {
+            want = new Vec3(0, Mth.clamp((cross - getY()) * 0.3, 0.12, 0.8), 0);
         } else if (across > 0.2) {
-            double v = Mth.clamp(across * 0.12, 0.06, 0.55);
-            want = new Vec3(dx / across * v, Mth.clamp((cross - getY()) * 0.15, -0.1, 0.1), dz / across * v);
+            double v = Mth.clamp(across * 0.2, 0.1, 1.0) * pace;
+            want = new Vec3(dx / across * v, hurry ? -Mth.clamp((getY() - floor) * 0.05, 0, 0.3) : Mth.clamp((cross - getY()) * 0.15, -0.1, 0.1), dz / across * v);
         } else {
+            // quick on the way down, and gentle at the last: slowing over the last couple of blocks, set down softly
             double down = Math.max(0, getY() - floor);
-            want = new Vec3(dx * 0.3, -Mth.clamp(down * 0.1, 0.04, 0.42), dz * 0.3);
+            double speed = down > 2 ? Mth.clamp(down * 0.2, 0.25, 1.0) * pace : Mth.lerp(down / 2, 0.05, 0.25);
+            // (there: no lower, even going through things)
+            want = new Vec3(dx * 0.3, down < 0.05 ? 0 : -Math.min(speed, down), dz * 0.3);
         }
-        setDeltaMovement(getDeltaMovement().lerp(want, 0.12));
+        setDeltaMovement(getDeltaMovement().lerp(want, 0.22));
     }
 
     private int landingSince;
@@ -354,6 +366,11 @@ public class BorneHands extends Entity {
             if (!level().noCollision(getType().getDimensions().makeBoundingBox(at).deflate(0.05))) return false;
         }
         return true;
+    }
+
+    /** Asked again while landing (or held up by something): on the way down faster, through what is in the way. */
+    public void hurry() {
+        if (!level().isClientSide && landing()) entityData.set(HURRY, true);
     }
 
     /** Set down at once on the nearest safe ground (leaving the game, say), or just let off where they are if there is none. */

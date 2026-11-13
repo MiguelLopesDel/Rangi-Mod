@@ -65,9 +65,9 @@ public final class Lift {
     public static void stop(ServerPlayer player) {
         BorneHands hands = hands(player);
         if (hands == null) return;
-        // asked again while already on the way down (held up by something, say): set down at once
+        // asked again while already on the way down (or crouching on): down faster, still carried there
         if (hands.landing()) {
-            hands.setDownNow();
+            hands.hurry();
             return;
         }
         hands.land();

@@ -170,6 +170,8 @@ public final class Legion {
     public static final int STRIDE = 10;
     /** How far from their owner they hunt, and how close a hostile may come before they strike in guarding. */
     private static final double HUNT = 64, GUARD = 16;
+    /** How far a foe fought is chased, fleeing (and how far off anything held is let go). */
+    private static final double CHASE = 300;
     /** Ticks to grow to full size; ticks between the clients being told where the arms are. */
     private static final int GROW = 40, SYNC = 2;
     /** Blocks broken by the arms' own bodies and hands in a tick, all told, and the time it may take. */
@@ -821,7 +823,9 @@ public final class Legion {
             arm.held = null;
             return;
         }
-        e.teleportTo(arm.tip.x, arm.tip.y - e.getBbHeight() * 0.5, arm.tip.z);
+        Vec3 at = new Vec3(arm.tip.x, arm.tip.y - e.getBbHeight() * 0.5, arm.tip.z);
+        Restless.put(e, at);
+        e.teleportTo(at.x, at.y, at.z);
         e.setDeltaMovement(Vec3.ZERO);
         e.fallDistance = 0;
         e.hurtMarked = true;
@@ -989,10 +993,13 @@ public final class Legion {
             Fight f = it.next();
             Entity foe = level.getEntity(f.target);
             boolean ours = taken(host, foe);
-            // (keeping their owner's back, nothing is chased off out of reach of it; what they are furious with is chased further)
-            double far = (host.behavior == Behavior.REARGUARD ? REAR + 6 : HUNT * 1.5) * (foe != null && furious(host, foe) ? 2.5 : 1);
+            // (what is fought is chased however it flees, as far as CHASE; keeping their owner's back, nothing is chased
+            // off out of reach of it)
+            double far = host.behavior == Behavior.REARGUARD ? REAR + 6 : CHASE;
             if (foe instanceof LivingEntity l && l.isAlive() && !ours && foe.distanceTo(player) > far) slip(level, host, foe, now);
-            if (!(foe instanceof LivingEntity l) || !l.isAlive() || (!ours && foe.distanceTo(player) > far)
+            // (nor is anything held carried off further than that: it is let go there)
+            if (ours && foe.distanceTo(player) > far) for (Arm a : host.arms) if (a.held == foe) a.held = null;
+            if (!(foe instanceof LivingEntity l) || !l.isAlive() || foe.distanceTo(player) > far
                     || ArmTargets.shielded(foe) && !host.crystals.isEmpty()) {
                 end(f);
                 it.remove();

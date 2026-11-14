@@ -28,7 +28,9 @@ public record ScanPacket(int focusId, int[] ids) {
             if (Minecraft.getInstance().level == null) {
                 return;
             }
-            long until = Minecraft.getInstance().level.getGameTime() + HOLD_TICKS;
+            long now = Minecraft.getInstance().level.getGameTime(), until = now + HOLD_TICKS;
+            // (marks that ran out go: else every creature ever scanned stays listed)
+            ScanState.SCANNED.values().removeIf(t -> t < now);
             for (int id : ids) {
                 ScanState.SCANNED.put(id, until);
             }

@@ -89,7 +89,8 @@ public final class GiftItem extends Item {
         }
         if (!player.getAbilities().instabuild) {
             stack.shrink(1);
-            if (kind == Kind.BREEZE && !player.getInventory().add(new ItemStack(Items.GLASS_BOTTLE)))
+            // (the bottle given back on the server only: the client would show one more for a moment)
+            if (kind == Kind.BREEZE && !level.isClientSide && !player.getInventory().add(new ItemStack(Items.GLASS_BOTTLE)))
                 player.drop(new ItemStack(Items.GLASS_BOTTLE), false);
         }
         player.getCooldowns().addCooldown(this, 20);

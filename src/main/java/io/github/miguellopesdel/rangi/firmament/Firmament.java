@@ -499,6 +499,12 @@ public final class Firmament {
         if (event.getEntity() instanceof ServerPlayer player) sync(player);
     }
 
+    /** Back from death, perhaps in another world: its sky told as on any other arrival. */
+    @SubscribeEvent
+    public static void onRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) sync(player);
+    }
+
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) closeRift(player, false);

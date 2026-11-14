@@ -133,7 +133,9 @@ public final class RangiClient {
             while (RangiKeys.POSTURES.consumeClick()) clicked = true;
             boolean armed = (ClientAbilityState.grantedMask() & (1 << io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS.ordinal())) != 0;
             if (mc.screen != null || mc.player == null || !armed) {
-                postureHeld = 0;
+                // (-1, the wheel opened by this press, is kept until the key is let go: closing a screen marks a key
+                // still held as down again, which would reopen the wheel or count as a tap)
+                if (postureHeld > 0) postureHeld = 0;
                 return;
             }
             if (RangiKeys.POSTURES.isDown()) {
@@ -153,7 +155,8 @@ public final class RangiClient {
                 clicked = true;
             }
             if (mc.screen != null || !ClientAbilityState.hasPower()) {
-                modeHeld = 0;
+                // (as with the postures' key: the press that opened the wheel is spent until B is let go)
+                if (modeHeld > 0) modeHeld = 0;
                 return;
             }
             var ability = ClientAbilityState.selected();

@@ -229,6 +229,9 @@ final class FistGrip {
         double z = net.minecraft.util.Mth.lerp(partial, entity.zOld, entity.getZ());
         pose.translate(feet.x - x, feet.y - y, feet.z - z);
         // measured in this frame: at the feet, not yet turned (along and into lie in the world)
+        // (frames of creatures no longer drawn in a fist: let go, or out of sight, they are never ended)
+        long stale = net.minecraft.Util.getMillis() - 2000;
+        MEASURING.values().removeIf(m -> m.made < stale);
         MEASURING.put(entity, new Measure(new Matrix4f(pose.last().pose()).invert(), along, into, lying ? up : null,
                 entity.getBbHeight() * WAIST, Math.max(0.04, (lying ? entity.getBbWidth() : entity.getBbHeight()) * 0.06)));
         if (entity instanceof LivingEntity living) {
@@ -313,6 +316,11 @@ final class FistGrip {
     }
 
     /** The drawing of a held creature, passed through the measuring (only its model's own quads). */
+    /** A world left: its creatures with it. */
+    static void forget() {
+        MEASURING.clear();
+    }
+
     static MultiBufferSource wrap(Entity entity, MultiBufferSource buffers) {
         Measure measure = MEASURING.get(entity);
         if (measure == null) return null;

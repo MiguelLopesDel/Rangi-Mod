@@ -31,6 +31,15 @@ public final class HeartGuard {
         }
     }
 
+    /** A player made anew taking the old one's state: its health set then is not damage (the same as within a hurt). */
+    public static void enterRestore() {
+        enterHurt();
+    }
+
+    public static void exitRestore() {
+        exitHurt();
+    }
+
     /** Runs Rangi's own absolute damage (the Cosmic Eye), which no protection may stop. */
     public static void absolute(Runnable action) {
         int[] d = DEPTH.get();

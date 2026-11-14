@@ -83,6 +83,11 @@ public final class ClientBlasts {
     }
 
     @SubscribeEvent
+    /** The strikes of a world left behind with it. */
+    public static void forget() {
+        LIVE.clear();
+    }
+
     public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         flash = Math.max(0, flash - 0.04F);

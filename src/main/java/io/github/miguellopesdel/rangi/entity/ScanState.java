@@ -18,6 +18,12 @@ public final class ScanState {
     private ScanState() {
     }
 
+    /** A new world: its creatures' numbers are not the old one's (one there would be outlined for one here). */
+    public static void forget() {
+        SCANNED.clear();
+        focusId = -1;
+    }
+
     public static boolean isScanned(int id, long gameTime) {
         Long until = SCANNED.get(id);
         return until != null && until >= gameTime;

@@ -34,6 +34,11 @@ public final class ClientBuild {
     }
 
     /** The shape building takes next. */
+    /** Back to the first shape, as the server has it for one just come in. */
+    static void reset() {
+        shape = 0;
+    }
+
     public static int shape() {
         return shape;
     }

@@ -58,6 +58,11 @@ public final class ClientImpacts {
         IMPACTS.add(new Impact(packet.at(), packet.radius(), states));
     }
 
+    /** The strikes of a world left behind with it. */
+    public static void forget() {
+        IMPACTS.clear();
+    }
+
     private static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         var mc = Minecraft.getInstance();

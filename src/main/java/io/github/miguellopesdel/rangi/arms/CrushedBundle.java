@@ -117,8 +117,9 @@ public final class CrushedBundle extends Item {
         int size = Math.max(1, kind.getMaxStackSize());
         while (amount - moved > 0) {
             int n = (int) Math.min(size, amount - moved);
-            ItemStack some = kind.copyWithCount(n);
-            sp.getInventory().add(some);
+            // (not Inventory.add: in creative it voids what does not fit and says it went in, emptying the bundle)
+            ItemStack some = ItemHandlerHelper.insertItemStacked(
+                    new net.minecraftforge.items.wrapper.PlayerMainInvWrapper(sp.getInventory()), kind.copyWithCount(n), false);
             moved += n - some.getCount();
             if (!some.isEmpty()) break;
         }

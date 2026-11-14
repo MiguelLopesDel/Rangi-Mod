@@ -294,16 +294,21 @@ public final class ClientFirmament {
 
     // ------------------------------------------------------------------ tick
 
+    /** Nothing of a world's sky kept: left, or gone to another (whose own the server tells on arrival). */
+    public static void forget() {
+        RIFTS.clear();
+        BOLTS.clear();
+        METEORS.clear();
+        SHOCKS.clear();
+        auroraOn = false;
+        aurora = auroraBefore = 0;
+        sweeping = false;
+    }
+
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
-            RIFTS.clear();
-            BOLTS.clear();
-            METEORS.clear();
-            SHOCKS.clear();
-            auroraOn = false;
-            aurora = auroraBefore = 0;
-            sweeping = false;
+            forget();
             return;
         }
         long now = now();

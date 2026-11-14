@@ -14,8 +14,24 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(Minecraft.class)
 public abstract class SeamlessLevelMixin {
+    /**
+     * Inside the swap of one world for another: only there is the joining screen skipped (leaving the game goes
+     * through the same screen change, and skipping that would leave sounds on and the game never let go).
+     */
+    private static boolean rangi$swapping;
+
+    @Inject(method = "setLevel", at = @At("HEAD"))
+    private void rangi$swapBegins(net.minecraft.client.multiplayer.ClientLevel level, CallbackInfo ci) {
+        rangi$swapping = true;
+    }
+
+    @Inject(method = "setLevel", at = @At("RETURN"))
+    private void rangi$swapEnds(net.minecraft.client.multiplayer.ClientLevel level, CallbackInfo ci) {
+        rangi$swapping = false;
+    }
+
     @Inject(method = "updateScreenAndTick", at = @At("HEAD"), cancellable = true)
     private void rangi$noJoiningScreen(Screen screen, CallbackInfo ci) {
-        if (ClientHyperspace.seamless()) ci.cancel();
+        if (rangi$swapping && ClientHyperspace.seamless()) ci.cancel();
     }
 }

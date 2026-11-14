@@ -103,6 +103,8 @@ public abstract class RadialWheelScreen extends Screen {
 
     /** Global indices of the entries on the shown page. */
     private int first() {
+        // (entries can go while the wheel is open: the page shown never stays past the last)
+        page = Math.min(page, pages() - 1);
         return page * PAGE_SIZE;
     }
 
@@ -113,6 +115,7 @@ public abstract class RadialWheelScreen extends Screen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         if (size() == 0) { onClose(); return; }
+        keyboardIndex = Math.min(keyboardIndex, size() - 1);
         open = Math.min(1.0F, open + partialTick * 0.25F);
         int first = first(), count = onPage();
         float cx = width / 2.0F;

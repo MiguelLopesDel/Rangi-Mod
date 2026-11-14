@@ -27,6 +27,18 @@ public final class LimboProtection {
     public static void push(Entity entity) { ACTORS.get().push(entity); }
     public static void pop() { if (!ACTORS.get().isEmpty()) ACTORS.get().pop(); }
     public static Entity actor() { return ACTORS.get().peek(); }
+    /**
+     * A tick begins: no one is acting yet. Every push is undone in the same call, but a call that throws (another
+     * mod's item or block failing) skips its undoing, and its player would be taken as the one behind every write
+     * after it; whatever is left over is dropped here.
+     */
+    @SubscribeEvent
+    public static void tickBegins(net.minecraftforge.event.TickEvent.ServerTickEvent event) {
+        if (event.phase == net.minecraftforge.event.TickEvent.Phase.START) {
+            ACTORS.get().clear();
+            INTERNAL.set(0);
+        }
+    }
     public static void internal(Runnable action) {
         INTERNAL.set(INTERNAL.get() + 1);
         try { action.run(); } finally { INTERNAL.set(INTERNAL.get() - 1); }

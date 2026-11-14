@@ -74,6 +74,12 @@ public final class Climate extends SavedData {
         if (event.getEntity() instanceof ServerPlayer p) tell(p);
     }
 
+    /** Back from death (in another world, often): the sky there told again, as on arriving any other way. */
+    @SubscribeEvent
+    public static void respawned(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer p) tell(p);
+    }
+
     @SubscribeEvent
     public static void travelled(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer p) tell(p);

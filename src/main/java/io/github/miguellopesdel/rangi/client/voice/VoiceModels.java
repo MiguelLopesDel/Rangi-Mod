@@ -16,8 +16,10 @@ public final class VoiceModels {
     private static Model whisper(String id, String name, String weight, String repo) {
         return new Model("whisper", id, "Whisper " + name, weight, "https://huggingface.co/" + repo);
     }
+    /** The model in use (hybrid runs a Whisper model beside the command recognizer: that Whisper model is the one chosen). */
     public static Model selected(VoiceSettings s) {
-        return ALL.stream().filter(m -> m.engine().equals(s.engine) && (m.engine().equals("vosk") || m.id().equals(s.model))).findFirst().orElse(ALL.get(0));
+        String engine = "hybrid".equals(s.engine) ? "whisper" : s.engine;
+        return ALL.stream().filter(m -> m.engine().equals(engine) && (m.engine().equals("vosk") || m.id().equals(s.model))).findFirst().orElse(ALL.get(0));
     }
     private VoiceModels() { }
 }

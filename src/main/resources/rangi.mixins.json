@@ -27,7 +27,8 @@
     "MinecraftServerAccessor",
     "BeyondSeedMixin",
     "CombatTrackerMixin",
-    "HeldStillMixin"
+    "HeldStillMixin",
+    "RestoreHealthMixin"
   ],
   "client": [
     "FlightIntentMixin",

@@ -159,6 +159,18 @@ public final class Postures {
             RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), LegionPacket.gone(key(player.getId())));
     }
 
+    /**
+     * Death does not undo what its owner set up: the postures turned on (parrying with them) and the arms kept
+     * hidden are kept by the one who comes back (kept outside what the game itself carries over a death).
+     */
+    @SubscribeEvent
+    public static void clone(PlayerEvent.Clone event) {
+        var from = event.getOriginal().getPersistentData();
+        var to = event.getEntity().getPersistentData();
+        for (String key : new String[]{"rangiParry", KEYS[SHIELD], KEYS[MAGNET], KEYS[PLATFORM], "rangiArmsHidden"})
+            if (from.contains(key)) to.putBoolean(key, from.getBoolean(key));
+    }
+
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         STANDING.remove(event.getEntity().getUUID());

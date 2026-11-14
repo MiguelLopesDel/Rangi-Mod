@@ -345,8 +345,20 @@ public final class Grasp {
      * pet), to be carried or set down somewhere (never the owner, nor one who only watches or cannot be hurt).
      */
     static boolean seizable(ServerPlayer player, LivingEntity e) {
+        if (riding(player, e)) return false;
         if (Legion.isPrey(player, e, true)) return true;
         return e.isAlive() && e instanceof net.minecraft.world.entity.OwnableEntity own && player.getUUID().equals(own.getOwnerUUID());
+    }
+
+    /** Set while a living shield is taking a blow (see interpose). */
+    private static boolean shielding;
+
+    /**
+     * Whether a creature rides with its owner (their mount, or another on the same mount): never taken, or the hand
+     * would carry its owner off with it, on and on.
+     */
+    static boolean riding(ServerPlayer player, Entity e) {
+        return player.isPassenger() && e.getRootVehicle() == player.getRootVehicle();
     }
 
     /** The one of them held that its owner looks right at, if any. */
@@ -434,6 +446,9 @@ public final class Grasp {
      * takes it instead of their owner (not what is itself striking). True if one did.
      */
     public static boolean interpose(ServerPlayer player, Vec3 way, net.minecraft.world.damagesource.DamageSource source, float amount) {
+        // (a shield taking a blow is not shielded in turn by what it holds: two who hold each other up as shields would
+        // pass the one blow back and forth for ever)
+        if (shielding) return false;
         Group g = HANDS.get(player.getUUID());
         if (g == null) return false;
         Hand best = null;
@@ -455,7 +470,12 @@ public final class Grasp {
         stopPlaying(best);
         if (best.held instanceof LivingEntity shield && amount > 0) {
             shield.invulnerableTime = 0;
-            shield.hurt(source, amount);
+            shielding = true;
+            try {
+                shield.hurt(source, amount);
+            } finally {
+                shielding = false;
+            }
         }
         player.level().playSound(null, best.held.blockPosition(), SoundEvents.SHIELD_BLOCK, SoundSource.PLAYERS, 1.0F, 0.6F);
         return true;
@@ -818,7 +838,7 @@ public final class Grasp {
         if (hit != null && hit.getEntity() instanceof LivingEntity l) return l;
         LivingEntity best = null;
         double bestAngle = Math.toRadians(15);
-        for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, box, e -> Legion.isPrey(player, e))) {
+        for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, box, e -> Legion.isPrey(player, e) && !riding(player, e))) {
             Vec3 to = e.getBoundingBox().getCenter().subtract(eye);
             double d = to.length();
             if (d > REACH || d < 1.0E-3) continue;

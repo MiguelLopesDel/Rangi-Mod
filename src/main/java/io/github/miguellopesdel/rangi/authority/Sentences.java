@@ -167,4 +167,10 @@ public final class Sentences {
             RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new SentencePacket(event.getTarget().getId(), s.left));
         }
     }
+
+    /** The world closing: nothing of this one carries into the next opened (kept on the sentenced themselves, read back as they load). */
+    @SubscribeEvent
+    public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        SENTENCES.clear();
+    }
 }

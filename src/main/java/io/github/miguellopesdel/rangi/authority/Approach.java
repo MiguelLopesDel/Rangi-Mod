@@ -194,4 +194,10 @@ public final class Approach {
         level.playSound(null, e.getX(), e.getY(), e.getZ(), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.8F, 0.8F);
         level.sendParticles(net.minecraft.core.particles.ParticleTypes.EXPLOSION, e.getX(), e.getY() + e.getBbHeight() / 2, e.getZ(), 1, 0, 0, 0, 0);
     }
+
+    /** The world closing: nothing of this one carries into the next opened (what is under way stops with the world). */
+    @SubscribeEvent
+    public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        MOVES.clear(); MARKED.clear(); FOLDING.clear();
+    }
 }

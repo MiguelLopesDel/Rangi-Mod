@@ -27,8 +27,19 @@ public final class RangiNetwork {
             java.util.function.BiConsumer<M, java.util.function.Supplier<net.minecraftforge.network.NetworkEvent.Context>> handler) {
         return (message, context) -> {
             var sender = context.get().getSender();
-            if (sender == null || io.github.miguellopesdel.rangi.authority.BodyDivision.canAct(sender)) handler.accept(message, context);
+            if (sender == null || io.github.miguellopesdel.rangi.authority.BodyDivision.canAct(sender) || letsGo(message)) handler.accept(message, context);
         };
+    }
+
+    /**
+     * Whether a packet only lets go of or stops something (a key let go of, a recording or an action given up): let
+     * through even while the body cannot act (divided), so nothing is left held or firing because the letting go was lost.
+     */
+    private static boolean letsGo(Object message) {
+        return message instanceof AbilityPacket a && a.action() == AbilityPacket.Action.RELEASE_USE
+                || message instanceof PetrifyFirePacket f && !f.firing()
+                || message instanceof VoiceCommandPacket v && v.action() == VoiceCommandPacket.CANCEL
+                || message instanceof LimboActionPacket l && l.action() == LimboActionPacket.Action.CANCEL;
     }
 
     public static void register() {

@@ -127,4 +127,10 @@ public final class LaunchEvents {
             AirCuts.forget(player);
         }
     }
+
+    /** The world closing: the cuts in flight do not carry into the next opened. */
+    @SubscribeEvent
+    public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        AirCuts.reset();
+    }
 }

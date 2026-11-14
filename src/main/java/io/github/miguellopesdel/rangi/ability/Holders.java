@@ -71,8 +71,10 @@ public final class Holders extends SavedData {
         Holders h = get(player.server);
         UUID id = player.getUUID();
         if (RangiPowers.full(player)) {
-            if (h.rangi == null) h.setRangi(id);
-            else if (!h.rangi.equals(id)) {
+            if (h.rangi == null) {
+                h.setRangi(id);
+                io.github.miguellopesdel.rangi.limbo.LimboRealmData.passTo(player);
+            } else if (!h.rangi.equals(id)) {
                 RangiPowers.set(player, false);
                 player.sendSystemMessage(Component.translatable("rangi.message.power_passed").withStyle(ChatFormatting.GRAY));
             }

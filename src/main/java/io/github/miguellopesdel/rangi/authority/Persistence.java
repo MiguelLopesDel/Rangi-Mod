@@ -140,4 +140,10 @@ public final class Persistence {
             FROZEN.add(e.getUUID());
         }
     }
+
+    /** The world closing: nothing of this one carries into the next opened (kept on the creatures themselves, read back as they load). */
+    @SubscribeEvent
+    public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        BURNING.clear(); FROZEN.clear();
+    }
 }

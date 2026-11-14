@@ -400,4 +400,10 @@ public final class BlackHoles {
             }
         }
     }
+
+    /** The world closing: nothing of this one carries into the next opened (what is open now closes with the world (nothing of it is kept)). */
+    @SubscribeEvent
+    public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        HOLES.clear();
+    }
 }

@@ -251,7 +251,9 @@ public final class Firmament {
             UUID owner = player.getUUID();
             later(i * 3, () -> {
                 ServerPlayer caster = level.getServer().getPlayerList().getPlayer(owner);
-                if (caster != null && foe.isAlive()) strike(caster, foe.position(), false);
+                // (only while both are still in the world the storm was called in: a bolt falls where its caster is)
+                if (caster != null && foe.isAlive() && caster.level() == level && foe.level() == level)
+                    strike(caster, foe.position(), false);
             });
             i++;
         }

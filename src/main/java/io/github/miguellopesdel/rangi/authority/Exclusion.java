@@ -227,4 +227,10 @@ public final class Exclusion {
             RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new ExclusionPacket(event.getTarget().getId(), true));
         }
     }
+
+    /** The world closing: nothing of this one carries into the next opened (kept on the excluded themselves, read back as they load). */
+    @SubscribeEvent
+    public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        EXCLUDED.clear();
+    }
 }

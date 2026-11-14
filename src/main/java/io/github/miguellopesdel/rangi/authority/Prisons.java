@@ -234,4 +234,10 @@ public final class Prisons {
             release(event.getEntity());
         }
     }
+
+    /** The world closing: nothing of this one carries into the next opened (kept on the prisoners themselves, read back as they load). */
+    @SubscribeEvent
+    public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        PRISONS.clear(); WHERE.clear(); RESYNC.clear();
+    }
 }

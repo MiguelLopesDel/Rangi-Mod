@@ -280,7 +280,7 @@ public final class Petrify {
             return;
         }
         if (!RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.PETRIFY) || RangiPowers.selected(player) != RangiAbility.PETRIFY || armBlocked(player, true)
-                || !player.isAlive()) {
+                || !player.isAlive() || player.isSpectator() || !io.github.miguellopesdel.rangi.authority.BodyDivision.canAct(player)) {
             setFiring(player, false);
             return;
         }

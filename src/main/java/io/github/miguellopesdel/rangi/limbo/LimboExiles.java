@@ -322,4 +322,10 @@ public final class LimboExiles extends SavedData {
     private static Vec3 vec(CompoundTag t, String key) {
         return new Vec3(t.getDouble(key + "X"), t.getDouble(key + "Y"), t.getDouble(key + "Z"));
     }
+
+    /** The world closing: nothing of this one carries into the next opened (what waits to be brought is dropped with the world). */
+    @SubscribeEvent
+    public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        PENDING.clear();
+    }
 }

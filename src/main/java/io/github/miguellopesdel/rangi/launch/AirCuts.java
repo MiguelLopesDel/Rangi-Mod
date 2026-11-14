@@ -80,6 +80,12 @@ public final class AirCuts {
     /** Ticks each player's frozen air has been building up in the mode (see {@link #charges()}). */
     private static Map<UUID, Integer> charges;
     private static final List<Cut> CUTS = new ArrayList<>();
+
+    /** Everything in flight or gathering dropped (the world closing). */
+    public static void reset() {
+        CUTS.clear();
+        GATHERING.clear();
+    }
     private static int fired;
 
     private AirCuts() {

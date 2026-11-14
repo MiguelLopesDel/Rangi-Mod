@@ -130,4 +130,10 @@ public final class LimboRift {
     public static int open() {
         return OPEN.size();
     }
+
+    /** The world closing: nothing of this one carries into the next opened (open rifts close with the world). */
+    @SubscribeEvent
+    public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        OPEN.clear();
+    }
 }

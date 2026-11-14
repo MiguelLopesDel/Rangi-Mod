@@ -147,6 +147,7 @@ public final class RangiPowers {
             if (value && h.rangi() != null && !h.rangi().equals(id)) return false;
             if (value) {
                 h.setRangi(id);
+                io.github.miguellopesdel.rangi.limbo.LimboRealmData.passTo(sp);
                 // (the bearer of the arms become the Rangi: the arms' place is free for another)
                 if (id.equals(h.arms())) h.setArms(null);
             } else {

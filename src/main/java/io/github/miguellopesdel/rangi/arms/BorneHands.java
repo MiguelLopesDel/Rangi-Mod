@@ -271,6 +271,19 @@ public class BorneHands extends Entity {
             if (spot == null) {
                 entityData.set(SPOT, java.util.Optional.empty());
                 if (searched > SEARCHES.length + 1) {
+                    // nowhere safe to set them down here, and their rider cannot fly them (the arms gone from them, or
+                    // only watching): let off where they are, rather than looked for ground over and over for ever
+                    if (!(rider instanceof Player pl) || pl.isSpectator()
+                            || !io.github.miguellopesdel.rangi.ability.RangiPowers.can(pl, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS)) {
+                        letting = true;
+                        try {
+                            rider.stopRiding();
+                        } finally {
+                            letting = false;
+                        }
+                        discard();
+                        return;
+                    }
                     // nowhere safe to set them down here: back to their rider's bidding
                     entityData.set(LANDING, false);
                     entityData.set(HURRY, false);

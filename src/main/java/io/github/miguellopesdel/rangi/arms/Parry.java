@@ -475,6 +475,16 @@ public final class Parry {
                 new LegionPacket(key(player.getId()), true, Legion.Behavior.BARRIER.ordinal(), 1.0F, anchor, arms, none));
     }
 
+    /**
+     * Gone to another world: the hands that were out there stay behind (what they watched is not here, and a
+     * creature here could carry the same number as one there).
+     */
+    @SubscribeEvent
+    public static void changedWorld(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && GUARDS.remove(player.getUUID()) != null)
+            RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), LegionPacket.gone(key(player.getId())));
+    }
+
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         GUARDS.remove(event.getEntity().getUUID());

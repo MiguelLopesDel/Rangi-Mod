@@ -58,6 +58,15 @@ public final class LimboRealmData extends SavedData {
     }
     public static LimboRealmData current() { return active; }
     public static void clear() { active = null; activeServer = null; }
+    /**
+     * The limbo is the Rangi's: when the power passes to someone else, the territory (and what is built and
+     * kept in it) passes with it, instead of staying with one who no longer holds it.
+     */
+    public static void passTo(ServerPlayer player) {
+        LimboRealmData d = get(player.server);
+        if (d.owner == null || d.owner.equals(player.getUUID())) return;
+        d.owner = player.getUUID(); d.ownerName = player.getGameProfile().getName(); d.setDirty();
+    }
     public boolean isOwner(UUID id) { return owner != null && owner.equals(id); }
     public boolean claim(ServerPlayer player) {
         if (owner == null && RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.LIMBO) && Limbo.isLimbo(player.level())) {

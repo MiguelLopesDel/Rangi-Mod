@@ -36,7 +36,7 @@ public final class ClientBlasts {
         final double energy, reach, dusty, dustTime, crater, high;
         final int forms;
         final long tick;
-        boolean quaked, boomed;
+        boolean quaked, boomed, burst;
 
         Impact(ImpactPacket p) {
             at = p.at();
@@ -104,7 +104,7 @@ public final class ClientBlasts {
                 ClientShake.tremble((float) Math.min(0.9, 0.1 + p * 0.06));
             }
             // the column of dust going up over the strike, and spreading out at its top
-            if (t < COLUMN) column(mc, im, t);
+            if (t < COLUMN) billows(mc, im, t);
             // the blast front going out along the ground, seen where it passes near
             if (front < im.reach && Math.abs(front - d) < SEEN) puffs(mc, im, front, me);
             // behind it, the air still driving outward a few seconds, then coming back, weaker
@@ -148,27 +148,51 @@ public final class ClientBlasts {
     /** How long the column of dust stands (ticks), before it is all spread into the sky. */
     private static final int COLUMN = 20 * 180;
 
+    /** How big the fireball swells (blocks), for a column so high. */
+    private static double fireball(Impact im) {
+        return net.minecraft.util.Mth.clamp(im.high * 0.25, 8, 160);
+    }
+
     /**
-     * The column: dust and smoke going up from the strike, rising fast at first and then slowly to its full height,
-     * spreading out at its top into a broad cap, thinning as it goes on (seen from anywhere in the world loaded).
+     * The fireball and the cloud it becomes, as hundreds of billows: at the strike a burst of them, white hot,
+     * thrown out over it and slowing, each cooling at its own pace to orange, deep red and smoke and rising while
+     * it is hot; then a stem of them boiling up from the ground into a cap that rolls outward at the top, thinning
+     * as the column goes on.
      */
-    private static void column(Minecraft mc, Impact im, double t) {
-        double high = ImpactPhysics.columnHeight(im.energy), rise = 1 - Math.exp(-t / 400);
-        double h = high * rise, wide = Math.max(6, high * 0.08);
-        double cap = wide + high * 0.6 * (1 - Math.exp(-t / 900));
-        double thin = t < COLUMN * 0.5 ? 1 : 1 - (t - COLUMN * 0.5) / (COLUMN * 0.5);
+    private static void billows(Minecraft mc, Impact im, double t) {
         var r = mc.level.random;
-        int stem = (int) (14 * thin), top = (int) (18 * thin);
-        for (int i = 0; i < stem; i++) {
-            double a = r.nextDouble() * Math.PI * 2, out = Math.sqrt(r.nextDouble()) * wide;
-            mc.level.addAlwaysVisibleParticle(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, true, im.at.x + Math.cos(a) * out, im.at.y + r.nextDouble() * h,
-                    im.at.z + Math.sin(a) * out, 0, 0.12 + 0.2 * (1 - rise), 0);
+        double ball = fireball(im);
+        if (!im.burst) {
+            im.burst = true;
+            int n = (int) net.minecraft.util.Mth.clamp(ball * 3, 60, 260);
+            for (int i = 0; i < n; i++) {
+                Vec3 dir = new Vec3(r.nextGaussian(), Math.abs(r.nextGaussian()) * 0.9 + 0.15, r.nextGaussian()).normalize();
+                Vec3 from = im.at.add(dir.scale(ball * 0.3 * Math.cbrt(r.nextDouble())));
+                Vec3 v = dir.scale(ball * 0.05 * (0.6 + r.nextDouble() * 0.8));
+                mc.particleEngine.add(new BlastPuff(mc.level, from.x, from.y, from.z, v.x, v.y, v.z, (float) (ball * (0.2 + r.nextDouble() * 0.15)),
+                        300 + r.nextInt(300), 1, 60 + r.nextInt(100), 0.035, 1.2F, 0.24F + r.nextFloat() * 0.08F));
+            }
+            return;
         }
-        for (int i = 0; i < top; i++) {
-            double a = r.nextDouble() * Math.PI * 2, out = Math.sqrt(r.nextDouble()) * cap;
-            mc.level.addAlwaysVisibleParticle(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, true, im.at.x + Math.cos(a) * out, im.at.y + h + (r.nextDouble() - 0.3) * wide,
-                    im.at.z + Math.sin(a) * out, Math.cos(a) * 0.08, 0.01, Math.sin(a) * 0.08);
+        double thin = t < COLUMN * 0.4 ? 1 : 1 - (t - COLUMN * 0.4) / (COLUMN * 0.6);
+        if (thin <= 0) return;
+        double h = im.high * (1 - Math.exp(-t / 400));
+        // the stem, boiling up
+        for (int i = 0, n = (int) Math.round(6 * thin); i < n; i++) {
+            double a = r.nextDouble() * Math.PI * 2, out = Math.sqrt(r.nextDouble()) * ball * 0.25;
+            float hot = t < 400 ? (float) (0.5 * (1 - t / 400)) : 0;
+            mc.particleEngine.add(new BlastPuff(mc.level, im.at.x + Math.cos(a) * out, im.at.y + r.nextDouble() * 4, im.at.z + Math.sin(a) * out,
+                    -Math.cos(a) * 0.05, 0.6 + r.nextDouble() * 0.6, -Math.sin(a) * 0.05, (float) (ball * (0.12 + r.nextDouble() * 0.08)),
+                    200 + r.nextInt(120), hot, 40, 0.02, 1.5F, 0.2F + r.nextFloat() * 0.08F));
         }
+        // the cap, rolling outward at the top
+        if (t > 20)
+            for (int i = 0, n = (int) Math.round(4 * thin); i < n; i++) {
+                double a = r.nextDouble() * Math.PI * 2, out = ball * (0.4 + r.nextDouble() * 0.4);
+                mc.particleEngine.add(new BlastPuff(mc.level, im.at.x + Math.cos(a) * out, im.at.y + h + (r.nextDouble() - 0.5) * ball * 0.3,
+                        im.at.z + Math.sin(a) * out, Math.cos(a) * 0.3, -0.04, Math.sin(a) * 0.3, (float) (ball * (0.22 + r.nextDouble() * 0.1)),
+                        360 + r.nextInt(120), 0, 1, 0, 1.8F, 0.26F + r.nextFloat() * 0.08F));
+            }
     }
 
     /** The wind going by: dust streaming past one, the way it blows. */
@@ -258,36 +282,11 @@ public final class ClientBlasts {
         Vec3 cam = event.getCamera().getPosition();
         var pose = event.getPoseStack().last().pose();
         var buffers = mc.renderBuffers().bufferSource();
-        var fire = buffers.getBuffer(ImpactRenderTypes.FIRE);
         float partial = event.getPartialTick();
-        for (Impact im : LIVE) {
-            double t = Math.max(0, mc.level.getGameTime() - im.tick + partial);
-            Vec3 c = im.at.subtract(cam);
-            double grow = Math.min(1, t / 8.0);
-            double ball = net.minecraft.util.Mth.clamp(im.high * 0.3, 8, 220) * (1 - Math.exp(-t / 8));
-            double lift = ball * 0.5 + im.high * 0.55 * (1 - Math.exp(-t / 260));
-            Vec3 core = c.add(0, lift, 0);
-            if (t < 900) {
-                float[] hot = heat(t);
-                float glow = (float) (0.9 * Math.exp(-t / 120) * grow);
-                if (glow > 0.01F) sphere(fire, pose, core, ball, hot[0], hot[1], hot[2], glow, false);
-            }
-            if (t < 60 && grow > 0) sphere(fire, pose, c, ball * 0.8, 1, 0.9F, 0.6F, (float) (0.8 * (1 - t / 60)), true); // (the ground glowing white where it struck)
-        }
-        buffers.endBatch(ImpactRenderTypes.FIRE);
         var haze = buffers.getBuffer(ImpactRenderTypes.HAZE);
         for (Impact im : LIVE) {
             double t = Math.max(0, mc.level.getGameTime() - im.tick + partial);
             Vec3 c = im.at.subtract(cam);
-            double ball = net.minecraft.util.Mth.clamp(im.high * 0.3, 8, 220) * (1 - Math.exp(-t / 8));
-            double lift = ball * 0.5 + im.high * 0.55 * (1 - Math.exp(-t / 260));
-            double fade = t < 1800 ? 1 : Math.max(0, 1 - (t - 1800) / 1800);
-            // the smoke about the fire, thickening as it cools, and the stem under it
-            if (fade > 0) {
-                float a = (float) (Math.min(0.85, 0.3 + t / 400) * fade);
-                sphere(haze, pose, c.add(0, lift, 0), ball * 1.15, 0.27F, 0.23F, 0.2F, a, false);
-                band(haze, pose, c, ball * 0.35, ball * 0.25, 0, lift, 0.32F, 0.27F, 0.22F, a * 0.8F, 0.6F * a);
-            }
             // the shock, a pale dome going out
             double r = t * ImpactPhysics.SOUND, dome = ImpactPhysics.reach(im.energy, 2);
             if (r > 1 && r < dome) sphere(haze, pose, c, r, 0.95F, 0.95F, 0.95F, (float) (0.22 * (1 - r / dome)), true);
@@ -308,18 +307,6 @@ public final class ClientBlasts {
             }
         }
         buffers.endBatch(ImpactRenderTypes.HAZE);
-    }
-
-    /** The fireball's colour as it cools: white, yellow, orange, dark red, then smoke. */
-    private static float[] heat(double t) {
-        float[][] k = {{1, 0.97F, 0.85F}, {1, 0.8F, 0.35F}, {1, 0.45F, 0.12F}, {0.6F, 0.14F, 0.05F}, {0.25F, 0.2F, 0.18F}};
-        double[] at = {0, 6, 40, 200, 600};
-        for (int i = 1; i < at.length; i++)
-            if (t <= at[i]) {
-                float f = (float) ((t - at[i - 1]) / (at[i] - at[i - 1]));
-                return new float[]{k[i - 1][0] + (k[i][0] - k[i - 1][0]) * f, k[i - 1][1] + (k[i][1] - k[i - 1][1]) * f, k[i - 1][2] + (k[i][2] - k[i - 1][2]) * f};
-            }
-        return k[k.length - 1];
     }
 
     /** A ball (or its upper half) of so much radius about a point (relative to the eye), in one colour. */

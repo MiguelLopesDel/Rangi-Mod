@@ -149,7 +149,6 @@ public final class Revelation {
                         player.server.getPlayerList().getPlayers().stream().map(p -> p.getGameProfile().getName()).toList()));
     }
 
-    /** A request from the search screen. */
     /**
      * Ticks between two asks of one player: a search of the world (a structure, every block of a kind) is heavy,
      * and a screen sending them as fast as it can would hold the server up.
@@ -171,6 +170,7 @@ public final class Revelation {
         LAST_ASKED.remove(event.getEntity().getUUID());
     }
 
+    /** A request from the search screen. */
     public static void handle(ServerPlayer player, Kind kind, ResourceLocation id, Action action) {
         // the same screen, choosing what the prospecting arms go after: theirs to answer, not the revelation's
         if (action == Action.PROSPECT) {

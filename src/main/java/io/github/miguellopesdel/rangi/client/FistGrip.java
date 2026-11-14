@@ -315,12 +315,12 @@ final class FistGrip {
         }
     }
 
-    /** The drawing of a held creature, passed through the measuring (only its model's own quads). */
     /** A world left: its creatures with it. */
     static void forget() {
         MEASURING.clear();
     }
 
+    /** The drawing of a held creature, passed through the measuring (only its model's own quads). */
     static MultiBufferSource wrap(Entity entity, MultiBufferSource buffers) {
         Measure measure = MEASURING.get(entity);
         if (measure == null) return null;

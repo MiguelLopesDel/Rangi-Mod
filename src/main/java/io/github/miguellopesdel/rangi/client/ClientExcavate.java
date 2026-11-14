@@ -37,12 +37,12 @@ public final class ClientExcavate {
     private ClientExcavate() {
     }
 
-    /** The shape digging takes next. */
     /** Back to the first shape, as the server has it for one just come in. */
     static void reset() {
         shape = 0;
     }
 
+    /** The shape digging takes next. */
     public static int shape() {
         return shape;
     }

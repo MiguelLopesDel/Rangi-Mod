@@ -96,6 +96,8 @@ public final class ClientBlasts {
                 mc.level.playLocalSound(from.x, from.y, from.z, SoundEvents.LIGHTNING_BOLT_THUNDER, SoundSource.AMBIENT, loud, low * 0.8F, false);
                 ClientShake.tremble((float) Math.min(0.9, 0.1 + p * 0.06));
             }
+            // the column of dust going up over the strike, and spreading out at its top
+            if (t < COLUMN) column(mc, im, t);
             // the blast front going out along the ground, seen where it passes near
             if (front < im.reach && Math.abs(front - d) < SEEN) puffs(mc, im, front, me);
             // behind it, the air still driving outward a few seconds, then coming back, weaker
@@ -119,9 +121,35 @@ public final class ClientBlasts {
                 if (t % 50 == 0)
                     mc.level.playLocalSound(me.x, me.y, me.z, SoundEvents.LIGHTNING_BOLT_THUNDER, SoundSource.AMBIENT, 0.25F * thick + 0.1F, 0.3F, false);
             }
-            if (front > Math.max(d, im.reach) + 50 && im.quaked && t > im.dustTime && since > out * 3) it.remove();
+            if (front > Math.max(d, im.reach) + 50 && im.quaked && t > im.dustTime && since > out * 3 && t > COLUMN) it.remove();
         }
         dust += (thickest - dust) * 0.1F;
+    }
+
+    /** How long the column of dust stands (ticks), before it is all spread into the sky. */
+    private static final int COLUMN = 20 * 180;
+
+    /**
+     * The column: dust and smoke going up from the strike, rising fast at first and then slowly to its full height,
+     * spreading out at its top into a broad cap, thinning as it goes on (seen from anywhere in the world loaded).
+     */
+    private static void column(Minecraft mc, Impact im, double t) {
+        double high = ImpactPhysics.columnHeight(im.energy), rise = 1 - Math.exp(-t / 400);
+        double h = high * rise, wide = Math.max(6, high * 0.08);
+        double cap = wide + high * 0.6 * (1 - Math.exp(-t / 900));
+        double thin = t < COLUMN * 0.5 ? 1 : 1 - (t - COLUMN * 0.5) / (COLUMN * 0.5);
+        var r = mc.level.random;
+        int stem = (int) (14 * thin), top = (int) (18 * thin);
+        for (int i = 0; i < stem; i++) {
+            double a = r.nextDouble() * Math.PI * 2, out = Math.sqrt(r.nextDouble()) * wide;
+            mc.level.addAlwaysVisibleParticle(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, true, im.at.x + Math.cos(a) * out, im.at.y + r.nextDouble() * h,
+                    im.at.z + Math.sin(a) * out, 0, 0.12 + 0.2 * (1 - rise), 0);
+        }
+        for (int i = 0; i < top; i++) {
+            double a = r.nextDouble() * Math.PI * 2, out = Math.sqrt(r.nextDouble()) * cap;
+            mc.level.addAlwaysVisibleParticle(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, true, im.at.x + Math.cos(a) * out, im.at.y + h + (r.nextDouble() - 0.3) * wide,
+                    im.at.z + Math.sin(a) * out, Math.cos(a) * 0.08, 0.01, Math.sin(a) * 0.08);
+        }
     }
 
     /** The wind going by: dust streaming past one, the way it blows. */

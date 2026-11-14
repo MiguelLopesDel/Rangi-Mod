@@ -9,12 +9,16 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** The Cosmic Eye lights up the night sky around it; and the indices of what the hands touch hear of changed blocks. */
+/**
+ * The Cosmic Eye lights up the night sky around it, and the dust of great strikes dulls it; and the indices of what
+ * the hands touch hear of changed blocks.
+ */
 @Mixin(ClientLevel.class)
 public abstract class ClientLevelMixin {
     @Inject(method = "getSkyColor", at = @At("RETURN"), cancellable = true)
     private void rangi$litSky(Vec3 pos, float partialTick, CallbackInfoReturnable<Vec3> cir) {
-        cir.setReturnValue(io.github.miguellopesdel.rangi.client.ClientFirmament.tintSky(CosmicSky.tintSky(cir.getReturnValue(), partialTick), partialTick));
+        cir.setReturnValue(io.github.miguellopesdel.rangi.client.ClientClimate.tintSky(
+                io.github.miguellopesdel.rangi.client.ClientFirmament.tintSky(CosmicSky.tintSky(cir.getReturnValue(), partialTick), partialTick), partialTick));
     }
 
     @Inject(method = "sendBlockUpdated", at = @At("HEAD"))

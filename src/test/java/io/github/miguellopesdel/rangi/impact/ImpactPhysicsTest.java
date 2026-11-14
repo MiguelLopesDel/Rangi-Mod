@@ -40,4 +40,13 @@ class ImpactPhysicsTest {
         assertTrue(wind > 60 && wind < 80, "wind " + wind + " m/s at 5 psi");
         assertTrue(ImpactPhysics.dusty(megaton) < five && ImpactPhysics.dustTime(megaton) > 20 * 20);
     }
+
+    @Test
+    void theAftermathGrowsWithTheStrike() {
+        double megaton = 4.184e15, small = megaton / 1000;
+        assertTrue(ImpactPhysics.columnHeight(megaton) > ImpactPhysics.columnHeight(small));
+        assertTrue(ImpactPhysics.climateRadius(megaton) > 2000 && ImpactPhysics.climateRadius(megaton) < 6000);
+        assertTrue(ImpactPhysics.climateDays(megaton) > 2 && ImpactPhysics.climateDays(megaton) < 5);
+        assertTrue(ImpactPhysics.ejecta(megaton) > ImpactPhysics.ejecta(small));
+    }
 }

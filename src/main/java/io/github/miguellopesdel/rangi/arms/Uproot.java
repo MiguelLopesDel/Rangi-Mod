@@ -518,7 +518,7 @@ public final class Uproot {
         io.github.miguellopesdel.rangi.firmament.CraterCarver.startImpact(level, centre, radius);
         // the blast: out at the speed of sound, striking, throwing and breaking what is frail as it goes; what is
         // seen, felt and heard of it each client works out (the boom heard only when the air gets there)
-        io.github.miguellopesdel.rangi.impact.Impacts.begin(level, new Vec3(at.x, struck, at.z), energy, player);
+        io.github.miguellopesdel.rangi.impact.Impacts.begin(level, new Vec3(at.x, struck, at.z), energy, radius, p.states, player);
         level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, at.x, at.y, at.z, 24, radius * 0.3, 8, radius * 0.3, 0);
         for (int i = 0; i < 60; i++) {
             BlockState s = p.states.get(level.random.nextInt(p.states.size()));

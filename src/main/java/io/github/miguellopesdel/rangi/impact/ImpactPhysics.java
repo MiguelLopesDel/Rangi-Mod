@@ -81,6 +81,31 @@ public final class ImpactPhysics {
         return (20 + 15 * Math.cbrt(tnt(energy) / 1e9)) * 20;
     }
 
+    /** How many megatons so much energy is. */
+    public static double megatons(double energy) {
+        return tnt(energy) / 1e9;
+    }
+
+    /** How high the column of dust thrown up rises (blocks): some hundreds for a megaton (the world's sky is lower than a real one). */
+    public static double columnHeight(double energy) {
+        return Mth.clamp(60 + 130 * Math.cbrt(megatons(energy)), 40, 640);
+    }
+
+    /** How far about the strike the dust in the air darkens the sky, once it has spread (blocks). */
+    public static double climateRadius(double energy) {
+        return Mth.clamp(3500 * Math.cbrt(megatons(energy)), 200, 30000);
+    }
+
+    /** How many days the darkened sky takes to clear. */
+    public static double climateDays(double energy) {
+        return Mth.clamp(1 + 2 * Math.cbrt(megatons(energy)), 0.25, 40);
+    }
+
+    /** How many rocks big enough to strike where they land are thrown out (the rest is dust). */
+    public static int ejecta(double energy) {
+        return (int) Mth.clamp(40 * Math.cbrt(megatons(energy)), 8, 160);
+    }
+
     /** How far (blocks) a blast of so much energy still has this overpressure (psi). */
     public static double reach(double energy, double psi) {
         double lo = 0, hi = 1e6;

@@ -82,9 +82,14 @@ public final class Impacts {
     private Impacts() {
     }
 
-    /** Something struck the ground there with so much energy (J): its blast goes out, and every client is told. */
-    public static void begin(ServerLevel level, Vec3 at, double energy, ServerPlayer owner) {
+    /**
+     * Something struck the ground there with so much energy (J), opening a crater so wide, made of these: its blast
+     * goes out, rocks are thrown out of it, its dust goes up to darken the sky about it for days; every client told.
+     */
+    public static void begin(ServerLevel level, Vec3 at, double energy, double crater, List<BlockState> made, ServerPlayer owner) {
         if (energy <= 0) return;
+        Ejecta.launch(level, at, energy, crater, made, owner);
+        Climate.add(level, at, energy);
         BLASTS.add(new Blast(level, at, energy, owner == null ? null : owner.getUUID()));
         RangiNetwork.CHANNEL.send(PacketDistributor.DIMENSION.with(level::dimension), new ImpactPacket(at, energy, level.getGameTime()));
     }

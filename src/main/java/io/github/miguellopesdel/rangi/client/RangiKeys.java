@@ -23,6 +23,10 @@ public final class RangiKeys {
     public static final KeyMapping POSTURES = new KeyMapping("key.rangi.postures",
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Z, CATEGORY);
 
+    /** The guide: every ability explained in full. */
+    public static final KeyMapping GUIDE = new KeyMapping("key.rangi.guide",
+            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, CATEGORY);
+
     public static final KeyMapping MANAGE_LIMBO = new KeyMapping("key.rangi.manage_limbo",
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, CATEGORY);
 

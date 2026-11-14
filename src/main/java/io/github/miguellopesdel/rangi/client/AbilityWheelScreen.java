@@ -55,4 +55,12 @@ public class AbilityWheelScreen extends RadialWheelScreen {
     protected KeyMapping key() {
         return RangiKeys.ABILITY_WHEEL;
     }
+
+    @Override
+    protected io.github.miguellopesdel.rangi.ability.RangiAbility guideFor(int index) {
+        var groups = ClientAbilityState.groups();
+        if (index < 0 || index >= groups.size()) return super.guideFor(index);
+        var g = groups.get(index);
+        return g.members().contains(ClientAbilityState.selected()) ? ClientAbilityState.selected() : g.members().get(0);
+    }
 }

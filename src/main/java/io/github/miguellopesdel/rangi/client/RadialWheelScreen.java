@@ -291,6 +291,13 @@ public abstract class RadialWheelScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        // the guide, on what is pointed at here
+        if (RangiKeys.GUIDE.matches(keyCode, scanCode)) {
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            var on = guideFor(hovered);
+            mc.tell(() -> mc.setScreen(new GuideScreen(on)));
+            return true;
+        }
         int count = size();
         if (count == 0) { onClose(); return true; }
         if (sticky && key().matches(keyCode, scanCode)) {
@@ -370,6 +377,11 @@ public abstract class RadialWheelScreen extends Screen {
         useKeyboard = true;
         hovered = keyboardIndex;
         page = keyboardIndex / PAGE_SIZE; // stepping past the last wedge turns the page
+    }
+
+    /** Which ability the guide opens on from here, with this entry pointed at (-1: none): the one chosen, unless a wheel knows better. */
+    protected io.github.miguellopesdel.rangi.ability.RangiAbility guideFor(int index) {
+        return ClientAbilityState.selected();
     }
 
     private void choose() {

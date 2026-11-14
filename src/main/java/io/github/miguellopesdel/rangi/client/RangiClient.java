@@ -59,6 +59,7 @@ public final class RangiClient {
             event.register(RangiKeys.FIRE_COSMIC_EYE);
             event.register(RangiKeys.MANAGE_LIMBO);
             event.register(RangiKeys.POSTURES);
+            event.register(RangiKeys.GUIDE);
         }
 
         /** The shadow's embrace is drawn as part of every player, wide-armed skins and slim ones alike. */
@@ -221,6 +222,9 @@ public final class RangiClient {
             while (RangiKeys.MANAGE_LIMBO.consumeClick()) {
                 if (mc.screen == null && mc.level != null && io.github.miguellopesdel.rangi.limbo.Limbo.isLimbo(mc.level))
                     RangiNetwork.CHANNEL.sendToServer(io.github.miguellopesdel.rangi.network.LimboActionPacket.simple(io.github.miguellopesdel.rangi.network.LimboActionPacket.Action.OPEN));
+            }
+            while (RangiKeys.GUIDE.consumeClick()) {
+                if (mc.screen == null && ClientAbilityState.hasPower()) mc.setScreen(new GuideScreen(ClientAbilityState.selected()));
             }
             while (RangiKeys.ABILITY_WHEEL.consumeClick()) {
                 if (mc.screen == null && ClientAbilityState.hasPower()) {

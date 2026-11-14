@@ -29,6 +29,24 @@ public final class ClientClimate {
     private ClientClimate() {
     }
 
+    /** For the debug screen: the dust overhead, and the clouds of it over this world. */
+    static java.util.List<String> debug(Minecraft mc) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        int n = spots.x().length;
+        if (n == 0 || mc.player == null || mc.level == null || world != mc.level) return out;
+        double nearest = Double.MAX_VALUE, left = 0;
+        long now = mc.level.getGameTime();
+        for (int i = 0; i < n; i++) {
+            double d = Math.hypot(mc.player.getX() - spots.x()[i], mc.player.getZ() - spots.z()[i]);
+            if (d < nearest) {
+                nearest = d;
+                left = (spots.start()[i] + ImpactPhysics.climateDays(spots.energy()[i]) * 24000 - now) / 24000.0;
+            }
+        }
+        out.add(String.format("Impact dust: %.0f%% overhead; %d cloud(s), nearest %.0fm, clears in %.1f days", haze * 100, n, nearest, Math.max(0, left)));
+        return out;
+    }
+
     public static void accept(ClimatePacket packet) {
         spots = packet;
         world = Minecraft.getInstance().level;

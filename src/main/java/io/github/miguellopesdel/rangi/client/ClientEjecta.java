@@ -53,6 +53,11 @@ public final class ClientEjecta {
     private ClientEjecta() {
     }
 
+    /** For the debug screen: how many rocks are in the air. */
+    static int flying() {
+        return ROCKS.size();
+    }
+
     public static void accept(EjectaPacket packet) {
         Minecraft mc = Minecraft.getInstance();
         if (world != mc.level) {

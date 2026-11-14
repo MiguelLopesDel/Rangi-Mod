@@ -61,6 +61,23 @@ public final class ClientBlasts {
     private ClientBlasts() {
     }
 
+    /** For the debug screen: the strikes still going on, and where one stands toward the nearest of them. */
+    static java.util.List<String> debug(Minecraft mc) {
+        java.util.List<String> out = new ArrayList<>();
+        if (LIVE.isEmpty() || mc.player == null || mc.level == null) return out;
+        Vec3 me = mc.player.getEyePosition();
+        Impact near = null;
+        for (Impact im : LIVE) if (near == null || im.at.distanceToSqr(me) < near.at.distanceToSqr(me)) near = im;
+        double t = mc.level.getGameTime() - near.tick, d = me.distanceTo(near.at), since = t - d / ImpactPhysics.SOUND;
+        double out2 = ImpactPhysics.outward(near.energy, d), p = ImpactPhysics.overpressure(near.energy, d);
+        String phase = since < 0 ? String.format("blast arriving in %.1fs", -since / 20)
+                : since < out2 ? "in the gale" : since < out2 * 3 ? "air coming back"
+                : d < near.dusty && t < near.dustTime ? "in the dust" : "settled";
+        out.add(String.format("Impacts: %d live; nearest %.0fm away, %.0fs ago, %.2f Mt", LIVE.size(), d, t / 20, ImpactPhysics.megatons(near.energy)));
+        out.add(String.format("  here: %.2f psi, %s; crater r=%.0f, column %.0f", p, phase, near.crater, near.high));
+        return out;
+    }
+
     public static void accept(ImpactPacket packet) {
         LIVE.add(new Impact(packet));
     }

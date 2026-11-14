@@ -58,6 +58,44 @@ public final class ClientGrasp {
         return n;
     }
 
+    /** Of what one's own hands hold (two or more of them), the one looked right at: worked out once a tick. */
+    private static int aimed = -1;
+    private static long aimedAt = Long.MIN_VALUE;
+
+    /** Whether this is the one of them looked at (outlined, so that it is plain it alone will be done with). */
+    public static boolean aimed(net.minecraft.world.entity.Entity e) {
+        var mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || e.level() != mc.level) return false;
+        long now = mc.level.getGameTime();
+        if (now != aimedAt) {
+            aimedAt = now;
+            aimed = lookedAt(mc);
+        }
+        return aimed >= 0 && e.getId() == aimed;
+    }
+
+    private static int lookedAt(Minecraft mc) {
+        sync();
+        if (ownCount() < 2) return -1;
+        var eye = mc.player.getEyePosition(1.0F);
+        var end = eye.add(mc.player.getViewVector(1.0F).scale(64));
+        int best = -1;
+        double nearest = Double.MAX_VALUE;
+        for (int id : HELD.values()) {
+            if (id < 0) continue;
+            var e = mc.level.getEntity(id);
+            if (e == null) continue;
+            var hit = e.getBoundingBox().inflate(0.3).clip(eye, end);
+            if (hit.isEmpty()) continue;
+            double d = hit.get().distanceToSqr(eye);
+            if (d < nearest) {
+                nearest = d;
+                best = id;
+            }
+        }
+        return best;
+    }
+
     public static int fate() {
         return fate;
     }

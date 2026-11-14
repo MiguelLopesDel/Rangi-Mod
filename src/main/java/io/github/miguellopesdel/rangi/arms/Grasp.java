@@ -162,6 +162,11 @@ public final class Grasp {
         boolean latched;
         /** A tap's doing, waiting to be sure no second tap follows (-1 none). */
         long performAt = -1;
+        /**
+         * Which way the fan of held things faces (level): it stays put while its owner looks about within it (to
+         * look at one of them), and is only drawn round once they look past its edge.
+         */
+        Vec3 fanWay;
     }
 
     /** When each owner last let go of a quick tap of V (for a second to follow). */
@@ -711,6 +716,32 @@ public final class Grasp {
         return (rank - (n - 1) * 0.5) * step;
     }
 
+    /**
+     * The fan of held things turned only as far as its owner looks past its edge (a little leeway): looking
+     * about within it leaves it still, so that any one of them can be looked at, and done with alone.
+     */
+    private static void turnFan(ServerPlayer player, Group g, long now) {
+        Vec3 look = flatLook(player);
+        int n = 0;
+        double half = 0;
+        for (Hand h : g.hands)
+            if (inRow(h)) {
+                n++;
+                half = Math.max(half, Math.abs(fanAngle(player, g, h)));
+            }
+        if (n <= 1 || g.fanWay == null) {
+            g.fanWay = look;
+            return;
+        }
+        double off = Math.atan2(g.fanWay.x * look.z - g.fanWay.z * look.x, g.fanWay.x * look.x + g.fanWay.z * look.z);
+        double edge = half + Math.toRadians(20);
+        if (Math.abs(off) > edge) {
+            double a = off - Math.signum(off) * edge;
+            g.fanWay = new Vec3(g.fanWay.x * Math.cos(a) - g.fanWay.z * Math.sin(a), 0, g.fanWay.x * Math.sin(a) + g.fanWay.z * Math.cos(a)).normalize();
+        }
+        // (the one looked at is outlined on its owner's own screen: see the client's hands)
+    }
+
     /** Room each held one needs across the row (blocks). */
     private static double gap(Group g) {
         double wide = 0;
@@ -742,6 +773,7 @@ public final class Grasp {
         // (one of many: in its place in the fan of them, the fan as far out as they need to fit)
         Group g = HANDS.get(player.getUUID());
         Vec3 way = flatLook(player);
+        if (g != null && inRow(hand) && g.fanWay != null) way = g.fanWay;
         if (g != null && inRow(hand)) {
             out = rowOut(g, out);
             double a = fanAngle(player, g, hand);
@@ -824,6 +856,7 @@ public final class Grasp {
         ServerLevel level = player.serverLevel();
         long now = level.getGameTime();
         sweep(player, g, now);
+        turnFan(player, g, now);
         for (Iterator<Hand> it = g.hands.iterator(); it.hasNext(); ) {
             Hand hand = it.next();
             if (tickHand(level, player, hand, now)) {

@@ -1,5 +1,7 @@
 package io.github.miguellopesdel.rangi.impact;
 
+import net.minecraft.util.Mth;
+
 /**
  * The size of things when something huge strikes the ground: how wide a crater it opens, and how hard the
  * air it drives out strikes at each distance. A block is a metre, a tick a twentieth of a second.
@@ -50,6 +52,33 @@ public final class ImpactPhysics {
                 return Math.exp(Math.log(PSI[i - 1]) + t * (Math.log(PSI[i]) - Math.log(PSI[i - 1])));
             }
         return PSI[PSI.length - 1] * Math.pow(Z[Z.length - 1] / z, 1.3);
+    }
+
+    /**
+     * How long (ticks) the air goes on being driven outward at a distance once the front has passed (the blast's
+     * positive phase): longer the greater the blast, and the farther out.
+     */
+    public static double outward(double energy, double distance) {
+        double w = Math.cbrt(tnt(energy));
+        if (w <= 0) return 0;
+        double megatons = Math.cbrt(tnt(energy) / 1e9), z = Math.max(0.5, distance / w);
+        double seconds = 2.2 * megatons * Math.pow(z / 4.6, 0.4);
+        return Mth.clamp(seconds, 0.2, 8) * 20;
+    }
+
+    /** How fast the wind behind the front blows at a distance (m/s): some 70 where the overpressure is 5 psi. */
+    public static double wind(double energy, double distance) {
+        return 70 * Math.pow(Math.max(0, overpressure(energy, distance)) / 5, 0.8);
+    }
+
+    /** How far about the strike the dust and falling debris lie thick (blocks): where the blast was 10 psi or more. */
+    public static double dusty(double energy) {
+        return reach(energy, 10);
+    }
+
+    /** How long (ticks) the dust and debris lie thick about the strike. */
+    public static double dustTime(double energy) {
+        return (20 + 15 * Math.cbrt(tnt(energy) / 1e9)) * 20;
     }
 
     /** How far (blocks) a blast of so much energy still has this overpressure (psi). */

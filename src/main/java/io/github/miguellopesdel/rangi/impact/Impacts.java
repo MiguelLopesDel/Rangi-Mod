@@ -57,7 +57,7 @@ public final class Impacts {
     private static final class Blast {
         final ServerLevel level;
         final Vec3 at;
-        final double energy, reach;
+        final double energy, reach, dusty, dustTime, over;
         final long start;
         final UUID owner;
         double passed;
@@ -68,6 +68,10 @@ public final class Impacts {
             this.at = at;
             this.energy = energy;
             this.reach = ImpactPhysics.reach(energy, FELT);
+            this.dusty = ImpactPhysics.dusty(energy);
+            this.dustTime = ImpactPhysics.dustTime(energy);
+            // (over once the front has gone as far as it is felt and the air behind it has settled, and the dust)
+            this.over = Math.max(reach / ImpactPhysics.SOUND + 3 * ImpactPhysics.outward(energy, reach), dustTime);
             this.start = level.getGameTime();
             this.owner = owner;
         }
@@ -98,7 +102,8 @@ public final class Impacts {
                 b.passed = now;
             }
             frail(level, b);
-            if (b.passed >= b.reach && b.chunks.isEmpty()) it.remove();
+            linger(level, b, level.getGameTime() - b.start);
+            if (b.passed >= b.reach && b.chunks.isEmpty() && level.getGameTime() - b.start > b.over) it.remove();
         }
     }
 
@@ -123,6 +128,54 @@ public final class Impacts {
             if (e instanceof LivingEntity living && p > 1) {
                 living.invulnerableTime = 0;
                 living.hurt(level.damageSources().explosion(null, owner), (float) Math.min(400, (p - 1) * 3));
+            }
+        }
+    }
+
+    /**
+     * What the blast goes on doing after its front: where it has passed, the air goes on driving outward a few
+     * seconds (a gale that drags and strikes), then comes back the other way, weaker, twice as long; and about the
+     * strike, the dust and falling debris lie thick a long while (choking, struck by what falls), the air drawn in
+     * toward the column rising there. Whoever comes in later still meets whatever is still going on where they are.
+     */
+    private static void linger(ServerLevel level, Blast b, long t) {
+        if (t < 2) return;
+        ServerPlayer owner = b.owner == null ? null : level.getServer().getPlayerList().getPlayer(b.owner);
+        double front = t * ImpactPhysics.SOUND;
+        boolean dusty = t < b.dustTime;
+        List<Entity> all = new ArrayList<>();
+        for (Entity e : level.getAllEntities()) if (e != null) all.add(e);
+        for (Entity e : all) {
+            if (!e.isAlive() || e == owner || e.isSpectator() || e instanceof net.minecraft.world.entity.player.Player pl && pl.isCreative()) continue;
+            Vec3 off = e.position().subtract(b.at);
+            double d = Math.hypot(off.x, off.z);
+            if (d > Math.min(front, b.reach)) continue;
+            Vec3 away = d < 1e-3 ? new Vec3(1, 0, 0) : new Vec3(off.x / d, 0, off.z / d);
+            double since = t - d / ImpactPhysics.SOUND, out = ImpactPhysics.outward(b.energy, d);
+            double gale = ImpactPhysics.wind(b.energy, d) / 20; // (blocks a tick)
+            Vec3 blow = Vec3.ZERO;
+            if (since > 1 && since < out) { // the air still driving outward, dying away
+                double left = 1 - since / out;
+                blow = away.scale(Math.min(2.5, gale * 0.08) * left * left);
+                if (e instanceof LivingEntity living && t % 10 == 0 && gale > 2)
+                    living.hurt(level.damageSources().explosion(null, owner), (float) Math.min(20, gale * 0.4 * left));
+            } else if (since >= out && since < out * 3) { // and coming back, weaker
+                double left = 1 - (since - out) / (out * 2);
+                blow = away.scale(-Math.min(0.6, gale * 0.02) * left);
+            }
+            if (dusty && d < b.dusty) {
+                double thick = 1 - t / b.dustTime;
+                // drawn in toward the column rising over the strike
+                blow = blow.add(away.scale(-0.04 * thick));
+                if (e instanceof LivingEntity living && t % 20 == 0) {
+                    living.hurt(level.damageSources().inWall(), (float) (1 + 2 * thick)); // (choking on it)
+                    if (level.random.nextFloat() < 0.15F * thick) // (struck by what falls)
+                        living.hurt(level.damageSources().fallingBlock(null), (float) (4 + 8 * level.random.nextFloat()));
+                }
+            }
+            if (blow.lengthSqr() > 1e-6) {
+                e.setDeltaMovement(e.getDeltaMovement().scale(0.8).add(blow));
+                e.hurtMarked = true;
             }
         }
     }

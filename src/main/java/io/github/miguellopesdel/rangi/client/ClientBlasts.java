@@ -33,7 +33,7 @@ public final class ClientBlasts {
 
     private static final class Impact {
         final Vec3 at;
-        final double energy, reach;
+        final double energy, reach, dusty, dustTime;
         final long tick;
         boolean quaked, boomed;
 
@@ -42,11 +42,15 @@ public final class ClientBlasts {
             energy = p.energy();
             tick = p.tick();
             reach = ImpactPhysics.reach(energy, 0.1);
+            dusty = ImpactPhysics.dusty(energy);
+            dustTime = ImpactPhysics.dustTime(energy);
         }
     }
 
     private static final List<Impact> LIVE = new ArrayList<>();
     private static float flash;
+    /** How thick the dust about one is now (0 none, 1 as thick as it gets), and as it was last tick. */
+    private static float dust, dustO;
 
     private ClientBlasts() {
     }
@@ -59,6 +63,8 @@ public final class ClientBlasts {
     public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         flash = Math.max(0, flash - 0.08F);
+        dustO = dust;
+        float thickest = 0;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
             LIVE.clear();
@@ -92,8 +98,68 @@ public final class ClientBlasts {
             }
             // the blast front going out along the ground, seen where it passes near
             if (front < im.reach && Math.abs(front - d) < SEEN) puffs(mc, im, front, me);
-            if (front > Math.max(d, im.reach) + 50 && im.quaked) it.remove();
+            // behind it, the air still driving outward a few seconds, then coming back, weaker
+            double since = t - d / ImpactPhysics.SOUND, out = ImpactPhysics.outward(im.energy, d);
+            Vec3 away = new Vec3(me.x - im.at.x, 0, me.z - im.at.z);
+            away = away.lengthSqr() < 1e-6 ? new Vec3(1, 0, 0) : away.normalize();
+            if (since > 1 && since < out * 3 && p > 0.3) {
+                boolean outward = since < out;
+                double left = outward ? 1 - since / out : 1 - (since - out) / (out * 2);
+                double speed = Math.min(1.6, ImpactPhysics.wind(im.energy, d) / 20 * 0.25) * left * (outward ? 1 : -0.3);
+                gale(mc, me, away.scale(speed), (int) Math.ceil(14 * left));
+                if (outward) ClientShake.tremble((float) Math.min(0.05, 0.01 * p * left));
+                if (t % 12 == 0 && left > 0.2)
+                    mc.level.playLocalSound(me.x, me.y, me.z, SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.AMBIENT, (float) (0.3 + 0.5 * left), 0.4F, false);
+            }
+            // about the strike, the dust and debris thick a long while
+            if (d < im.dusty && t < im.dustTime) {
+                float thick = (float) ((1 - t / im.dustTime) * (1 - 0.5 * d / im.dusty));
+                thickest = Math.max(thickest, thick);
+                ash(mc, me, thick);
+                if (t % 50 == 0)
+                    mc.level.playLocalSound(me.x, me.y, me.z, SoundEvents.LIGHTNING_BOLT_THUNDER, SoundSource.AMBIENT, 0.25F * thick + 0.1F, 0.3F, false);
+            }
+            if (front > Math.max(d, im.reach) + 50 && im.quaked && t > im.dustTime && since > out * 3) it.remove();
         }
+        dust += (thickest - dust) * 0.1F;
+    }
+
+    /** The wind going by: dust streaming past one, the way it blows. */
+    private static void gale(Minecraft mc, Vec3 me, Vec3 blow, int n) {
+        var r = mc.level.random;
+        for (int i = 0; i < n; i++) {
+            double x = me.x + (r.nextDouble() - 0.5) * 16, y = me.y - 1 + r.nextDouble() * 4, z = me.z + (r.nextDouble() - 0.5) * 16;
+            mc.level.addParticle(ParticleTypes.CLOUD, x, y, z, blow.x, 0.02, blow.z);
+        }
+    }
+
+    /** Dust and ash in the air about one, settling. */
+    private static void ash(Minecraft mc, Vec3 me, float thick) {
+        var r = mc.level.random;
+        for (int i = 0; i < (int) (20 * thick) + 2; i++) {
+            double x = me.x + (r.nextDouble() - 0.5) * 20, y = me.y + r.nextDouble() * 8 - 2, z = me.z + (r.nextDouble() - 0.5) * 20;
+            mc.level.addParticle(i % 3 == 0 ? ParticleTypes.CAMPFIRE_COSY_SMOKE : ParticleTypes.ASH, x, y, z, 0, -0.02, 0);
+        }
+    }
+
+    /** Thick dust closes the view in, brown-grey. */
+    @SubscribeEvent
+    public static void fog(net.minecraftforge.client.event.ViewportEvent.RenderFog event) {
+        float d = net.minecraft.util.Mth.lerp((float) event.getPartialTick(), dustO, dust);
+        if (d <= 0.01F) return;
+        float far = net.minecraft.util.Mth.lerp(d, event.getFarPlaneDistance(), 12);
+        event.setFarPlaneDistance(Math.min(event.getFarPlaneDistance(), far));
+        event.setNearPlaneDistance(Math.min(event.getNearPlaneDistance(), far * 0.1F));
+        event.setCanceled(true);
+    }
+
+    @SubscribeEvent
+    public static void fogColour(net.minecraftforge.client.event.ViewportEvent.ComputeFogColor event) {
+        float d = net.minecraft.util.Mth.lerp((float) event.getPartialTick(), dustO, dust);
+        if (d <= 0.01F) return;
+        event.setRed(net.minecraft.util.Mth.lerp(d, event.getRed(), 0.42F));
+        event.setGreen(net.minecraft.util.Mth.lerp(d, event.getGreen(), 0.37F));
+        event.setBlue(net.minecraft.util.Mth.lerp(d, event.getBlue(), 0.32F));
     }
 
     /** Dust thrown up along the part of the blast front near one. */

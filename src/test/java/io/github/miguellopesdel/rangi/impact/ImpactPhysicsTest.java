@@ -29,4 +29,15 @@ class ImpactPhysicsTest {
             last = p;
         }
     }
+
+    @Test
+    void theBlastLastsSecondsAndItsWindIsAGale() {
+        double megaton = 4.184e15, five = ImpactPhysics.reach(megaton, 5);
+        double t = ImpactPhysics.outward(megaton, five) / 20;
+        assertTrue(t > 1.5 && t < 4, "positive phase " + t + " s at 5 psi");
+        assertTrue(ImpactPhysics.outward(megaton, five * 2) > ImpactPhysics.outward(megaton, five), "longer farther out");
+        double wind = ImpactPhysics.wind(megaton, five);
+        assertTrue(wind > 60 && wind < 80, "wind " + wind + " m/s at 5 psi");
+        assertTrue(ImpactPhysics.dusty(megaton) < five && ImpactPhysics.dustTime(megaton) > 20 * 20);
+    }
 }

@@ -110,6 +110,15 @@ public final class CraterCarver {
         JOBS.add(job);
     }
 
+    /** An impact crater opening as fast as a crater that size forms (its rim out in so many ticks). */
+    public static java.util.function.BooleanSupplier startImpact(ServerLevel level, BlockPos centre, int radius, int waveTicks) {
+        if (radius <= 0) return () -> true;
+        Job job = new Job(level, centre, radius);
+        job.waveTicks = Math.max(1, waveTicks);
+        JOBS.add(job);
+        return () -> job.finished;
+    }
+
     /** Starts an impact crater with a faster front, using the same shared work budget. */
     public static java.util.function.BooleanSupplier startImpact(ServerLevel level, BlockPos centre, int radius) {
         if (radius <= 0) return () -> true;
@@ -806,7 +815,7 @@ public final class CraterCarver {
      * blocks changing, which a whole chunk sent does not make them do): without the second packet the
      * carved ground stays dark for them until the chunk is loaded again.
      */
-    static void relightAndResend(ServerLevel level, List<LevelChunk> chunks) {
+    public static void relightAndResend(ServerLevel level, List<LevelChunk> chunks) {
         if (chunks.isEmpty()) return;
         ThreadedLevelLightEngine light = level.getChunkSource().getLightEngine();
         for (LevelChunk chunk : chunks) {

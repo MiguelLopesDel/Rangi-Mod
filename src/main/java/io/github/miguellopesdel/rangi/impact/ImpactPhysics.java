@@ -81,6 +81,14 @@ public final class ImpactPhysics {
         return (20 + 15 * Math.cbrt(tnt(energy) / 1e9)) * 20;
     }
 
+    /**
+     * How long (ticks) a crater so wide takes to open: the ground keeps flowing out of it for about the time
+     * something takes to fall its own depth's worth over and over (some ten seconds for a kilometre-wide one).
+     */
+    public static int formationTicks(double radius) {
+        return (int) Mth.clamp(20 * Math.sqrt(2 * radius / 1.25 / G), 10, 600);
+    }
+
     /** How many megatons so much energy is. */
     public static double megatons(double energy) {
         return tnt(energy) / 1e9;

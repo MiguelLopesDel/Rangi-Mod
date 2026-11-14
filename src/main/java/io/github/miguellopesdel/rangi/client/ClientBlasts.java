@@ -33,7 +33,8 @@ public final class ClientBlasts {
 
     private static final class Impact {
         final Vec3 at;
-        final double energy, reach, dusty, dustTime;
+        final double energy, reach, dusty, dustTime, crater, high;
+        final int forms;
         final long tick;
         boolean quaked, boomed;
 
@@ -44,6 +45,9 @@ public final class ClientBlasts {
             reach = ImpactPhysics.reach(energy, 0.1);
             dusty = ImpactPhysics.dusty(energy);
             dustTime = ImpactPhysics.dustTime(energy);
+            crater = Math.max(4, p.crater());
+            high = ImpactPhysics.columnHeight(energy);
+            forms = ImpactPhysics.formationTicks(crater);
         }
     }
 
@@ -51,6 +55,8 @@ public final class ClientBlasts {
     private static float flash;
     /** How thick the dust about one is now (0 none, 1 as thick as it gets), and as it was last tick. */
     private static float dust, dustO;
+    /** How much of one's sight the blast has taken as it goes over (0 none, 1 all), and how far along its passing it is. */
+    private static float engulf, engulfO, passing;
 
     private ClientBlasts() {
     }
@@ -62,9 +68,10 @@ public final class ClientBlasts {
     @SubscribeEvent
     public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
-        flash = Math.max(0, flash - 0.08F);
+        flash = Math.max(0, flash - 0.04F);
         dustO = dust;
-        float thickest = 0;
+        engulfO = engulf;
+        float thickest = 0, swallowed = 0;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
             LIVE.clear();
@@ -76,7 +83,7 @@ public final class ClientBlasts {
             double t = Math.max(0, mc.level.getGameTime() - im.tick), d = me.distanceTo(im.at);
             double p = ImpactPhysics.overpressure(im.energy, d);
             // the flash, where the blast is still strong
-            if (t < 2 && p > 1) flash = Math.max(flash, (float) Math.min(0.85, 0.25 + Math.log10(p) * 0.3));
+            if (t < 3 && p > 0.5) flash = Math.max(flash, (float) Math.min(0.95, 0.4 + Math.log10(1 + p) * 0.35));
             // the ground shaking, coming first, and going on a while
             double quake = t * ImpactPhysics.QUAKE;
             if (quake >= d) {
@@ -104,6 +111,17 @@ public final class ClientBlasts {
             double since = t - d / ImpactPhysics.SOUND, out = ImpactPhysics.outward(im.energy, d);
             Vec3 away = new Vec3(me.x - im.at.x, 0, me.z - im.at.z);
             away = away.lengthSqr() < 1e-6 ? new Vec3(1, 0, 0) : away.normalize();
+            // the wall of dust and wreckage going over one: one's sight taken, a roar as long as it lasts
+            if (since >= 0 && since < out && p > 0.5) {
+                float over = (float) (Math.min(0.92, 0.25 + Math.log10(1 + p) * 0.45) * Math.sqrt(1 - since / out));
+                if (over > swallowed) {
+                    swallowed = over;
+                    passing = (float) (since / out);
+                }
+                if (t % 8 == 0)
+                    mc.level.playLocalSound(me.x, me.y, me.z, SoundEvents.LIGHTNING_BOLT_THUNDER, SoundSource.AMBIENT, Math.min(1, over + 0.2F), 0.35F, false);
+                ClientShake.tremble((float) Math.min(0.12, 0.02 + p * 0.004) * over);
+            }
             if (since > 1 && since < out * 3 && p > 0.3) {
                 boolean outward = since < out;
                 double left = outward ? 1 - since / out : 1 - (since - out) / (out * 2);
@@ -123,7 +141,8 @@ public final class ClientBlasts {
             }
             if (front > Math.max(d, im.reach) + 50 && im.quaked && t > im.dustTime && since > out * 3 && t > COLUMN) it.remove();
         }
-        dust += (thickest - dust) * 0.1F;
+        dust += (Math.max(thickest, swallowed * 0.9F) - dust) * 0.1F;
+        engulf += (swallowed - engulf) * (swallowed > engulf ? 0.6F : 0.08F);
     }
 
     /** How long the column of dust stands (ticks), before it is all spread into the sky. */
@@ -208,11 +227,135 @@ public final class ClientBlasts {
         }
     }
 
-    /** The flash, over everything. */
+    /** The flash, white then warm, over everything; and the wall going over, orange at its front, brown behind. */
     @SubscribeEvent
     public static void overlay(RenderGuiEvent.Post event) {
-        if (flash <= 0.01F) return;
-        int a = (int) (flash * 255) << 24;
-        event.getGuiGraphics().fill(0, 0, event.getWindow().getGuiScaledWidth(), event.getWindow().getGuiScaledHeight(), a | 0xFFF4E0);
+        int w = event.getWindow().getGuiScaledWidth(), h = event.getWindow().getGuiScaledHeight();
+        float e = net.minecraft.util.Mth.lerp(event.getPartialTick(), engulfO, engulf);
+        if (e > 0.01F) {
+            int r = (int) net.minecraft.util.Mth.lerp(passing, 210, 96), g = (int) net.minecraft.util.Mth.lerp(passing, 112, 80), b = (int) net.minecraft.util.Mth.lerp(passing, 48, 62);
+            event.getGuiGraphics().fill(0, 0, w, h, (int) (e * 255) << 24 | r << 16 | g << 8 | b);
+        }
+        if (flash > 0.01F) {
+            int warm = flash > 0.6F ? 0xFFF8E8 : 0xFFD8A0;
+            event.getGuiGraphics().fill(0, 0, w, h, (int) (flash * 255) << 24 | warm);
+        }
+    }
+
+    // ------------------------------------------------------------------ the shapes of it, drawn at its size
+
+    /**
+     * What a great impact looks like from anywhere: the fireball swelling over the strike and rising, cooling from
+     * white to orange to dark red to smoke, on a stem of dust; the shock going out as a pale dome; the wall of dust
+     * and wreckage rolling out along the ground, as high as the blast is strong; and the curtain of what the
+     * crater throws out, rising from its rim and falling back as it opens.
+     */
+    @SubscribeEvent
+    public static void render(net.minecraftforge.client.event.RenderLevelStageEvent event) {
+        if (event.getStage() != net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_PARTICLES || LIVE.isEmpty()) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return;
+        Vec3 cam = event.getCamera().getPosition();
+        var pose = event.getPoseStack().last().pose();
+        var buffers = mc.renderBuffers().bufferSource();
+        var fire = buffers.getBuffer(ImpactRenderTypes.FIRE);
+        float partial = event.getPartialTick();
+        for (Impact im : LIVE) {
+            double t = Math.max(0, mc.level.getGameTime() - im.tick + partial);
+            Vec3 c = im.at.subtract(cam);
+            double grow = Math.min(1, t / 8.0);
+            double ball = net.minecraft.util.Mth.clamp(im.high * 0.3, 8, 220) * (1 - Math.exp(-t / 8));
+            double lift = ball * 0.5 + im.high * 0.55 * (1 - Math.exp(-t / 260));
+            Vec3 core = c.add(0, lift, 0);
+            if (t < 900) {
+                float[] hot = heat(t);
+                float glow = (float) (0.9 * Math.exp(-t / 120) * grow);
+                if (glow > 0.01F) sphere(fire, pose, core, ball, hot[0], hot[1], hot[2], glow, false);
+            }
+            if (t < 60 && grow > 0) sphere(fire, pose, c, ball * 0.8, 1, 0.9F, 0.6F, (float) (0.8 * (1 - t / 60)), true); // (the ground glowing white where it struck)
+        }
+        buffers.endBatch(ImpactRenderTypes.FIRE);
+        var haze = buffers.getBuffer(ImpactRenderTypes.HAZE);
+        for (Impact im : LIVE) {
+            double t = Math.max(0, mc.level.getGameTime() - im.tick + partial);
+            Vec3 c = im.at.subtract(cam);
+            double ball = net.minecraft.util.Mth.clamp(im.high * 0.3, 8, 220) * (1 - Math.exp(-t / 8));
+            double lift = ball * 0.5 + im.high * 0.55 * (1 - Math.exp(-t / 260));
+            double fade = t < 1800 ? 1 : Math.max(0, 1 - (t - 1800) / 1800);
+            // the smoke about the fire, thickening as it cools, and the stem under it
+            if (fade > 0) {
+                float a = (float) (Math.min(0.85, 0.3 + t / 400) * fade);
+                sphere(haze, pose, c.add(0, lift, 0), ball * 1.15, 0.27F, 0.23F, 0.2F, a, false);
+                band(haze, pose, c, ball * 0.35, ball * 0.25, 0, lift, 0.32F, 0.27F, 0.22F, a * 0.8F, 0.6F * a);
+            }
+            // the shock, a pale dome going out
+            double r = t * ImpactPhysics.SOUND, dome = ImpactPhysics.reach(im.energy, 2);
+            if (r > 1 && r < dome) sphere(haze, pose, c, r, 0.95F, 0.95F, 0.95F, (float) (0.22 * (1 - r / dome)), true);
+            // the wall of dust and wreckage along the ground, as high as the blast is there
+            double p = ImpactPhysics.overpressure(im.energy, r);
+            if (r > im.crater * 0.3 && p > 0.4) {
+                double wall = net.minecraft.util.Mth.clamp(12 * Math.sqrt(p), 4, 160);
+                float a = (float) Math.min(0.9, 0.35 + Math.log10(1 + p) * 0.3);
+                band(haze, pose, c, r, r - wall * 0.3, -2, wall, 0.45F, 0.36F, 0.27F, a, a * 0.6F);
+                band(haze, pose, c, r - wall * 0.3, r - wall * 1.2, wall * 0.9, wall * 0.5, 0.36F, 0.3F, 0.25F, a * 0.6F, 0.05F);
+            }
+            // the curtain thrown out of the crater as it opens
+            double s = t / (im.forms * 1.6);
+            if (s < 1) {
+                double hc = im.crater * 0.9 * Math.sin(Math.PI * s);
+                float a = (float) (0.75 * Math.sqrt(1 - s));
+                band(haze, pose, c, im.crater * 0.85, im.crater * (1.2 + 0.8 * s), 0, hc, 0.3F, 0.25F, 0.2F, a, a * 0.4F);
+            }
+        }
+        buffers.endBatch(ImpactRenderTypes.HAZE);
+    }
+
+    /** The fireball's colour as it cools: white, yellow, orange, dark red, then smoke. */
+    private static float[] heat(double t) {
+        float[][] k = {{1, 0.97F, 0.85F}, {1, 0.8F, 0.35F}, {1, 0.45F, 0.12F}, {0.6F, 0.14F, 0.05F}, {0.25F, 0.2F, 0.18F}};
+        double[] at = {0, 6, 40, 200, 600};
+        for (int i = 1; i < at.length; i++)
+            if (t <= at[i]) {
+                float f = (float) ((t - at[i - 1]) / (at[i] - at[i - 1]));
+                return new float[]{k[i - 1][0] + (k[i][0] - k[i - 1][0]) * f, k[i - 1][1] + (k[i][1] - k[i - 1][1]) * f, k[i - 1][2] + (k[i][2] - k[i - 1][2]) * f};
+            }
+        return k[k.length - 1];
+    }
+
+    /** A ball (or its upper half) of so much radius about a point (relative to the eye), in one colour. */
+    private static void sphere(com.mojang.blaze3d.vertex.VertexConsumer v, org.joml.Matrix4f m, Vec3 c, double radius, float r, float g, float b, float a, boolean half) {
+        int lat = 14, lon = 28;
+        for (int i = half ? lat / 2 : 0; i < lat; i++) {
+            double t0 = Math.PI * i / lat - Math.PI / 2, t1 = Math.PI * (i + 1) / lat - Math.PI / 2;
+            for (int j = 0; j < lon; j++) {
+                double p0 = Math.PI * 2 * j / lon, p1 = Math.PI * 2 * (j + 1) / lon;
+                quad(v, m, c, radius, t0, p0, t1, p0, t1, p1, t0, p1, r, g, b, a);
+            }
+        }
+    }
+
+    private static void quad(com.mojang.blaze3d.vertex.VertexConsumer v, org.joml.Matrix4f m, Vec3 c, double radius,
+                             double a0, double b0, double a1, double b1, double a2, double b2, double a3, double b3, float r, float g, float bl, float al) {
+        double[][] pts = {{a0, b0}, {a1, b1}, {a2, b2}, {a3, b3}};
+        for (double[] q : pts) {
+            double y = Math.sin(q[0]) * radius, flat = Math.cos(q[0]) * radius;
+            v.vertex(m, (float) (c.x + Math.cos(q[1]) * flat), (float) (c.y + y), (float) (c.z + Math.sin(q[1]) * flat)).color(r, g, bl, al).endVertex();
+        }
+    }
+
+    /**
+     * A band round a point (relative to the eye): from a ring so wide at one height to a ring so wide at another,
+     * its colour fading from one strength at the bottom to another at the top.
+     */
+    private static void band(com.mojang.blaze3d.vertex.VertexConsumer v, org.joml.Matrix4f m, Vec3 c, double r0, double r1, double y0, double h,
+                             float r, float g, float b, float a0, float a1) {
+        int n = 96;
+        for (int j = 0; j < n; j++) {
+            double p0 = Math.PI * 2 * j / n, p1 = Math.PI * 2 * (j + 1) / n;
+            v.vertex(m, (float) (c.x + Math.cos(p0) * r0), (float) (c.y + y0), (float) (c.z + Math.sin(p0) * r0)).color(r, g, b, a0).endVertex();
+            v.vertex(m, (float) (c.x + Math.cos(p1) * r0), (float) (c.y + y0), (float) (c.z + Math.sin(p1) * r0)).color(r, g, b, a0).endVertex();
+            v.vertex(m, (float) (c.x + Math.cos(p1) * r1), (float) (c.y + y0 + h), (float) (c.z + Math.sin(p1) * r1)).color(r, g, b, a1).endVertex();
+            v.vertex(m, (float) (c.x + Math.cos(p0) * r1), (float) (c.y + y0 + h), (float) (c.z + Math.sin(p0) * r1)).color(r, g, b, a1).endVertex();
+        }
     }
 }

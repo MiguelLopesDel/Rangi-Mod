@@ -8,6 +8,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ChunkPos;
@@ -47,6 +48,14 @@ public final class Impacts {
             GameRules.register("rangiImpactBreaksBlocks", GameRules.Category.MISC, GameRules.BooleanValue.create(true));
     /** Below this (psi) a passing blast does nothing at all; glass gives from this; the rest that is frail from this. */
     static final double FELT = 0.3, GLASS = 1, FRAIL = 3;
+    /**
+     * From this (psi) the blast tears away all that stands on the ground (trees, buildings) and peels the ground
+     * itself, the more layers the harder; from this, what is left there catches fire.
+     */
+    static final double STRIP = 15, BURN = 60;
+    /** Torn-off blocks thrown flying a tick, at most; and at most in the air at once. */
+    private static final int THROWN_PER_TICK = 40, THROWN_MOST = 600;
+    private static final List<net.minecraft.world.entity.item.FallingBlockEntity> THROWN = new ArrayList<>();
     /** Chunks looked through for frail blocks a tick, at most (the rest wait their turn). */
     private static final int CHUNKS_PER_TICK = 24;
 
@@ -91,7 +100,7 @@ public final class Impacts {
         Ejecta.launch(level, at, energy, crater, made, owner);
         Climate.add(level, at, energy);
         BLASTS.add(new Blast(level, at, energy, owner == null ? null : owner.getUUID()));
-        RangiNetwork.CHANNEL.send(PacketDistributor.DIMENSION.with(level::dimension), new ImpactPacket(at, energy, level.getGameTime()));
+        RangiNetwork.CHANNEL.send(PacketDistributor.DIMENSION.with(level::dimension), new ImpactPacket(at, energy, crater, level.getGameTime()));
     }
 
     @SubscribeEvent
@@ -210,6 +219,10 @@ public final class Impacts {
     /** Some of the chunks waiting: what is frail in them given way, as the blast is there. */
     private static void frail(ServerLevel level, Blast b) {
         ServerPlayer owner = b.owner == null ? null : level.getServer().getPlayerList().getPlayer(b.owner);
+        List<LevelChunk> torn = new ArrayList<>();
+        List<BlockPos> thrownAt = new ArrayList<>();
+        List<BlockState> thrown = new ArrayList<>();
+        List<BlockPos> burning = new ArrayList<>();
         for (int n = 0; n < CHUNKS_PER_TICK && !b.chunks.isEmpty(); n++) {
             long[] next = b.chunks.poll();
             ChunkPos pos = new ChunkPos(next[0]);
@@ -218,6 +231,12 @@ public final class Impacts {
             double p = ImpactPhysics.overpressure(b.energy, next[1]);
             BlockPos middle = pos.getMiddleBlockPosition(level.getSeaLevel());
             if (owner != null && !LimboProtection.allowed(level, middle, owner)) continue;
+            if (owner != null && !level.mayInteract(owner, middle)) continue;
+            // nearest it, hard enough to tear the land bare: what stands there torn off first (worth more work)
+            if (ImpactPhysics.overpressure(b.energy, Math.max(0, next[1] - 12)) >= STRIP) {
+                if (strip(level, chunk, b, thrownAt, thrown, burning)) torn.add(chunk);
+                n += 2;
+            }
             LevelChunkSection[] sections = chunk.getSections();
             BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
             for (int i = 0; i < sections.length; i++) {
@@ -235,6 +254,77 @@ public final class Impacts {
                         }
             }
         }
+        io.github.miguellopesdel.rangi.firmament.CraterCarver.relightAndResend(level, torn);
+        // what was torn off, flung out along the blast (to come down as a litter of debris about)
+        THROWN.removeIf(e -> e.isRemoved());
+        for (int i = 0; i < thrownAt.size() && THROWN.size() < THROWN_MOST; i++) {
+            BlockPos at = thrownAt.get(i);
+            var e = net.minecraft.world.entity.item.FallingBlockEntity.fall(level, at, thrown.get(i));
+            e.dropItem = false;
+            Vec3 off = Vec3.atCenterOf(at).subtract(b.at);
+            double d = Math.max(1, Math.hypot(off.x, off.z));
+            double p = ImpactPhysics.overpressure(b.energy, d), push = Math.min(3.0, 0.4 + p / 40);
+            e.setDeltaMovement(off.x / d * push, 0.3 + level.random.nextDouble() * Math.min(1.5, p / 60), off.z / d * push);
+            e.hurtMarked = true;
+            THROWN.add(e);
+        }
+        // and where it was hottest, what is left burns
+        for (BlockPos at : burning)
+            if (level.getBlockState(at).isAir() && net.minecraft.world.level.block.BaseFireBlock.canBePlacedAt(level, at, net.minecraft.core.Direction.UP))
+                level.setBlock(at, net.minecraft.world.level.block.BaseFireBlock.getState(level, at), 11);
+    }
+
+    /**
+     * The land laid bare by the blast in a chunk, column by column, as hard as it is there: whatever stands on the
+     * ground torn away to the ground (trees, buildings, all of it), and the ground itself peeled by as many layers
+     * as the blast has the strength for; water and what cannot be broken stop it, as does anything holding things
+     * (left as it is). Written straight into the chunk (it is far too much to do block by block); some of it kept
+     * to be thrown flying, and where the blast was fiercest, places to set burning. True if anything changed.
+     */
+    private static boolean strip(ServerLevel level, LevelChunk chunk, Blast b, List<BlockPos> thrownAt, List<BlockState> thrown, List<BlockPos> burning) {
+        LevelChunkSection[] sections = chunk.getSections();
+        ChunkPos pos = chunk.getPos();
+        int minY = level.getMinBuildHeight();
+        boolean changed = false;
+        var air = Blocks.AIR.defaultBlockState();
+        var random = level.random;
+        for (int x = 0; x < 16; x++)
+            for (int z = 0; z < 16; z++) {
+                int wx = pos.getMinBlockX() + x, wz = pos.getMinBlockZ() + z;
+                double d = Math.hypot(wx + 0.5 - b.at.x, wz + 0.5 - b.at.z), p = ImpactPhysics.overpressure(b.energy, d);
+                if (p < STRIP) continue;
+                int layers = (int) Mth.clamp(1 + 1.5 * Math.log(p / STRIP) / Math.log(2), 1, 12), peeled = 0;
+                int top = chunk.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z);
+                int y = top;
+                for (; y >= minY && top - y < 96; y--) {
+                    int index = chunk.getSectionIndex(y);
+                    if (index < 0 || index >= sections.length) break;
+                    LevelChunkSection s = sections[index];
+                    if (s == null || s.hasOnlyAir()) continue;
+                    BlockState st = s.getBlockState(x, y & 15, z);
+                    if (st.isAir()) continue;
+                    if (!st.getFluidState().isEmpty() || st.hasBlockEntity() || st.getBlock().defaultDestroyTime() < 0) break;
+                    if (ground(st)) {
+                        if (peeled >= layers) break;
+                        peeled++;
+                    }
+                    s.setBlockState(x, y & 15, z, air, false);
+                    changed = true;
+                    if (thrownAt.size() < THROWN_PER_TICK && random.nextInt(14) == 0) {
+                        thrownAt.add(new BlockPos(wx, y, wz));
+                        thrown.add(st);
+                    }
+                }
+                if (p >= BURN && random.nextInt(18) == 0) burning.add(new BlockPos(wx, y + 1, wz));
+            }
+        return changed;
+    }
+
+    /** Whether a block is of the ground itself (earth, stone, sand, gravel, snow) rather than something standing on it. */
+    static boolean ground(BlockState s) {
+        return s.is(BlockTags.DIRT) || s.is(BlockTags.BASE_STONE_OVERWORLD) || s.is(BlockTags.BASE_STONE_NETHER) || s.is(BlockTags.SAND)
+                || s.is(net.minecraftforge.common.Tags.Blocks.GRAVEL) || s.is(net.minecraftforge.common.Tags.Blocks.SANDSTONE)
+                || s.is(BlockTags.TERRACOTTA) || s.is(Blocks.SNOW_BLOCK) || s.is(Blocks.CLAY) || s.is(Blocks.MUD) || s.is(Blocks.DEEPSLATE);
     }
 
     /** Whether a block gives way to a blast this hard (psi). */
@@ -249,5 +339,6 @@ public final class Impacts {
     @SubscribeEvent
     public static void stop(ServerStoppingEvent event) {
         BLASTS.clear();
+        THROWN.clear();
     }
 }

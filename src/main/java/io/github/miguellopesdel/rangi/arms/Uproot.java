@@ -515,7 +515,8 @@ public final class Uproot {
         }
         BlockPos centre = BlockPos.containing(at.x, level0, at.z);
         shock(level, new Vec3(at.x, struck, at.z), radius, p.states);
-        io.github.miguellopesdel.rangi.firmament.CraterCarver.startImpact(level, centre, radius);
+        // (opening as fast as a crater that wide forms: seconds, not at once)
+        io.github.miguellopesdel.rangi.firmament.CraterCarver.startImpact(level, centre, radius, io.github.miguellopesdel.rangi.impact.ImpactPhysics.formationTicks(radius));
         // the blast: out at the speed of sound, striking, throwing and breaking what is frail as it goes; what is
         // seen, felt and heard of it each client works out (the boom heard only when the air gets there)
         io.github.miguellopesdel.rangi.impact.Impacts.begin(level, new Vec3(at.x, struck, at.z), energy, radius, p.states, player);

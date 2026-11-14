@@ -383,13 +383,15 @@ public final class Uproot {
     private static void flyMountain(ServerLevel level, ServerPlayer player, Piece p, long now) {
         p.velocity = p.velocity.add(0, -Ballistics.G, 0);
         p.pos = p.pos.add(p.velocity);
+        p.travelled += p.velocity.length();
         p.pitch += p.spin;
         Vec3 middle = middle(p);
         double below = Math.min(p.radius, (p.maxY + 1) * 0.5) * 0.7, reach = Math.min(p.radius, Math.max(p.maxX - p.minX, p.maxZ - p.minZ) * 0.5) * 0.6;
         // struck only when its underside meets the ground under it (over land not loaded, the ground as the
         // world would make it there): thrown up into the sky, it comes down again before it strikes anything
         boolean struck = false;
-        if (middle.y - below <= level.getMaxBuildHeight())
+        // (nothing struck before it is well away from the hands: as far as it is big)
+        if (p.travelled > p.radius && middle.y - below <= level.getMaxBuildHeight())
             for (int i = 0; i < 9 && !struck; i++) {
                 double a = i * Math.PI * 2 / 8, r = i == 8 ? 0 : reach;
                 int x = (int) Math.floor(middle.x + Math.cos(a) * r), z = (int) Math.floor(middle.z + Math.sin(a) * r);
@@ -407,6 +409,26 @@ public final class Uproot {
         if (struck) smashMountain(level, player, p, middle, now);
         // (fallen out of the world, or flying on and on for twenty minutes: gone, and nothing struck)
         else if (++p.timer > 24000 || middle.y < level.getMinBuildHeight() - 64) vanish(player, p, now);
+    }
+
+    /**
+     * Where its owner aims a mountain: what they look at, but not what is left of the mountain itself where it
+     * stood (its blocks go out of the world a few at a time, after it is taken): looked past, on to what is beyond.
+     */
+    private static Vec3 aimedPast(ServerPlayer player, Mountain m) {
+        ServerLevel level = player.serverLevel();
+        Vec3 eye = player.getEyePosition(), look = player.getLookAngle(), end = eye.add(look.scale(256));
+        Vec3 from = eye;
+        for (int i = 0; i < 16; i++) {
+            var hit = level.clip(new net.minecraft.world.level.ClipContext(from, end,
+                    net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, player));
+            if (hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS) return end;
+            Vec3 at = hit.getLocation();
+            boolean own = at.x >= m.minX - 1 && at.x <= m.maxX + 2 && at.z >= m.minZ - 1 && at.z <= m.maxZ + 2 && at.y >= m.base;
+            if (!own) return at;
+            from = at.add(look.scale(1.0));
+        }
+        return end;
     }
 
     /** How high the ground is at a column: as it is, where it is loaded; as the world would make it, where it is not. */
@@ -851,11 +873,14 @@ public final class Uproot {
                 follow(p);
                 if (--p.timer <= 0) { // and let go of at full swing
                     p.stage = Stage.FLY;
-                    p.pos = player.getEyePosition().add(look.scale(3 + p.radius)).add(0, -(p.maxY + 1) * 0.5, 0);
+                    // (a mountain is let go of from up over the shoulder, where it was drawn back to: brought down
+                    // before its owner's eyes first, so big a thing would be half under the ground, and strike it at once)
+                    if (p.mountain == null) p.pos = player.getEyePosition().add(look.scale(3 + p.radius)).add(0, -(p.maxY + 1) * 0.5, 0);
                     // thrown as hard as the arms throw something so heavy, to land where its owner aims
                     double mass = p.mountain != null ? p.mountain.mass : Ballistics.mass(p.states);
                     Vec3 middle = middle(p);
-                    Vec3 velocity = Ballistics.aim(middle, Ballistics.aimedPoint(player), Ballistics.launchSpeed(mass) / Ballistics.TICK);
+                    Vec3 aimed = p.mountain != null ? aimedPast(player, p.mountain) : Ballistics.aimedPoint(player);
+                    Vec3 velocity = Ballistics.aim(middle, aimed, Ballistics.launchSpeed(mass) / Ballistics.TICK);
                     p.body = p.mountain != null ? null : new Ballistics.Body(middle, velocity, mass, size(p));
                     p.velocity = velocity;
                     p.spinAxis = look.cross(new Vec3(0, 1, 0));

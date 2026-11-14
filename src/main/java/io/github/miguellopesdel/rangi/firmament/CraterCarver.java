@@ -158,8 +158,16 @@ public final class CraterCarver {
     public static java.util.function.BooleanSupplier startColumns(ServerLevel level, BlockPos centre, int radius, int waveTicks,
                                                                   java.util.function.IntBinaryOperator floor,
                                                                   java.util.Map<BlockState, java.util.concurrent.atomic.LongAdder> tally) {
+        return startColumns(level, centre, radius, waveTicks, floor, tally, Integer.MAX_VALUE);
+    }
+
+    /** The same, nothing above `ceiling` touched (a box cut out of the world, not everything up to the sky). */
+    public static java.util.function.BooleanSupplier startColumns(ServerLevel level, BlockPos centre, int radius, int waveTicks,
+                                                                  java.util.function.IntBinaryOperator floor,
+                                                                  java.util.Map<BlockState, java.util.concurrent.atomic.LongAdder> tally, int ceiling) {
         if (radius <= 0) return () -> true;
         Job job = new Job(level, centre, radius);
+        job.ceiling = ceiling;
         job.waveTicks = Math.max(1, waveTicks);
         job.scorch = false;
         job.floorOf = floor;
@@ -384,6 +392,8 @@ public final class CraterCarver {
         java.util.function.IntBinaryOperator floorOf;
         /** What it took out, kind by kind, if it is to be counted (see startColumns). */
         java.util.Map<BlockState, java.util.concurrent.atomic.LongAdder> tally;
+        /** Nothing above this is cut (columns cut up to the sky if it is not set). */
+        int ceiling = Integer.MAX_VALUE;
         final int minY, maxY;
         final BlockState air = Blocks.AIR.defaultBlockState();
         /** Chunks in the order the wave reaches them, with the distance at which it does. */
@@ -401,7 +411,7 @@ public final class CraterCarver {
 
         /** Whether it can be kept with the world while it waits (nothing about it that cannot be written down). */
         boolean keepable() {
-            return floorOf == null && keep == null && spareSource == null && tally == null;
+            return floorOf == null && keep == null && spareSource == null && tally == null && ceiling == Integer.MAX_VALUE;
         }
 
         Job(ServerLevel level, BlockPos centre, int radius) {
@@ -628,7 +638,8 @@ public final class CraterCarver {
                 if (section == null || section.hasOnlyAir()) continue;
                 int bottom = (sectionMinY + i) << 4;
                 boolean unbreakable = section.maybeHas(this::kept);
-                if (columns == 256 && bottom > highest && !unbreakable && !spareTouches(pos, bottom)) {
+                if (bottom > ceiling) continue;
+                if (columns == 256 && bottom > highest && bottom + 15 <= ceiling && !unbreakable && !spareTouches(pos, bottom)) {
                     // wholly above the floor: a fresh empty section, in one go
                     if (tally != null) section.getStates().count((state, n) -> {
                         if (!state.isAir()) count(state, n);
@@ -657,6 +668,7 @@ public final class CraterCarver {
                         }
                         for (int y = Math.max(0, f - bottom + 1); y < 16; y++) {
                             int wy = bottom + y;
+                            if (wy > ceiling) break;
                             if (wy >= spareLow && wy <= spareHigh) continue;
                             BlockState old = section.getBlockState(x, y, z);
                             if (old.isAir() || kept(old)) continue;

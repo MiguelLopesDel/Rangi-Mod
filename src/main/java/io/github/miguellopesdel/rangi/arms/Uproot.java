@@ -110,6 +110,8 @@ public final class Uproot {
         /** A mountain's blocks as they are torn out, kind by kind; and whether all of it is out yet. */
         java.util.Map<BlockState, java.util.concurrent.atomic.LongAdder> tally;
         java.util.function.BooleanSupplier carved;
+        /** A mountain taken as a box its owner marked: nothing above its top is taken (MAX_VALUE: up to the sky). */
+        int ceiling = Integer.MAX_VALUE;
         /** Being crushed: which way ({@link Crush}), the order its blocks break in, and how many have so far. */
         int crush = -1, crushed;
         int[] order;
@@ -304,13 +306,52 @@ public final class Uproot {
      * out by its bounds, a few of its blocks kept for its dust, and the clients told where it was taken.
      */
     private static void takeMountain(ServerPlayer player, ServerLevel level, BlockPos at) {
-        Mountain m = Mountain.find(level, at);
+        takeMountain(player, level, Mountain.find(level, at), at, Integer.MAX_VALUE);
+    }
+
+    /** The largest a marked box may be across (as far as a mountain's columns are kept about its middle), and how far off. */
+    public static final int BOX_SPAN = 2 * Mountain.REACH, BOX_REACH = 256;
+
+    /**
+     * What its owner marked with the two small hands: everything in the box between the two corners, column by
+     * column from its bottom up to its top (or the ground's top, if lower), taken as a mountain is; nothing above it.
+     */
+    public static void takeBox(ServerPlayer player, BlockPos a, BlockPos b) {
+        ServerLevel level = player.serverLevel();
+        Piece old = PIECES.get(player.getUUID());
+        if (old != null && old.stage != Stage.DONE) return;
+        int minX = Math.min(a.getX(), b.getX()), maxX = Math.max(a.getX(), b.getX());
+        int minZ = Math.min(a.getZ(), b.getZ()), maxZ = Math.max(a.getZ(), b.getZ());
+        int minY = Math.max(level.getMinBuildHeight() + 1, Math.min(a.getY(), b.getY())), maxY = Math.min(level.getMaxBuildHeight() - 1, Math.max(a.getY(), b.getY()));
+        Vec3 middle = new Vec3((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+        if (maxX - minX >= BOX_SPAN || maxZ - minZ >= BOX_SPAN || middle.distanceTo(player.position()) > BOX_REACH || minY > maxY) {
+            player.displayClientMessage(Component.translatable("rangi.uproot.box_too_big").withStyle(ChatFormatting.GRAY), true);
+            return;
+        }
+        it.unimi.dsi.fastutil.ints.IntArrayList columns = new it.unimi.dsi.fastutil.ints.IntArrayList();
+        for (int x = minX; x <= maxX; x++)
+            for (int z = minZ; z <= maxZ; z++) {
+                if (!level.hasChunk(x >> 4, z >> 4)) continue;
+                // (from the box's bottom up to its top, or as high as the ground there goes, if less)
+                int top = Math.min(maxY, level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z) - 1);
+                if (top < minY) continue;
+                columns.add(x);
+                columns.add(z);
+                columns.add(minY);
+                columns.add(top);
+            }
+        int ox = (minX + maxX) >> 1, oz = (minZ + maxZ) >> 1;
+        takeMountain(player, level, Mountain.of(ox, oz, columns.toIntArray()), new BlockPos(ox, maxY, oz), maxY);
+    }
+
+    private static void takeMountain(ServerPlayer player, ServerLevel level, Mountain m, BlockPos at, int ceiling) {
         if (m.empty()) {
             player.displayClientMessage(Component.translatable("rangi.uproot.nothing").withStyle(ChatFormatting.GRAY), true);
             return;
         }
         Piece piece = new Piece();
         piece.mountain = m;
+        piece.ceiling = ceiling;
         piece.born = level.getGameTime();
         piece.fate = Fate.HURL;
         piece.origin = m.origin();
@@ -357,7 +398,7 @@ public final class Uproot {
         p.carved = io.github.miguellopesdel.rangi.firmament.CraterCarver.startColumns(level, centre, reach, 30, (x, z) -> {
             int low = m.low(x, z);
             return low == Integer.MIN_VALUE ? Integer.MIN_VALUE : low - 1;
-        }, p.tally);
+        }, p.tally, p.ceiling);
         for (int n = 0; n < 128; n++) level.destroyBlockProgress(-1000 - n - (p.origin.hashCode() & 0xffff) * 128, p.origin, -1);
         // the ground gives all over it at once: earth and dust bursting up along it, and the shock of it
         if (p.chosen != null)

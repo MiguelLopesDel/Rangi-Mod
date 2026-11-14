@@ -234,7 +234,8 @@ public final class RangiClient {
             }
             boolean down = RangiKeys.USE_ABILITY.isDown();
             boolean pressed = (clicked || down) && !useWasDown;
-            if (pressed) {
+            // (tearing up a mountain: V starts marking it with two small hands, and V again takes what is marked)
+            if (pressed && !ClientMountainPick.press(mc)) {
                 RangiNetwork.CHANNEL.sendToServer(new AbilityPacket(AbilityPacket.Action.USE_ABILITY));
             }
             // let go (a tap shorter than a tick is a press and a release at once)

@@ -496,6 +496,16 @@ public final class ClientUproot {
     }
 
     /** R: how much is taken next (a block, a set, a structure). */
+    /** How much tearing up takes (a block, a set, a structure, a mountain). */
+    public static int scope() {
+        return scope;
+    }
+
+    /** Whether one's own arms are set to tear up a whole mountain (taken as a box marked with two small hands). */
+    public static boolean mountainChosen() {
+        return chosen() && scope == Uproot.Scope.MOUNTAIN.ordinal();
+    }
+
     public static void cycleScope() {
         scope = (scope + 1) % Uproot.Scope.values().length;
         RangiNetwork.CHANNEL.sendToServer(new SelectVariantPacket(RangiAbility.ARMS.ordinal(), 500 + scope));
@@ -864,6 +874,10 @@ public final class ClientUproot {
 
     /** What one's own arms would tear up, outlined while it is looked at. */
     private static void outline(PoseStack pose, Vec3 cam, Minecraft mc) {
+        if (mc.player != null && ClientMountainPick.active()) {
+            ClientMountainPick.outline(pose, cam, mc);
+            return;
+        }
         if (mc.player != null && ClientExcavate.chosen()) {
             ClientExcavate.outline(pose, cam, mc);
             return;

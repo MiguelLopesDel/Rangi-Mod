@@ -187,6 +187,9 @@ public final class LimboBlueprints {
                 boolean[] placed={false};
                 LimboProtection.internal(()->placed[0]=level.setBlock(at,wanted,2|16));
                 if(!placed[0]){if(!player.isCreative()&&units>0)player.getInventory().placeItemBackInInventory(new ItemStack(item,units));throw new IllegalArgumentException("Não foi possível alterar "+at.toShortString());}
+                // (in survival what stood there comes back to the builder as its item, as if taken down by hand:
+                // the blueprint pays for what it puts, and must not swallow what it replaces)
+                if(!player.isCreative()&&!before.isAir()){Item back=before.getBlock().asItem();int n=materialUnits(before);if(back!=Items.AIR&&n>0)player.getInventory().placeItemBackInInventory(new ItemStack(back,n));}
                 changed++;applyVisual(at,decor.get(from.asLong()));
             }
             return false;

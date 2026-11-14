@@ -105,8 +105,11 @@ public class LaunchedObjectEntity extends Entity implements IEntityAdditionalSpa
     /** Ticks spent out of the flow of time since it was taken (saved). */
     private int affected;
     private float radius = 0.5F;
-    /** Carrying a creature: whether its AI was already off (restored on release). */
-    private boolean passengerHadNoAi;
+    /**
+     * On a creature taken out of time: its AI was turned off by that (and is to be turned back on however it
+     * comes out: let go, its body gone, a teleport, or a reload that finds it no longer carried).
+     */
+    public static final String FROZE = "rangiOutOfTimeFroze";
     /** Set while we let the passenger off on purpose (otherwise dismounting is blocked). */
     private boolean releasing;
     /** Momentum and energy fixed at launch (the flight is frictionless: they never decay). */
@@ -148,14 +151,9 @@ public class LaunchedObjectEntity extends Entity implements IEntityAdditionalSpa
         entity.entityData.set(MASS, (float) Math.max(0.3, target.getBbWidth() * target.getBbWidth() * target.getBbHeight()));
         owner.level().addFreshEntity(entity);
         target.stopRiding();
-        if (target instanceof net.minecraft.world.entity.Mob mob) {
-            entity.passengerHadNoAi = mob.isNoAi();
-            mob.setNoAi(true);
-        }
+        if (target instanceof net.minecraft.world.entity.Mob mob) freeze(mob);
         if (!target.startRiding(entity, true)) {
-            if (target instanceof net.minecraft.world.entity.Mob mob && !entity.passengerHadNoAi) {
-                mob.setNoAi(false);
-            }
+            if (target instanceof net.minecraft.world.entity.Mob mob) thaw(mob);
             entity.discard();
             return null;
         }
@@ -190,6 +188,27 @@ public class LaunchedObjectEntity extends Entity implements IEntityAdditionalSpa
         return null;
     }
 
+    /** A creature's AI off while it is carried (unless it was off already: then it stays as it was). */
+    static void freeze(net.minecraft.world.entity.Mob mob) {
+        if (mob.isNoAi()) return;
+        mob.getPersistentData().putBoolean(FROZE, true);
+        mob.setNoAi(true);
+    }
+
+    /** Its AI back, if it was carrying that turned it off. */
+    public static void thaw(net.minecraft.world.entity.Mob mob) {
+        if (!mob.getPersistentData().getBoolean(FROZE)) return;
+        mob.getPersistentData().remove(FROZE);
+        mob.setNoAi(false);
+    }
+
+    /** However a creature leaves (let go, this body gone, taken off by anything else), it moves again. */
+    @Override
+    protected void removePassenger(Entity passenger) {
+        super.removePassenger(passenger);
+        if (!level().isClientSide && passenger instanceof net.minecraft.world.entity.Mob mob) thaw(mob);
+    }
+
     public LivingEntity carried() {
         return getFirstPassenger() instanceof LivingEntity living ? living : null;
     }
@@ -222,9 +241,6 @@ public class LaunchedObjectEntity extends Entity implements IEntityAdditionalSpa
         releasing = true;
         living.stopRiding();
         releasing = false;
-        if (living instanceof net.minecraft.world.entity.Mob mob && !passengerHadNoAi) {
-            mob.setNoAi(false);
-        }
         living.setDeltaMovement(motion);
         living.hurtMarked = true;
         if (living instanceof ServerPlayer rider) {
@@ -626,10 +642,7 @@ public class LaunchedObjectEntity extends Entity implements IEntityAdditionalSpa
         }
         dropPassenger(Vec3.ZERO);
         other.stopRiding();
-        if (other instanceof net.minecraft.world.entity.Mob mob) {
-            passengerHadNoAi = mob.isNoAi();
-            mob.setNoAi(true);
-        }
+        if (other instanceof net.minecraft.world.entity.Mob mob) freeze(mob);
         moveTo(other.getX(), other.getY(), other.getZ());
         if (!other.startRiding(this, true)) {
             discard();

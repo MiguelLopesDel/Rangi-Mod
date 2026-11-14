@@ -402,6 +402,10 @@ public final class Legion {
      * doing, and one that rose only for this sinks away.
      */
     public static void guard(ServerPlayer player, int ticks) {
+        if (player.getUUID().equals(ticking)) {
+            DEFERRED_GUARDS.merge(player.getUUID(), ticks, Math::max);
+            return;
+        }
         long now = player.level().getGameTime();
         Host host = HOSTS.get(player.getUUID());
         if (host == null) {
@@ -672,9 +676,28 @@ public final class Legion {
 
     // ------------------------------------------------------------------ the life of it
 
+    /**
+     * The owner whose legion is going through its tick now, and guards asked for meanwhile. A deadly blow can
+     * reach its owner from inside that tick (a foe struck back with thorns): the legion closing then would empty
+     * what the tick is still going through, so it closes as soon as the tick is done instead.
+     */
+    private static UUID ticking;
+    private static final Map<UUID, Integer> DEFERRED_GUARDS = new HashMap<>();
+
     @SubscribeEvent
     public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
+        ticking = player.getUUID();
+        try {
+            tickHost(player);
+        } finally {
+            ticking = null;
+        }
+        Integer deferred = DEFERRED_GUARDS.remove(player.getUUID());
+        if (deferred != null && player.isAlive()) guard(player, deferred);
+    }
+
+    private static void tickHost(ServerPlayer player) {
         boolean selected = RangiPowers.selected(player) == RangiAbility.ARMS && RangiPowers.mode(player, RangiAbility.ARMS) == ManifestArms.LEGION;
         if (!selected || !player.isAlive() || player.isSpectator() || !RangiPowers.can(player, RangiAbility.ARMS)) PREPARED_ORDERS.remove(player.getUUID());
         Host host = HOSTS.get(player.getUUID());

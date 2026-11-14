@@ -125,7 +125,17 @@ public final class VoiceService {
                 progress = new Progress(false, p.stage(), p.done(), p.total(), cancelledDownload ? "" : e.getMessage() == null ? e.toString() : e.getMessage());
                 if (!cancelledDownload) io.github.miguellopesdel.rangi.Rangi.LOGGER.warn("Voice model preparation failed", e);
                 if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            } finally { download = null; changing.set(false); }
+            } finally {
+                // (a download given up on by an error here, the log not writable say, is not left running unseen:
+                // with it forgotten, neither cancelling nor closing the game could stop it)
+                Process left = download;
+                if (left != null && left.isAlive()) {
+                    left.descendants().forEach(ProcessHandle::destroy);
+                    left.destroy();
+                }
+                download = null;
+                changing.set(false);
+            }
         });
     }
     public static void cancelDownload() {

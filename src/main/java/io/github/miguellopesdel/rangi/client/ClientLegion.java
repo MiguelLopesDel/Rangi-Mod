@@ -281,7 +281,8 @@ public final class ClientLegion {
         for (State state : HOSTS.values()) {
             LegionPacket a = state.prev, b = state.last;
             for (int i = 0; i < b.captives().length; i++) {
-                if (b.captives()[i] != entity.getId() || i * S + 5 >= a.arms().length) continue;
+                // (both packets must hold that arm: the newer one may carry fewer arms than captives)
+                if (b.captives()[i] != entity.getId() || i * S + 5 >= a.arms().length || i * S + 5 >= b.arms().length) continue;
                 float t = net.minecraft.util.Mth.clamp((frameTime - state.at) / (float) STEP_MS, 0, 1);
                 Vec3 tip = at(a.anchor(), a.arms(), i * S + 3).lerp(at(b.anchor(), b.arms(), i * S + 3), t);
                 Vec3 root = at(a.anchor(), a.arms(), i * S).lerp(at(b.anchor(), b.arms(), i * S), t);

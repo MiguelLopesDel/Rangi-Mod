@@ -69,7 +69,7 @@ public final class Shrines {
                         continue;
                     }
                     ChunkPos chunk = spread.getPotentialStructureChunk(seed, (cellX + i) * spacing, (cellZ + j) * spacing);
-                    if (taken.has(chunk)) {
+                    if (taken.has(chunk) || !standsThere(level, set, chunk)) {
                         continue;
                     }
                     BlockPos pos = new BlockPos(chunk.getMiddleBlockX(), 0, chunk.getMiddleBlockZ());
@@ -86,6 +86,23 @@ public final class Shrines {
             }
         }
         return Optional.ofNullable(best);
+    }
+
+    /**
+     * Whether the shrine of a cell is really there: the placement picks a chunk in every cell, but the shrine is
+     * only built if the land at its middle is one it may stand in (a biome another mod adds and leaves out of
+     * the overworld's own list, say). Asked of the generator, without making the chunk.
+     */
+    private static boolean standsThere(ServerLevel level, net.minecraft.world.level.levelgen.structure.StructureSet set, ChunkPos chunk) {
+        var generator = level.getChunkSource().getGenerator();
+        var random = level.getChunkSource().randomState();
+        int x = chunk.getMiddleBlockX(), z = chunk.getMiddleBlockZ();
+        int y = generator.getFirstOccupiedHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, level, random);
+        var biome = generator.getBiomeSource().getNoiseBiome(net.minecraft.core.QuartPos.fromBlock(x), net.minecraft.core.QuartPos.fromBlock(y),
+                net.minecraft.core.QuartPos.fromBlock(z), random.sampler());
+        for (var entry : set.structures())
+            if (entry.structure().value().biomes().contains(biome)) return true;
+        return false;
     }
 
     /** The heart was taken: whoever reaches it receives Launch and Heart. */

@@ -204,7 +204,7 @@ public final class RangiCommand {
             if (rangi) RangiPowers.set(online, false);
             else RangiPowers.revoke(online, io.github.miguellopesdel.rangi.ability.RangiAbility.ARMS);
             io.github.miguellopesdel.rangi.heart.Hearts.sendState(online);
-        }
+        } else h.releaseAway(was, rangi);
         if (rangi) h.setRangi(null);
         else h.setArms(null);
         source.sendSuccess(() -> Component.translatable(rangi ? "rangi.command.released_rangi" : "rangi.command.released_arms"), true);

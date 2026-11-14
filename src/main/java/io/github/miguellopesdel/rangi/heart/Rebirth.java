@@ -111,12 +111,20 @@ public final class Rebirth {
         // No spawn point while respawning, so a respawn anchor's charge is never spent on this.
         player.setRespawnPosition(Level.OVERWORLD, null, 0.0F, false, false);
 
-        ServerPlayer fresh = server.getPlayerList().respawn(player, false);
+        // Made anew keeping everything (as out of the End): every mod copies what it keeps on the player too
+        // (accessory and pack slots), which on a death's copy it would drop with the body, and no body is
+        // dropped here, so it would be lost.
+        ServerPlayer fresh = server.getPlayerList().respawn(player, true);
         // The connection must now speak for the new body (vanilla's own respawn does this right
         // after the call); otherwise every packet keeps driving the old one, already removed.
         fresh.connection.player = fresh;
 
         fresh.getInventory().replaceWith(player.getInventory());
+        // (a new body: whole, and fed, as a respawn's)
+        fresh.getFoodData().setFoodLevel(20);
+        fresh.getFoodData().setSaturation(5.0F);
+        fresh.getFoodData().setExhaustion(0.0F);
+        fresh.setHealth(fresh.getMaxHealth());
         fresh.experienceProgress = progress;
         fresh.totalExperience = total;
         fresh.setExperienceLevels(level);

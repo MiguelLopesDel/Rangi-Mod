@@ -441,13 +441,22 @@ public final class Launch {
         boolean success = true;
         io.github.miguellopesdel.rangi.limbo.LimboProtection.push(player);
         try {
+            // taken out all together, telling nothing round about until the whole of it is gone: one at a time, a
+            // support going first would pop what hangs on it (a torch, a plant, a door's other half), and the grab
+            // fail on the spot it emptied
+            var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+            int quiet = net.minecraft.world.level.block.Block.UPDATE_CLIENTS | net.minecraft.world.level.block.Block.UPDATE_KNOWN_SHAPE;
             for (BlockPos pos : blocks) {
-                boolean changed = fluid ? level.setBlock(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3) : level.removeBlock(pos, false);
-                if (!changed) { success = false; break; }
+                if (!level.setBlock(pos, air, quiet)) { success = false; break; }
                 removed.add(pos);
             }
             if (!success) {
-                for (BlockPos pos : removed) level.setBlock(pos, originals.get(pos), 3);
+                for (BlockPos pos : removed) level.setBlock(pos, originals.get(pos), quiet);
+            }
+            // then the world about it hears of it (what hung on it from outside falls as it would)
+            for (BlockPos pos : removed) {
+                (success ? air : originals.get(pos)).updateNeighbourShapes(level, pos, net.minecraft.world.level.block.Block.UPDATE_ALL);
+                level.blockUpdated(pos, (success ? air : originals.get(pos)).getBlock());
             }
         } finally { io.github.miguellopesdel.rangi.limbo.LimboProtection.pop(); }
         if (!success) { body.discard(); return; }

@@ -42,8 +42,14 @@ public final class HeartLocator {
     private static final int RADIUS = 2;
     private static final TicketType<ChunkPos> TICKET =
             TicketType.create("rangi_heart", Comparator.comparingLong(ChunkPos::toLong), 100);
-    /** Dimensions whose saved entities are being (or were) searched for bonds with no position. */
-    private static final Set<ResourceKey<Level>> scanned = new HashSet<>();
+    /**
+     * When each dimension's saved entities were last searched for bonds with no position (server ticks), and
+     * which are being searched now. A bond can lose its position after a search (its bearer not where it was
+     * kept): searched again, but not more than once in this long, the files being read whole.
+     */
+    private static final Map<ResourceKey<Level>, Integer> scanned = new HashMap<>();
+    private static final Set<ResourceKey<Level>> scanning = new HashSet<>();
+    private static final int RESCAN_TICKS = 20 * 60 * 5;
     private static MinecraftServer scannedServer;
     /** Summon calls per bearer since it was last found; reset by {@link #remember}. */
     private static final Map<UUID, Integer> attempts = new HashMap<>();
@@ -84,10 +90,13 @@ public final class HeartLocator {
         if (scannedServer != server) {
             scannedServer = server;
             scanned.clear();
+            scanning.clear();
         }
-        if (!scanned.add(dimension)) {
+        Integer last = scanned.get(dimension);
+        if (scanning.contains(dimension) || last != null && server.getTickCount() - last < RESCAN_TICKS) {
             return;
         }
+        scanned.put(dimension, server.getTickCount());
         HeartRegistry registry = HeartRegistry.get(server);
         Set<UUID> wanted = new HashSet<>();
         for (HeartBond bond : registry.all()) {
@@ -98,11 +107,16 @@ public final class HeartLocator {
         if (wanted.isEmpty()) {
             return;
         }
+        scanning.add(dimension);
         Path folder = DimensionType.getStorageFolder(dimension, server.getWorldPath(LevelResource.ROOT)).resolve("entities");
-        CompletableFuture.supplyAsync(() -> scan(folder, wanted), Util.ioPool()).thenAccept(found -> server.execute(() -> {
+        // (a search that fails lets the next one through)
+        CompletableFuture.supplyAsync(() -> scan(folder, wanted), Util.ioPool())
+                .whenComplete((found, failed) -> { if (failed != null) server.execute(() -> scanning.remove(dimension)); })
+                .thenAccept(found -> server.execute(() -> {
             if (scannedServer != server) {
                 return;
             }
+            scanning.remove(dimension);
             for (HeartBond bond : HeartRegistry.get(server).all()) {
                 Long chunk = found.get(bond.bearer);
                 if (chunk != null && bond.chunk == HeartBond.UNKNOWN && bond.dimension.equals(dimension)) {

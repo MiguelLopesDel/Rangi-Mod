@@ -133,4 +133,12 @@ public final class LaunchEvents {
     public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
         AirCuts.reset();
     }
+
+    /** A creature loaded back in that was out of time but is carried no more (its body did not come back): it moves again. */
+    @SubscribeEvent
+    public static void thawOnJoin(net.minecraftforge.event.entity.EntityJoinLevelEvent event) {
+        if (!event.getLevel().isClientSide() && event.getEntity() instanceof net.minecraft.world.entity.Mob mob
+                && mob.getPersistentData().getBoolean(LaunchedObjectEntity.FROZE) && !(mob.getVehicle() instanceof LaunchedObjectEntity))
+            LaunchedObjectEntity.thaw(mob);
+    }
 }

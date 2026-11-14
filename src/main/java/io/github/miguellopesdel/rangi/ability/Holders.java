@@ -23,6 +23,14 @@ public final class Holders extends SavedData {
     private static final String NAME = "rangi_holders";
 
     private UUID rangi, arms;
+    /** Those set free of the place while away: theirs no more when they come back (kept with the world). */
+    private final java.util.Set<UUID> releasedRangi = new java.util.HashSet<>(), releasedArms = new java.util.HashSet<>();
+
+    /** The place taken from one who is away: it goes when they come back. */
+    public void releaseAway(UUID id, boolean wholePower) {
+        (wholePower ? releasedRangi : releasedArms).add(id);
+        setDirty();
+    }
 
     public static Holders get(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(Holders::load, Holders::new, NAME);
@@ -70,6 +78,21 @@ public final class Holders extends SavedData {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         Holders h = get(player.server);
         UUID id = player.getUUID();
+        // set free while away: what they held is gone
+        if (h.releasedRangi.remove(id)) {
+            h.setDirty();
+            if (RangiPowers.full(player) && !id.equals(h.rangi)) {
+                RangiPowers.set(player, false);
+                player.sendSystemMessage(Component.translatable("rangi.message.power_passed").withStyle(ChatFormatting.GRAY));
+            }
+        }
+        if (h.releasedArms.remove(id)) {
+            h.setDirty();
+            if (!RangiPowers.full(player) && RangiPowers.can(player, RangiAbility.ARMS) && !id.equals(h.arms)) {
+                RangiPowers.revoke(player, RangiAbility.ARMS);
+                player.sendSystemMessage(Component.translatable("rangi.message.arms_passed").withStyle(ChatFormatting.GRAY));
+            }
+        }
         if (RangiPowers.full(player)) {
             if (h.rangi == null) {
                 h.setRangi(id);
@@ -95,6 +118,8 @@ public final class Holders extends SavedData {
         Holders h = new Holders();
         if (tag.hasUUID("rangi")) h.rangi = tag.getUUID("rangi");
         if (tag.hasUUID("arms")) h.arms = tag.getUUID("arms");
+        for (var t : tag.getList("releasedRangi", net.minecraft.nbt.Tag.TAG_INT_ARRAY)) h.releasedRangi.add(net.minecraft.nbt.NbtUtils.loadUUID(t));
+        for (var t : tag.getList("releasedArms", net.minecraft.nbt.Tag.TAG_INT_ARRAY)) h.releasedArms.add(net.minecraft.nbt.NbtUtils.loadUUID(t));
         return h;
     }
 
@@ -102,6 +127,12 @@ public final class Holders extends SavedData {
     public CompoundTag save(CompoundTag tag) {
         if (rangi != null) tag.putUUID("rangi", rangi);
         if (arms != null) tag.putUUID("arms", arms);
+        var rr = new net.minecraft.nbt.ListTag();
+        releasedRangi.forEach(id -> rr.add(net.minecraft.nbt.NbtUtils.createUUID(id)));
+        tag.put("releasedRangi", rr);
+        var ra = new net.minecraft.nbt.ListTag();
+        releasedArms.forEach(id -> ra.add(net.minecraft.nbt.NbtUtils.createUUID(id)));
+        tag.put("releasedArms", ra);
         return tag;
     }
 }

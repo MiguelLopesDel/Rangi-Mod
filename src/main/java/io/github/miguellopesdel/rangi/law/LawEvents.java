@@ -260,7 +260,13 @@ public final class LawEvents {
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer p) {
-            GROUNDED.remove(p.getUUID()); // the domain itself stays: it is saved with the world
+            // the flight it had is given back before it is saved (the logout comes first): else it is saved without
+            // it, and flight from anywhere else never returns; back inside the domain, it is grounded again
+            Boolean could = GROUNDED.remove(p.getUUID()); // the domain itself stays: it is saved with the world
+            if (Boolean.TRUE.equals(could) && !p.getAbilities().mayfly) {
+                p.getAbilities().mayfly = true;
+                p.onUpdateAbilities();
+            }
         }
     }
 

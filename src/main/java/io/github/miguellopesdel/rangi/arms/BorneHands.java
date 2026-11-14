@@ -225,6 +225,9 @@ public class BorneHands extends Entity {
             setYRot(getYRot() + Mth.wrapDegrees(lerpYaw - getYRot()) / lerpSteps);
             lerpSteps--;
         }
+        // (on the server they are only where their rider's side says, checked by moving them there: they must pass
+        // through what the rider's side lets them through, or the two never agree and it complains every tick)
+        if (!level().isClientSide && getControllingPassenger() != null) noPhysics = true;
         if (!level().isClientSide && landing() && rider != null) plan(rider);
         if (rider != null) rider.fallDistance = 0;
     }

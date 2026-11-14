@@ -33,6 +33,11 @@ public final class ClientBuild {
     private ClientBuild() {
     }
 
+    /** The shape building takes next. */
+    public static int shape() {
+        return shape;
+    }
+
     /** Whether one's own arms are set to build. */
     public static boolean chosen() {
         return ClientAbilityState.selected() == RangiAbility.ARMS

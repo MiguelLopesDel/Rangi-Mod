@@ -37,6 +37,11 @@ public final class ClientExcavate {
     private ClientExcavate() {
     }
 
+    /** The shape digging takes next. */
+    public static int shape() {
+        return shape;
+    }
+
     /** Whether one's own arms are set to dig. */
     public static boolean chosen() {
         return ClientAbilityState.selected() == RangiAbility.ARMS

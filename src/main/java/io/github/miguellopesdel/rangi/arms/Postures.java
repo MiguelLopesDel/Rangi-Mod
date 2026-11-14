@@ -72,7 +72,7 @@ public final class Postures {
     }
 
     public static int key(int owner) {
-        return -owner - 50_000_000;
+        return HandKeys.of(owner, HandKeys.PLATFORM);
     }
 
     @SubscribeEvent

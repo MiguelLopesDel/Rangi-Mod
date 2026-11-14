@@ -192,20 +192,22 @@ public final class ClientLegion {
                 // a hand's or a ward's arm breaks nothing: it goes round the world instead of through it
                 // (but the prospecting hand, which goes into the ground after what it seeks)
                 // a parrying hand is as big as the blow it takes (told where a held thing would be)
-                boolean parrying = e.getKey() <= -2_000_000 && e.getKey() > -3_000_000
+                int kind = io.github.miguellopesdel.rangi.arms.HandKeys.kind(e.getKey());
+                boolean parrying = kind == io.github.miguellopesdel.rangi.arms.HandKeys.PARRY
                         // (and the hand that breaks a fall, under one's feet, as big as it is told)
-                        || e.getKey() <= -6_000_000 && e.getKey() > -7_000_000
+                        || kind == io.github.miguellopesdel.rangi.arms.HandKeys.LANDING
                         // (and the hands out of the ground, each as big as the feet it holds)
-                        || e.getKey() <= -30_000_000 && e.getKey() > -40_000_000
+                        || kind == io.github.miguellopesdel.rangi.arms.HandKeys.ROOTS
                         // (and the platform under one's feet; and the small hands marking a box to tear out)
-                        || e.getKey() <= -50_000_000 && e.getKey() > -60_000_000
-                        || e.getKey() <= -90_000_000 && e.getKey() > -100_000_000;
+                        || kind == io.github.miguellopesdel.rangi.arms.HandKeys.PLATFORM
+                        || kind == io.github.miguellopesdel.rangi.arms.HandKeys.MOUNTAIN_PICK;
                 // (and a hand come to play with what the single hand holds, as big as it is told)
                 boolean single = ClientArms.graspKey(e.getKey());
                 sized = parrying ? b.arms()[i * S + 7] / 0.3 : single && b.arms()[i * S + 7] > 0 ? b.arms()[i * S + 7] / 0.3 : Double.NaN;
                 try {
                     arm(frame, root, tip, grip, grow, clock, i, cam, captive, shell,
-                            e.getKey() < 0 && e.getKey() > -2_500_000 || e.getKey() <= -7_000_000 && e.getKey() > -30_000_000 ? solid() : null);
+                            kind == io.github.miguellopesdel.rangi.arms.HandKeys.WARD || kind == io.github.miguellopesdel.rangi.arms.HandKeys.PARRY
+                                    || single ? solid() : null);
                 } finally {
                     sized = Double.NaN;
                 }

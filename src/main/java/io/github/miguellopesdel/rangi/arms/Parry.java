@@ -101,7 +101,7 @@ public final class Parry {
     }
 
     public static int key(int owner) {
-        return -owner - 2_000_000;
+        return HandKeys.of(owner, HandKeys.PARRY);
     }
 
     /** Its owner's client told whether parrying is on (for the postures' wheel). */

@@ -75,7 +75,7 @@ public final class Harvest {
     }
 
     public static int key(int owner) {
-        return -owner - 70_000_000;
+        return HandKeys.of(owner, HandKeys.HARVEST);
     }
 
     /** V: everything ripe about where its owner looks (or, at it, stop). */

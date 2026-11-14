@@ -71,7 +71,7 @@ public final class Ward {
 
     /** The number clients know a warding hand by (apart from a legion's, by the owner's own, and the hand's). */
     public static int key(int owner) {
-        return -owner - 1_000_000;
+        return HandKeys.of(owner, HandKeys.WARD);
     }
 
     /** Whether the arms watch over a player now: theirs to use, and in hand. */

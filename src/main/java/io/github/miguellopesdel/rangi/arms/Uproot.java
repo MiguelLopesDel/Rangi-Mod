@@ -139,7 +139,7 @@ public final class Uproot {
     }
 
     public static int key(int owner) {
-        return -owner - 4_000_000;
+        return HandKeys.of(owner, HandKeys.UPROOT);
     }
 
     public static boolean holding(ServerPlayer player) {

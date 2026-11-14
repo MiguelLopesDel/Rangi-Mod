@@ -76,7 +76,7 @@ public final class Fetch {
     }
 
     public static int key(int owner) {
-        return -owner - 80_000_000;
+        return HandKeys.of(owner, HandKeys.FETCH);
     }
 
     /** V: the hand goes for what is looked at (or, out already, comes back). */

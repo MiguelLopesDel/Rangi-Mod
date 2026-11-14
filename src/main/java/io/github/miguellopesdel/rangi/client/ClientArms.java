@@ -82,22 +82,12 @@ public final class ClientArms {
     }
 
     static int ownerOf(int key) {
-        if (key >= 0) return key;
-        if (key > -1_000_000) return -key - 1;          // the hand
-        if (key > -2_000_000) return -key - 1_000_000;  // the ward
-        if (key > -3_000_000) return -key - 2_000_000;  // parrying
-        if (key > -4_000_000) return -key - 3_000_000;  // prospecting
-        if (key > -5_000_000) return -key - 4_000_000;  // tearing up the world
-        if (key > -6_000_000) return -key - 5_000_000;  // digging
-        if (key > -7_000_000) return -key - 6_000_000;  // the hand under one's feet as one falls
-        // (from here down, ten million numbers to each: roots, building, the platform, gestures, harvesting, fetching)
-        if (key <= -30_000_000) return -key % 10_000_000;
-        return (-key - 7_000_001) % 1_000_000;           // every hand after the first
+        return io.github.miguellopesdel.rangi.arms.HandKeys.owner(key);
     }
 
     /** Whether a key is one of the hands that take creatures (the first, or any after it). */
     static boolean graspKey(int key) {
-        return key < 0 && key > -1_000_000 || key <= -7_000_000 && key > -30_000_000;
+        return key < 0 && io.github.miguellopesdel.rangi.arms.HandKeys.grasping(key);
     }
 
     public static void accept(ArmsPacket packet) {

@@ -36,7 +36,7 @@ public final class Gestures {
     }
 
     public static int key(int owner) {
-        return -owner - 60_000_000;
+        return HandKeys.of(owner, HandKeys.GESTURES);
     }
 
     public static void play(ServerPlayer player, int kind) {

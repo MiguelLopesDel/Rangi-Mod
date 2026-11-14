@@ -36,7 +36,7 @@ public final class SoftLanding {
 
     /** What the clients tell a hand under its owner's feet by (see ClientArms.ownerOf). */
     public static int key(int owner) {
-        return -owner - 6_000_000;
+        return HandKeys.of(owner, HandKeys.LANDING);
     }
 
     private static boolean armed(ServerPlayer p) {

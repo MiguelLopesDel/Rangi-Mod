@@ -120,7 +120,7 @@ public final class Build {
     }
 
     public static int key(int owner) {
-        return -owner - 40_000_000;
+        return HandKeys.of(owner, HandKeys.BUILD);
     }
 
     public static Shape shape(ServerPlayer player) {

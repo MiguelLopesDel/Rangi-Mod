@@ -79,7 +79,7 @@ public final class Roots {
     }
 
     public static int key(int owner) {
-        return -owner - 30_000_000;
+        return HandKeys.of(owner, HandKeys.ROOTS);
     }
 
     /** Whether a creature is held by the feet by someone's hands now. */

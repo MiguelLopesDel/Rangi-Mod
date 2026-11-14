@@ -150,7 +150,7 @@ public final class Prospect {
 
     /** The number clients know the prospecting hand by (apart from a legion's, the hand's and a ward's). */
     public static int key(int owner) {
-        return -owner - 3_000_000;
+        return HandKeys.of(owner, HandKeys.PROSPECT);
     }
 
     public static boolean active(ServerPlayer player) {

@@ -223,7 +223,7 @@ public final class Grasp {
 
     /** The number clients know the (first) hand by: its owner's, made negative (a legion goes by the owner's own). */
     public static int key(int owner) {
-        return -owner - 1;
+        return HandKeys.of(owner, HandKeys.HAND);
     }
 
     /**
@@ -231,7 +231,7 @@ public final class Grasp {
      * below all the other kinds of hand, a million numbers apart each.
      */
     public static int key(int owner, int slot) {
-        return slot == 0 ? key(owner) : -owner - 1 - 7_000_000 - (slot - 1) * 1_000_000;
+        return HandKeys.grasp(owner, slot);
     }
 
     private static boolean live(Hand hand) {

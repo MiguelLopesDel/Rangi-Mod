@@ -69,7 +69,7 @@ public final class ClientMountainPick {
     }
 
     private static int key(Minecraft mc) {
-        return -mc.player.getId() - 90_000_000;
+        return io.github.miguellopesdel.rangi.arms.HandKeys.of(mc.player.getId(), io.github.miguellopesdel.rangi.arms.HandKeys.MOUNTAIN_PICK);
     }
 
     /** V pressed: marking starts (the arms set to tear up a mountain, nothing held), or what is marked is torn out. True if it was this. */

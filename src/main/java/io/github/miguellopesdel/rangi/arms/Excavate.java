@@ -86,7 +86,7 @@ public final class Excavate {
     }
 
     public static int key(int owner) {
-        return -owner - 5_000_000;
+        return HandKeys.of(owner, HandKeys.DIG);
     }
 
     public static Shape shape(ServerPlayer player) {

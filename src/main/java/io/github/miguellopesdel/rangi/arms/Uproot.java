@@ -495,7 +495,8 @@ public final class Uproot {
      */
     private static void smashMountain(ServerLevel level, ServerPlayer player, Piece p, Vec3 at, long now) {
         double v = p.velocity.length() * Ballistics.TICK, energy = 0.5 * p.mountain.mass * v * v;
-        int radius = (int) Mth.clamp(0.005 * Math.cbrt(energy), 128, 4096);
+        // as wide as a crater is for a striker so big arriving so fast (its volume: its weight at two tonnes a cubic metre)
+        int radius = (int) Mth.clamp(io.github.miguellopesdel.rangi.impact.ImpactPhysics.craterRadius(p.mountain.mass / 2000.0, v), 16, 4096);
         // the bowl laid from the level of the land about where it struck, not from where it struck (striking
         // a hillside, a crater from there would only shave what stands above it, and leave the rest standing)
         int struck = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(at.x), (int) Math.floor(at.z));
@@ -515,22 +516,9 @@ public final class Uproot {
         BlockPos centre = BlockPos.containing(at.x, level0, at.z);
         shock(level, new Vec3(at.x, struck, at.z), radius, p.states);
         io.github.miguellopesdel.rangi.firmament.CraterCarver.startImpact(level, centre, radius);
-        // the blast: all that lives within some way past the rim struck, the nearer the harder, and flung away
-        double reach = radius * 1.6, power = Math.cbrt(energy);
-        for (Entity e : level.getEntities(player, new AABB(at, at).inflate(reach, Math.min(reach, 512), reach), e -> e.isAlive() && e != player)) {
-            double d = e.position().distanceTo(at), near = 1 - Math.min(1, d / reach);
-            if (near <= 0) continue;
-            if (e instanceof LivingEntity living) {
-                living.invulnerableTime = 0;
-                living.hurt(level.damageSources().playerAttack(player), (float) (power / 10 * near));
-            }
-            Vec3 away = e.position().subtract(at).normalize().add(0, 0.8, 0);
-            e.setDeltaMovement(e.getDeltaMovement().add(away.scale(4 * near)));
-            e.hurtMarked = true;
-        }
-        level.playSound(null, centre, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 32.0F, 0.2F);
-        level.playSound(null, centre, SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 24.0F, 0.3F);
-        level.playSound(null, centre, SoundEvents.LIGHTNING_BOLT_THUNDER, SoundSource.PLAYERS, 24.0F, 0.4F);
+        // the blast: out at the speed of sound, striking, throwing and breaking what is frail as it goes; what is
+        // seen, felt and heard of it each client works out (the boom heard only when the air gets there)
+        io.github.miguellopesdel.rangi.impact.Impacts.begin(level, new Vec3(at.x, struck, at.z), energy, player);
         level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, at.x, at.y, at.z, 24, radius * 0.3, 8, radius * 0.3, 0);
         for (int i = 0; i < 60; i++) {
             BlockState s = p.states.get(level.random.nextInt(p.states.size()));

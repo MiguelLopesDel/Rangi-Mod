@@ -22,6 +22,7 @@ public final class Rangi {
 
     public Rangi(FMLJavaModLoadingContext context) {
         IEventBus modBus = context.getModEventBus();
+        io.github.miguellopesdel.rangi.impact.Impacts.init(); // (its world rule known before any world is)
         ModEntities.ENTITIES.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModFlora.BLOCKS.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModFlora.ITEMS.register(modBus);

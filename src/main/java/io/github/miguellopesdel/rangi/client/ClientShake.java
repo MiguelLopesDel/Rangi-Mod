@@ -21,6 +21,12 @@ public final class ClientShake {
     }
 
     /** A blow of this weight here: the nearer the eye, the more it shakes (nothing past fifty blocks). */
+    /** A shaking felt wherever one is (the ground itself, far from what caused it): so much of it, at once. */
+    public static void tremble(float power) {
+        listen();
+        trauma = Math.min(1, trauma + Math.max(0, power));
+    }
+
     public static void kick(Vec3 at, float power) {
         listen();
         var mc = Minecraft.getInstance();

@@ -253,6 +253,8 @@ public final class CraterCarver {
             if (!job.deferred.isEmpty()) JOBS.add(job);
         }
         saved.records.clear();
+        // (what was read is running now: written again as it goes, never left on disk to be dug a second time)
+        saved.setDirty();
     }
 
     @SubscribeEvent
@@ -750,6 +752,8 @@ public final class CraterCarver {
         /** Asks the server to load the chunks the wave is waiting on, a bounded number at a time. */
         void finish() {
             finished = true;
+            // (done: kept with the world no more, so a later load does not dig it all over again)
+            if (keepable()) saved(level).setDirty();
             for (Build build : builds.values()) build.job().cancel(false);
             builds.clear();
             Rangi.LOGGER.debug("Crater of radius {} finished in {} ticks", radius, level.getGameTime() - startTick);

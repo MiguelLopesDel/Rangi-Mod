@@ -199,6 +199,11 @@ public final class ManifestArms {
         Lift.stop(player);
         Prospect.dismiss(player);
         Uproot.dismiss(player);
+        Excavate.dismiss(player);
+        Build.dismiss(player);
+        Roots.dismiss(player);
+        Harvest.dismiss(player);
+        Fetch.dismiss(player);
         ArmsPacket old = ACTIVE.remove(player.getUUID());
         ArmDestruction.cancel(player.getUUID());
         if (old != null) RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),

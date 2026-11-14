@@ -244,10 +244,18 @@ public final class Build {
      */
     static int material(ServerPlayer player) {
         var inv = player.getInventory();
-        if (inv.getSelected().getItem() instanceof BlockItem) return inv.selected;
-        if (player.getOffhandItem().getItem() instanceof BlockItem) return 40;
-        for (int i = 0; i < inv.getContainerSize(); i++) if (inv.getItem(i).getItem() instanceof BlockItem) return i;
+        if (plain(inv.getSelected())) return inv.selected;
+        if (plain(player.getOffhandItem())) return 40;
+        for (int i = 0; i < inv.getContainerSize(); i++) if (plain(inv.getItem(i))) return i;
         return -1;
+    }
+
+    /**
+     * Whether a stack is a plain block to build with: a block item carrying nothing of its own (a filled shulker box,
+     * a named or marked block would be laid as a bare one and what it carried lost), and not a bucket of something.
+     */
+    static boolean plain(ItemStack stack) {
+        return stack.getItem() instanceof BlockItem && !(stack.getItem() instanceof net.minecraft.world.item.SolidBucketItem) && !stack.hasTag();
     }
 
     // ------------------------------------------------------------------ the building
@@ -366,10 +374,23 @@ public final class Build {
         w.laid++;
     }
 
+    /** A building given up before it is done: the blocks still in the hands go back to their owner. */
+    private static void returnCarried(ServerPlayer player, Work w) {
+        if (w == null) return;
+        for (Placer h : w.hands)
+            if (h.carried != null) {
+                giveBack(player, h.carried);
+                h.carried = null;
+            }
+    }
+
     private static void giveBack(ServerPlayer player, BlockState state) {
         if (player.getAbilities().instabuild) return;
         ItemStack stack = new ItemStack(state.getBlock().asItem());
-        if (!stack.isEmpty() && !player.getInventory().add(stack)) player.drop(stack, false);
+        if (stack.isEmpty()) return;
+        // (dead, their things are already on the ground: it goes there too)
+        if (!player.isAlive()) player.level().addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(player.level(), player.getX(), player.getY() + 0.5, player.getZ(), stack));
+        else if (!player.getInventory().add(stack)) player.drop(stack, false);
     }
 
     private static void sync(ServerPlayer player, Work w, long now) {
@@ -400,7 +421,9 @@ public final class Build {
     }
 
     private static void gone(ServerPlayer player) {
-        if (WORKS.remove(player.getUUID()) != null)
+        Work w = WORKS.remove(player.getUUID());
+        returnCarried(player, w);
+        if (w != null)
             RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), LegionPacket.gone(key(player.getId())));
     }
 
@@ -412,7 +435,7 @@ public final class Build {
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer p) {
-            WORKS.remove(p.getUUID());
+            returnCarried(p, WORKS.remove(p.getUUID()));
             SHAPES.remove(p.getUUID());
         }
     }
@@ -420,5 +443,10 @@ public final class Build {
     @SubscribeEvent
     public static void dimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer p) gone(p);
+    }
+
+    /** Sent away (crouch and V, or every hand of the arms let go): stopped where it is. */
+    public static void dismiss(ServerPlayer player) {
+        gone(player);
     }
 }

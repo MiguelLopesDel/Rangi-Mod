@@ -63,7 +63,8 @@ public final class Division {
     public static final Set<Integer> CLIENT = ConcurrentHashMap.newKeySet();
 
     /** An enemy's armour taken off it: the floating items and where they go back. */
-    private record Armor(UUID wearer, long until, List<UUID> items, List<EquipmentSlot> slots, boolean protection) {
+    private record Armor(UUID wearer, long until, List<UUID> items, List<EquipmentSlot> slots, boolean protection,
+                         net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> where) {
     }
 
     private static final UUID ARMOR_SEAL = UUID.fromString("f848dfb6-e7c2-4fd1-b927-478d6083abda");
@@ -279,7 +280,7 @@ public final class Division {
             protection |= sealProtection(target, net.minecraft.world.entity.ai.attributes.Attributes.ARMOR_TOUGHNESS, TOUGHNESS_SEAL);
         }
         if (!items.isEmpty() || protection) {
-            ARMORS.add(new Armor(target.getUUID(), level.getGameTime() + ticks, items, slots, protection));
+            ARMORS.add(new Armor(target.getUUID(), level.getGameTime() + ticks, items, slots, protection, level.dimension()));
         }
     }
 
@@ -291,10 +292,16 @@ public final class Division {
         return true;
     }
 
-    /** The armour flies back onto its wearer (or, if it is gone, simply falls as items). */
+    /**
+     * The armour flies back onto its wearer (or, if it is gone, simply falls as items). Its pieces are looked for in
+     * the world they were struck off in, the wearer wherever they are now (gone through a portal meanwhile, say).
+     */
     private static void reunite(ServerLevel level, Armor a) {
         ARMORS.remove(a);
+        ServerLevel home = level.getServer().getLevel(a.where());
+        if (home != null) level = home;
         Entity wearer = level.getEntity(a.wearer());
+        if (wearer == null) wearer = level.getServer().getPlayerList().getPlayer(a.wearer());
         if (a.protection() && wearer instanceof LivingEntity living) {
             var armor = living.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR);
             var toughness = living.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR_TOUGHNESS);
@@ -550,6 +557,8 @@ public final class Division {
             for (Armor armor : List.copyOf(ARMORS)) if (level.getEntity(armor.wearer()) != null) reunite(level, armor);
             for (Structure structure : List.copyOf(STRUCTURES)) if (structure.dimension.equals(level.dimension())) rebuild(level, structure);
         }
+        // (whatever armour no one is here to take back falls as items anyone can pick up, never left floating for good)
+        for (Armor armor : List.copyOf(ARMORS)) reunite(event.getServer().overworld(), armor);
         ARMORS.clear(); STRUCTURES.clear(); SELECTIONS.clear();
     }
 
@@ -562,7 +571,7 @@ public final class Division {
         if (target != null && BodyDivision.prolong(target, forever)) any = true;
         for (Armor a : List.copyOf(ARMORS)) {
             if (target != null && a.wearer().equals(target.getUUID())) {
-                ARMORS.set(ARMORS.indexOf(a), new Armor(a.wearer(), until, a.items(), a.slots(), a.protection()));
+                ARMORS.set(ARMORS.indexOf(a), new Armor(a.wearer(), until, a.items(), a.slots(), a.protection(), a.where()));
                 any = true;
             }
         }

@@ -116,6 +116,8 @@ public final class Prospect {
 
     /** One owner's prospecting arms, and the places they have taken (so no two go after the same). */
     private static final class Crew {
+        /** The world its hands work in (what they tore out goes back there, whatever world their owner is in by then). */
+        ServerLevel world;
         final Hand[] hands = new Hand[ARMS];
         final java.util.Set<Long> taken = new java.util.HashSet<>();
         /** Per kind: the places found last, nearest first, and when they were looked for (the next search not before). */
@@ -316,6 +318,7 @@ public final class Prospect {
 
     private static void start(ServerPlayer player) {
         Crew crew = new Crew(player);
+        crew.world = player.serverLevel();
         List<String> kinds = kinds(player);
         share(crew, kinds.size(), player.getPersistentData().getBoolean(PRIORITY));
         HANDS.put(player.getUUID(), crew);
@@ -343,7 +346,7 @@ public final class Prospect {
     private static void letGo(ServerPlayer player, Crew crew, Hand hand) {
         if (hand.target != null) crew.taken.remove(hand.target.asLong());
         if (hand.torn.isEmpty()) return;
-        ServerLevel level = player.serverLevel();
+        ServerLevel level = crew.world != null ? crew.world : player.serverLevel();
         for (int i = 0; i < hand.torn.size(); i++) {
             if (level.getBlockState(hand.tornAt.get(i)).isAir()) level.setBlock(hand.tornAt.get(i), hand.torn.get(i), 3);
         }

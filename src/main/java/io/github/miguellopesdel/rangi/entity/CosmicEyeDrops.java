@@ -51,4 +51,10 @@ public final class CosmicEyeDrops {
         }
         return source.getDirectEntity() instanceof CosmicEyeEntity eye && !eye.hasDelivered() ? eye : null;
     }
+
+    /** The game closing: open eyes hand over what they collected before the world is saved. */
+    @SubscribeEvent
+    public static void stopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        CosmicEyeEntity.handOverAll();
+    }
 }

@@ -136,10 +136,11 @@ public final class Weight {
         }
         for (var entry : Map.copyOf(BLOCKS).entrySet()) {
             FallingBlockEntity b = entry.getKey();
-            if (b.isRemoved() || b.level() != level) {
+            if (b.isRemoved()) {
                 BLOCKS.remove(b);
                 continue;
             }
+            if (b.level() != level) continue; // (another world's: dealt with when that world ticks)
             if (entry.getValue() < 1.0F) {
                 b.time = 1; // never times out into an item while it floats
                 b.setDeltaMovement(0, 0.06, 0);

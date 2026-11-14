@@ -216,4 +216,9 @@ public final class Roots {
     public static void dimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer p) gone(p);
     }
+
+    /** Sent away (crouch and V, or every hand of the arms let go): stopped where it is. */
+    public static void dismiss(ServerPlayer player) {
+        gone(player);
+    }
 }

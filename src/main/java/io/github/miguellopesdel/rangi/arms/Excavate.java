@@ -282,11 +282,12 @@ public final class Excavate {
                 if (MinecraftForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, player))) continue;
                 BlockEntity be = level.getBlockEntity(pos);
                 ItemStack tool = !own.isEmpty() && own.isCorrectToolForDrops(state) ? own : new ItemStack(Items.NETHERITE_PICKAXE);
-                for (ItemStack stack : Block.getDrops(state, level, pos, be, player, tool)) merge(merged, stack);
-                // what it held comes too (taken out first, so it is not spilt where it stood)
+                // what it held comes too, taken out first: so it is not spilt where it stood, and a box whose own drop
+                // carries what is in it (a shulker box) is not given twice over
                 if (be instanceof Container container) {
                     for (int i = 0; i < container.getContainerSize(); i++) merge(merged, container.removeItemNoUpdate(i));
                 }
+                for (ItemStack stack : Block.getDrops(state, level, pos, be, player, tool)) merge(merged, stack);
                 experience += state.getExpDrop(level, level.random, pos, 0, 0);
                 level.levelEvent(2001, pos, Block.getId(state)); // (broken as a block breaks: its burst and its sound)
                 level.removeBlock(pos, false);
@@ -358,5 +359,15 @@ public final class Excavate {
             DIGS.remove(p.getUUID());
             SHAPES.remove(p.getUUID());
         }
+    }
+
+    /** Sent away (crouch and V, or every hand of the arms let go): stopped where it is. */
+    public static void dismiss(ServerPlayer player) {
+        gone(player);
+    }
+
+    @SubscribeEvent
+    public static void changedWorld(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer p) gone(p);
     }
 }

@@ -73,6 +73,8 @@ public final class Uproot {
     private static final int GROW = 12, HOLD_MAX = 20 * 60 * 5;
 
     private static final class Piece {
+        /** The world it was taken from (put back there, whatever world its owner is in by then). */
+        ServerLevel world;
         final List<BlockState> states = new ArrayList<>();
         final List<BlockPos> local = new ArrayList<>();
         final Map<Integer, CompoundTag> tags = new HashMap<>();
@@ -289,6 +291,7 @@ public final class Uproot {
         layOut(piece, chosen, level);
         piece.stage = Stage.REACH;
         piece.timer = 14;
+        piece.world = level;
         PIECES.put(player.getUUID(), piece);
         // what it is, before it is torn out: the hands come to it there (it is drawn only once out)
         List<BlockState> states = new ArrayList<>(chosen.size());
@@ -382,6 +385,7 @@ public final class Uproot {
         piece.stage = Stage.REACH;
         // (time for the clients to copy what they will draw of it before it is torn out of their world)
         piece.timer = 40;
+        piece.world = level;
         PIECES.put(player.getUUID(), piece);
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
                 new io.github.miguellopesdel.rangi.network.UprootMountainPacket(player.getId(), at.immutable(), columns));
@@ -611,17 +615,20 @@ public final class Uproot {
         dropLoose(player);
         Piece p = PIECES.remove(player.getUUID());
         if (p == null) return;
-        // half crushed: the rest of it goes to what it drops (what broke already is not made whole again); a
-        // mountain not yet burst gives all it was, straight into its owner's inventory (they are going)
-        if (p.stage == Stage.SQUEEZE) {
-            if (p.mountain != null) {
-                if (p.tally != null) yieldMountain(player.serverLevel(), player, p.tally, player.position(), p.carved, true);
-                p.tally = null;
-            } else if (p.order != null) crumble(player.serverLevel(), player, p, p.order.length);
+        // (in the world it was taken from, not the one its owner may have gone on to)
+        ServerLevel from = p.world != null ? p.world : player.serverLevel();
+        // a mountain torn out and not yet thrown (held, being squeezed, drawn back) gives all it was, straight into its
+        // owner's inventory (they are going); half crushed, the rest of a piece goes to what it drops (what broke
+        // already is not made whole again)
+        if (p.mountain != null && p.tally != null && p.stage != Stage.FLY && p.stage != Stage.DONE) {
+            yieldMountain(from, player, p.tally, player.position(), p.carved, true);
+            p.tally = null;
+        } else if (p.stage == Stage.SQUEEZE) {
+            if (p.mountain == null && p.order != null) crumble(from, player, p, p.order.length);
         }
         // what is still held is not lost: it is put back where it came from
         else if (p.mountain == null && p.stage.ordinal() >= Stage.RISE.ordinal() && !p.states.isEmpty() && p.stage != Stage.FLY && p.stage != Stage.DONE) {
-            place(player.serverLevel(), player, p, p.origin, 0);
+            place(from, player, p, p.origin, 0);
         }
         RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), UprootPiecePacket.gone(key(player, p)));
         p.released = true;
@@ -1082,6 +1089,8 @@ public final class Uproot {
                 BlockState s = p.states.get(i).rotate(rotation);
                 if (p.tags.containsKey(i)) {
                     BlockEntity there = level.getBlockEntity(to);
+                    // (what the block set down on held is spilt where it stood, as when any block is broken: not lost)
+                    if (there instanceof net.minecraft.world.Container held) net.minecraft.world.Containers.dropContents(level, to, held);
                     if (there != null) Clearable.tryClear(there);
                     level.setBlock(to, s, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
                     withTags.add(i);

@@ -797,6 +797,15 @@ public class CosmicEyeEntity extends Entity {
         LOADED.add(this);
     }
 
+    /**
+     * The game closing with eyes still open: what each collected is handed over now, while the world is still there
+     * to save it (an eye itself is never saved, and would take it with it).
+     */
+    public static void handOverAll() {
+        for (CosmicEyeEntity eye : List.copyOf(LOADED))
+            if (!eye.level().isClientSide && !eye.isRemoved()) eye.deliverLoot(eye.caster());
+    }
+
     @Override
     public void onRemovedFromWorld() {
         super.onRemovedFromWorld();

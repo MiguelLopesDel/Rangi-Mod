@@ -389,7 +389,10 @@ public final class Parry {
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void attacked(LivingAttackEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || event.isCanceled()) return;
-        if (blocks(player, event.getSource(), event.getAmount())) event.setCanceled(true);
+        if (blocks(player, event.getSource(), event.getAmount())) {
+            event.setCanceled(true);
+            Warded.blocked(player);
+        }
     }
 
     /** Whether a hand takes this blow (one standing in its way, or one come out of the air for it); it does if so. */

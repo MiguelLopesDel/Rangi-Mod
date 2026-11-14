@@ -41,8 +41,9 @@ public final class LastBlow {
      * about them, or a parrying hand takes the blow it came with), and the write must not happen.
      */
     public static boolean keptOff(ServerPlayer player, float amount) {
-        if (Legion.shut(player)) return true;
         DamageSource source = now(player);
-        return source != null && Parry.blocks(player, source, amount);
+        boolean kept = Legion.shut(player) || source != null && Parry.blocks(player, source, amount);
+        if (kept) Warded.blocked(player);
+        return kept;
     }
 }

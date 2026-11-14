@@ -2169,6 +2169,7 @@ public final class Legion {
         if (!(event.getEntity() instanceof ServerPlayer owner) || !DOMES.containsKey(owner.getUUID())) return;
         if (fromWithin(event.getSource(), owner)) return;
         event.setCanceled(true);
+        Warded.blocked(owner);
         long now = owner.level().getGameTime();
         // who struck at it, and how often (the free arms go for whoever keeps at it)
         Host struckHost = HOSTS.get(owner.getUUID());

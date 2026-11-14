@@ -29,8 +29,9 @@ import net.minecraft.world.phys.Vec3;
  * on them.
  *
  * <p>Asked to land, they take over: they find safe ground near (where one can stand: not lava,
- * magma, fire, cactus or the like, with room above), carry their rider down to it, slowing as they
- * near it, set them down on it gently, and go.
+ * magma, fire, cactus or the like, with room above; looking farther if there is none, and failing all
+ * ground, the top of the water), carry their rider straight down to it through whatever is in the way,
+ * slowing as they near it, set them down on it gently, and go.
  */
 public class BorneHands extends Entity {
     // (hands, not wings: the one on them never flies)
@@ -47,13 +48,13 @@ public class BorneHands extends Entity {
     private double gathered = 1, climbing = 1;
     /** How fast they climb at the most, gathered (blocks a tick). */
     private static final double CLIMB = 2.4;
-    /** How far about they look for safe ground to land on. */
-    private static final int SEARCH = 14;
+    /** How far about they look for safe ground to land on (farther each time they find none); how long landing may take (ticks). */
+    private static final int SEARCH = 14, LIMIT = 200;
+    private static final int[] SEARCHES = {SEARCH, 32, 64};
 
     private static final EntityDataAccessor<Boolean> LANDING = SynchedEntityData.defineId(BorneHands.class, EntityDataSerializers.BOOLEAN);
-    /** Where they are landing, and the height they cross at to get over it (chosen by the server, flown by the rider's side). */
+    /** Where they are landing (chosen by the server, flown to by the rider's side). */
     private static final EntityDataAccessor<java.util.Optional<BlockPos>> SPOT = SynchedEntityData.defineId(BorneHands.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
-    private static final EntityDataAccessor<Float> CROSS = SynchedEntityData.defineId(BorneHands.class, EntityDataSerializers.FLOAT);
     /** Landing in a hurry (asked again, or held up by something): faster down, through whatever is in the way. */
     private static final EntityDataAccessor<Boolean> HURRY = SynchedEntityData.defineId(BorneHands.class, EntityDataSerializers.BOOLEAN);
 
@@ -84,7 +85,6 @@ public class BorneHands extends Entity {
         entityData.define(LANDING, false);
         entityData.define(HURRY, false);
         entityData.define(SPOT, java.util.Optional.empty());
-        entityData.define(CROSS, 0F);
     }
 
     @Override
@@ -212,12 +212,9 @@ public class BorneHands extends Entity {
                         () -> () -> io.github.miguellopesdel.rangi.client.ClientLift.steer(this));
                 steer(player);
             }
-            // landing, held up on the way down (leaves under them, with no gap near): they push through to the
-            // ground chosen, rather than stand on top of it forever
-            if (landing() && getDeltaMovement().y < -0.02 && Math.abs(getY() - lastY) < 0.01) held++;
-            else held = 0;
-            lastY = getY();
-            noPhysics = landing() && (held > 10 || entityData.get(HURRY));
+            // landing, they go straight to the ground chosen through whatever is in the way (leaves, branches, a
+            // roof): nothing holds them up, so nothing can keep them from setting their rider down
+            noPhysics = landing();
             move(MoverType.SELF, getDeltaMovement());
         } else if (lerpSteps > 0) {
             // as others see them: on their way to where they were last told
@@ -264,11 +261,16 @@ public class BorneHands extends Entity {
      * which flies them there; and once they are resting on it, the rider is let off onto it.
      */
     private void plan(Entity rider) {
-        if (spot == null || (tickCount % 20 == 0 && !safe(level(), spot))) {
-            spot = searched++ < 3 ? reachable(safeGround(level(), position().add(0, PALMS, 0), SEARCH, 12)) : null;
+        if (spot == null || (tickCount % 20 == 0 && !safe(level(), spot) && !water(level(), spot))) {
+            // the nearest safe ground, looking farther each time; failing it, room made right under them (what is in
+            // the way broken); failing that (water under them), the water's top to set down on
+            if (searched < SEARCHES.length) spot = safeGround(level(), position().add(0, PALMS, 0), SEARCHES[searched]);
+            else if (searched == SEARCHES.length) spot = makeRoom(level(), position(), rider);
+            else spot = waterBelow(level(), position());
+            searched++;
             if (spot == null) {
                 entityData.set(SPOT, java.util.Optional.empty());
-                if (searched >= 3) {
+                if (searched > SEARCHES.length + 1) {
                     // nowhere safe to set them down here: back to their rider's bidding
                     entityData.set(LANDING, false);
                     entityData.set(HURRY, false);
@@ -282,26 +284,23 @@ public class BorneHands extends Entity {
             // (a new spot: how near they come is counted afresh)
             nearest = Double.MAX_VALUE;
             nearer = tickCount;
-            entityData.set(CROSS, (float) crossing(spot));
         }
         double across = Math.hypot(spot.getX() + 0.5 - getX(), spot.getZ() + 0.5 - getZ());
         boolean resting = across < 0.35 && getY() - spot.getY() < 0.15;
-        // getting no nearer for a while (something in the way they cannot get past): set down there and then
+        // getting no nearer for a while: in a hurry
         double left = position().distanceTo(Vec3.atBottomCenterOf(spot));
         if (left < nearest - 0.2) {
             nearest = left;
             nearer = tickCount;
         }
-        // (getting no nearer: in a hurry, through whatever holds them up, still flown down to it)
-        if (tickCount - Math.max(nearer, landingSince) > 60) hurry();
-        // there (or, whatever kept them, long enough): set down
-        if (resting || tickCount - landingSince > 400) letDown(rider);
+        if (tickCount - Math.max(nearer, landingSince) > 40) hurry();
+        // there (or, whatever kept them, ten seconds on): set down on it
+        if (resting || tickCount - landingSince > LIMIT) letDown(rider);
     }
 
     /**
-     * Landing, on the rider's side: up first if anything stands between (to the height the server
-     * chose), across until right over the spot, then down onto it, easing into each and slowing as
-     * the ground comes (the hands flown as always, so they go through nothing and never jump).
+     * Landing, on the rider's side: straight to the spot the server chose, through whatever is in the way,
+     * quick while far and slowing as they come, gentle over the last of it.
      */
     private void autopilot() {
         var chosen = entityData.get(SPOT);
@@ -310,65 +309,76 @@ public class BorneHands extends Entity {
             return;
         }
         BlockPos s = chosen.get();
-        double sx = s.getX() + 0.5, sz = s.getZ() + 0.5, floor = s.getY(), cross = entityData.get(CROSS);
-        double dx = sx - getX(), dz = sz - getZ(), across = Math.hypot(dx, dz);
-        // (in a hurry: straight there, faster, through what is in the way)
-        boolean hurry = entityData.get(HURRY);
-        double pace = hurry ? 1.7 : 1;
-        Vec3 want;
-        if (!hurry && across > 0.3 && getY() < cross - 0.1) {
-            want = new Vec3(0, Mth.clamp((cross - getY()) * 0.3, 0.12, 0.8), 0);
-        } else if (across > 0.2) {
-            double v = Mth.clamp(across * 0.2, 0.1, 1.0) * pace;
-            want = new Vec3(dx / across * v, hurry ? -Mth.clamp((getY() - floor) * 0.05, 0, 0.3) : Mth.clamp((cross - getY()) * 0.15, -0.1, 0.1), dz / across * v);
-        } else {
-            // quick on the way down, and gentle at the last: slowing over the last couple of blocks, set down softly
-            double down = Math.max(0, getY() - floor);
-            double speed = down > 2 ? Mth.clamp(down * 0.2, 0.25, 1.0) * pace : Mth.lerp(down / 2, 0.05, 0.25);
-            // (there: no lower, even going through things)
-            want = new Vec3(dx * 0.3, down < 0.05 ? 0 : -Math.min(speed, down), dz * 0.3);
-        }
-        setDeltaMovement(getDeltaMovement().lerp(want, 0.22));
+        Vec3 to = new Vec3(s.getX() + 0.5, s.getY(), s.getZ() + 0.5).subtract(position());
+        double left = to.length();
+        // (in a hurry: faster)
+        double pace = entityData.get(HURRY) ? 1.7 : 1;
+        // quick while far, slowing as they come, and gentle over the last couple of blocks, set down softly
+        double speed = left > 2 ? Mth.clamp(left * 0.12, 0.3, 1.4) * pace : Mth.lerp(left / 2, 0.04, 0.3);
+        Vec3 want = left < 0.02 ? Vec3.ZERO : to.scale(Math.min(speed, left) / left);
+        setDeltaMovement(getDeltaMovement().lerp(want, 0.3));
     }
 
     private int landingSince;
-    /** How long, landing, they have been held up going down (by leaves, say), on the rider's side. */
-    private int held;
-    private double lastY;
+    /**
+     * The top of the water under a point, to set their rider down on if there is no ground about (the water's
+     * surface block, with air over it); null if there is none within reach down.
+     */
+    static BlockPos waterBelow(Level level, Vec3 from) {
+        BlockPos.MutableBlockPos pos = BlockPos.containing(from).mutable();
+        for (int i = 0; i < 128 && pos.getY() > level.getMinBuildHeight(); i++, pos.move(0, -1, 0)) {
+            if (!level.isLoaded(pos)) return null;
+            if (!level.getFluidState(pos).isEmpty()) return level.getFluidState(pos).is(net.minecraft.tags.FluidTags.WATER) ? pos.above().immutable() : null;
+            if (!level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) return null;
+        }
+        return null;
+    }
 
     /**
-     * Of safe places to set down, the nearest they can come straight down onto from the height they
-     * cross at (in a wood, a gap in the leaves, not a floor under them that they would stop on top of);
-     * the nearest of all if none.
+     * Room made to set their rider down right under them: the first firm ground below (what would hurt to stand on,
+     * as magma or a cactus, broken through to what is under it), and what fills the place for their feet and head
+     * broken, as their rider would break it. Nothing that cannot be broken, nor anything holding things, nor anything
+     * protected; and not through water (set down on its top instead). Null if no room can be made.
      */
-    private BlockPos reachable(java.util.List<BlockPos> places) {
-        for (BlockPos p : places) {
-            double cross = crossing(p);
-            Vec3 above = new Vec3(p.getX() + 0.5, Math.max(cross, p.getY()), p.getZ() + 0.5);
-            if (clear(above, new Vec3(p.getX() + 0.5, p.getY(), p.getZ() + 0.5))) return p;
+    static BlockPos makeRoom(Level level, Vec3 from, Entity rider) {
+        if (!(level instanceof net.minecraft.server.level.ServerLevel server) || !(rider instanceof ServerPlayer player)) return null;
+        BlockPos.MutableBlockPos pos = BlockPos.containing(from).mutable();
+        for (int i = 0; i < 160 && pos.getY() > level.getMinBuildHeight() + 1; i++, pos.move(0, -1, 0)) {
+            if (!level.isLoaded(pos)) return null;
+            if (!level.getFluidState(pos).isEmpty()) return null;
+            var st = level.getBlockState(pos);
+            if (st.getCollisionShape(level, pos).isEmpty()) continue;
+            // firm ground at pos: what would hurt to stand on is broken, and the search goes on below it
+            BlockPos feet = pos.above();
+            BlockPathTypes type = WalkNodeEvaluator.getBlockPathTypeStatic(level, feet.mutable());
+            boolean hurts = type == BlockPathTypes.DAMAGE_FIRE || type == BlockPathTypes.DAMAGE_OTHER || type == BlockPathTypes.DANGER_FIRE
+                    || type == BlockPathTypes.DANGER_OTHER || type == BlockPathTypes.LAVA;
+            if (hurts && breakable(server, player, pos)) {
+                server.destroyBlock(pos, true, player);
+                continue;
+            }
+            for (BlockPos room : new BlockPos[]{feet, feet.above()}) {
+                if (level.getBlockState(room).getCollisionShape(level, room).isEmpty() && level.getFluidState(room).isEmpty()) continue;
+                if (!breakable(server, player, room)) return null;
+                server.destroyBlock(room, true, player);
+            }
+            return safe(level, feet) ? feet.immutable() : null;
         }
-        return places.isEmpty() ? null : places.get(0);
+        return null;
     }
 
-    /** The height to cross at toward a spot: the lowest from here up at which nothing is in the way across (the hands and their rider both). */
-    private double crossing(BlockPos spot) {
-        Vec3 over = new Vec3(spot.getX() + 0.5, 0, spot.getZ() + 0.5);
-        for (int up = 0; up <= 32; up++) {
-            double y = Math.max(getY(), spot.getY() - PALMS) + up;
-            if (clear(new Vec3(getX(), y, getZ()), new Vec3(over.x, y, over.z))) return y;
-        }
-        return getY() + 32;
+    /** Whether the hands may break a block for their rider: something breakable, holding nothing, not protected. */
+    private static boolean breakable(net.minecraft.server.level.ServerLevel level, ServerPlayer player, BlockPos pos) {
+        var st = level.getBlockState(pos);
+        if (st.isAir()) return true;
+        if (st.getDestroySpeed(level, pos) < 0 || st.hasBlockEntity() || !level.getFluidState(pos).isEmpty()) return false;
+        if (!level.mayInteract(player, pos)) return false;
+        return io.github.miguellopesdel.rangi.limbo.LimboProtection.allowed(level, pos, player);
     }
 
-    /** Whether the hands (with their rider on them) pass through nothing from one place to another in a straight line. */
-    private boolean clear(Vec3 from, Vec3 to) {
-        double d = from.distanceTo(to);
-        int n = Math.max(1, (int) Math.ceil(d / 0.5));
-        for (int k = 0; k <= n; k++) {
-            Vec3 at = from.lerp(to, k / (double) n);
-            if (!level().noCollision(getType().getDimensions().makeBoundingBox(at).deflate(0.05))) return false;
-        }
-        return true;
+    /** Whether a place is the top of water (as set down on when there is no ground). */
+    static boolean water(Level level, BlockPos at) {
+        return level.isLoaded(at) && level.getFluidState(at.below()).is(net.minecraft.tags.FluidTags.WATER) && level.getBlockState(at).isAir();
     }
 
     /** Asked again while landing (or held up by something): on the way down faster, through what is in the way. */

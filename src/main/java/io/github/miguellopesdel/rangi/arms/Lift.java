@@ -100,4 +100,11 @@ public final class Lift {
         BorneHands hands = hands(player);
         if (hands != null && !hands.landing() && (player.isSpectator() || !RangiPowers.can(player, RangiAbility.ARMS))) hands.land();
     }
+
+    /** Borne by the hands (through whatever is in their way, landing), their rider never chokes in what they pass. */
+    @net.minecraftforge.eventbus.api.SubscribeEvent
+    public static void borne(net.minecraftforge.event.entity.living.LivingAttackEvent event) {
+        if (event.getEntity().getVehicle() instanceof BorneHands && event.getSource().is(net.minecraft.world.damagesource.DamageTypes.IN_WALL))
+            event.setCanceled(true);
+    }
 }

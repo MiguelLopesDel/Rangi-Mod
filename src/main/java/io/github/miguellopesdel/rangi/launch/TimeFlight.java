@@ -44,6 +44,13 @@ public final class TimeFlight {
     private static final Map<UUID, Vec3> lastPos = new HashMap<>();
     /** Players in transit -> whether they were invisible before it began. */
     private static final Map<UUID, Boolean> transit = new HashMap<>();
+    /** When each transit began, and where (the farthest it can end is what that much flight covers). */
+    private static final Map<UUID, Long> transitBorn = new HashMap<>();
+    private static final Map<UUID, Vec3> transitFrom = new HashMap<>();
+    /** The flight in transit, as the flying side runs it: the speed it starts at, grows by each tick and tops out at. */
+    private static final double TRANSIT_START = 8.0, TRANSIT_GROWTH = 1.05, TRANSIT_TOP = 2000.0;
+    /** Ticks allowed beyond those counted here (packets late or early by a little). */
+    private static final int TRANSIT_SLACK = 20;
 
     private TimeFlight() {
     }
@@ -113,22 +120,43 @@ public final class TimeFlight {
             return;
         }
         transit.put(player.getUUID(), player.isInvisible());
+        transitBorn.put(player.getUUID(), player.serverLevel().getGameTime());
+        transitFrom.put(player.getUUID(), player.position());
         player.setInvisible(true);
         Launch.release(player); // whatever it holds stays here: the body is about to be left behind
         player.serverLevel().playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BEACON_POWER_SELECT,
                 SoundSource.PLAYERS, 1.0F, 2.0F);
     }
 
+    /** How far a transit flight can go in so many ticks, pressing on all the way. */
+    static double transitReach(long ticks) {
+        double speed = TRANSIT_START, sum = 0;
+        for (long i = 0; i < ticks; i++) {
+            speed = Math.min(TRANSIT_TOP, speed * TRANSIT_GROWTH);
+            if (speed >= TRANSIT_TOP) return sum + TRANSIT_TOP * (ticks - i);
+            sum += speed;
+        }
+        return sum;
+    }
+
     /** Ends the transit; with a destination, the body is moved there (the only area that loads). */
     public static void endTransit(ServerPlayer player, Vec3 destination) {
         Boolean invisible = transit.remove(player.getUUID());
+        Long born = transitBorn.remove(player.getUUID());
+        Vec3 from = transitFrom.remove(player.getUUID());
         if (invisible == null) {
             return;
         }
         player.setInvisible(invisible);
         if (destination == null || !Double.isFinite(destination.x) || !Double.isFinite(destination.y)
-                || !Double.isFinite(destination.z)) {
+                || !Double.isFinite(destination.z) || !player.isAlive() || player.isSpectator()) {
             return;
+        }
+        // no farther than that long a flight could have gone (else a transit begun and ended at once is a jump anywhere)
+        if (born != null && from != null) {
+            double reach = transitReach(player.serverLevel().getGameTime() - born + TRANSIT_SLACK);
+            Vec3 way = destination.subtract(from);
+            if (way.length() > reach) destination = from.add(way.normalize().scale(reach));
         }
         ServerLevel level = player.serverLevel();
         var border = level.getWorldBorder();

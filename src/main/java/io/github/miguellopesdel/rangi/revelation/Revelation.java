@@ -150,6 +150,27 @@ public final class Revelation {
     }
 
     /** A request from the search screen. */
+    /**
+     * Ticks between two asks of one player: a search of the world (a structure, every block of a kind) is heavy,
+     * and a screen sending them as fast as it can would hold the server up.
+     */
+    private static final int ACT_GAP = 10, INFO_GAP = 2;
+    private static final java.util.Map<java.util.UUID, long[]> LAST_ASKED = new java.util.HashMap<>();
+
+    private static boolean tooSoon(ServerPlayer player, int gap) {
+        long now = player.server.getTickCount();
+        long[] last = LAST_ASKED.computeIfAbsent(player.getUUID(), k -> new long[]{Long.MIN_VALUE / 2, Long.MIN_VALUE / 2});
+        int slot = gap == INFO_GAP ? 1 : 0;
+        if (now - last[slot] < gap) return true;
+        last[slot] = now;
+        return false;
+    }
+
+    @net.minecraftforge.eventbus.api.SubscribeEvent
+    public static void loggedOut(net.minecraftforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) {
+        LAST_ASKED.remove(event.getEntity().getUUID());
+    }
+
     public static void handle(ServerPlayer player, Kind kind, ResourceLocation id, Action action) {
         // the same screen, choosing what the prospecting arms go after: theirs to answer, not the revelation's
         if (action == Action.PROSPECT) {
@@ -157,6 +178,7 @@ public final class Revelation {
             return;
         }
         if (!RangiPowers.can(player, RangiAbility.REVELATION) || !Seeker.valid(player.server, kind, id)) return;
+        if (tooSoon(player, action == Action.INFO ? INFO_GAP : ACT_GAP)) return;
         if (action == Action.INFO) {
             Seeker.sendInfo(player, kind, id);
             return;

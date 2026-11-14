@@ -233,7 +233,7 @@ public final class LimboExiles extends SavedData {
     /** Brings one exile out where you are aiming (waiting for it to wake if its ground was not loaded). */
     public static void bring(ServerPlayer player, UUID id) {
         Record r = mine(player, id);
-        if (r == null) return;
+        if (r == null || pending(r.entity)) return;
         PENDING.add(new Pending(player.getUUID(), r.entity, r.pos, LimboPowers.releasePointOf(player),
                 player.level().dimension().location().toString(), 0));
     }
@@ -243,9 +243,19 @@ public final class LimboExiles extends SavedData {
         List<Record> mine = of(player);
         Vec3 aim = LimboPowers.releasePointOf(player);
         for (Record r : mine) {
+            if (pending(r.entity)) continue;
             PENDING.add(new Pending(player.getUUID(), r.entity, r.pos, aim, player.level().dimension().location().toString(), 0));
         }
         return mine.size();
+    }
+
+    /**
+     * Whether an exile is on its way out already (asked twice, it would be looked for again once it had left, and
+     * its keeper told it was lost).
+     */
+    private static boolean pending(UUID entity) {
+        for (Pending p : PENDING) if (p.entity().equals(entity)) return true;
+        return false;
     }
 
     private static Record mine(ServerPlayer player, UUID id) {

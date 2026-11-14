@@ -36,6 +36,7 @@ public record TransitPacket(boolean begin, double x, double y, double z) {
             return;
         }
         if (begin) {
+            if (!player.isAlive() || player.isSpectator()) return;
             TimeFlight.beginTransit(player);
         } else {
             TimeFlight.endTransit(player, new Vec3(x, y, z));

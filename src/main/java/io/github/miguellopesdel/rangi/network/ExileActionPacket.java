@@ -32,6 +32,8 @@ public record ExileActionPacket(Action action, UUID id) {
     public void handle(Supplier<NetworkEvent.Context> ctx) {
         ServerPlayer player = ctx.get().getSender();
         if (player == null || !RangiPowers.can(player, RangiAbility.LIMBO)) return;
+        // (the list may be looked at from anywhere; going and bringing only by one alive and in play)
+        if (action != Action.REFRESH && (!player.isAlive() || player.isSpectator())) return;
         switch (action) {
             case REFRESH -> LimboExiles.sendList(player);
             case VISIT -> LimboExiles.visit(player, id);

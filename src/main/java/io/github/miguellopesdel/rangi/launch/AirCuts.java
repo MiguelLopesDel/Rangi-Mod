@@ -77,6 +77,11 @@ public final class AirCuts {
 
     /** Who is holding V to pull in more, since which game tick. */
     private static final Map<UUID, Long> GATHERING = new HashMap<>();
+    /**
+     * The most air that builds up in the mode (five minutes of it) and that V can pull in (a minute): past that it
+     * is as full as it gets (left on for hours, a blade would grow hundreds of blocks wide and its sweep stall the server).
+     */
+    public static final int MAX_CHARGE = 20 * 60 * 5, MAX_HOLD = 20 * 60;
     /** Ticks each player's frozen air has been building up in the mode (see {@link #charges()}). */
     private static Map<UUID, Integer> charges;
     private static final List<Cut> CUTS = new ArrayList<>();
@@ -221,7 +226,7 @@ public final class AirCuts {
     public static void release(ServerPlayer player) {
         Long since = GATHERING.remove(player.getUUID());
         if (since != null && inMode(player)) {
-            int hold = (int) (player.level().getGameTime() - since);
+            int hold = (int) Math.min(MAX_HOLD, player.level().getGameTime() - since);
             fire(player, charge(player), hold);
             charges().put(player.getUUID(), 0);
         }
@@ -234,9 +239,9 @@ public final class AirCuts {
             GATHERING.remove(player.getUUID());
             return;
         }
-        int c = charges().merge(player.getUUID(), 1, Integer::sum);
+        int c = charges().merge(player.getUUID(), 1, (a, b) -> Math.min(MAX_CHARGE, a + b));
         Long since = GATHERING.get(player.getUUID());
-        int h = since == null ? 0 : (int) (player.level().getGameTime() - since);
+        int h = since == null ? 0 : (int) Math.min(MAX_HOLD, player.level().getGameTime() - since);
         ServerLevel level = player.serverLevel();
         Vec3 hand = hand(player);
         if (since != null || c % 6 == 0) {

@@ -217,7 +217,7 @@ public final class Petrify {
     // ------------------------------------------------------------------ the ray
 
     public static void setFiring(ServerPlayer player, boolean on) {
-        boolean can = on && RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.PETRIFY) && RangiPowers.selected(player) == RangiAbility.PETRIFY
+        boolean can = on && player.isAlive() && !player.isSpectator() && RangiPowers.can(player, io.github.miguellopesdel.rangi.ability.RangiAbility.PETRIFY) && RangiPowers.selected(player) == RangiAbility.PETRIFY
                 && !armBlocked(player, true);
         PetrifyMode before = FIRING.get(player.getUUID());
         PetrifyMode chosen = RangiPowers.petrifyMode(player);

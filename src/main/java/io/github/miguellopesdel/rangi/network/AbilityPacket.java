@@ -50,6 +50,8 @@ public record AbilityPacket(Action action) {
                 }
             }
             case SECONDARY -> {
+                // (as with the use: nothing done from the dead or from a spectator)
+                if (!player.isAlive() || player.isSpectator()) return;
                 switch (RangiPowers.selected(player)) {
                     case LAUNCH -> Launch.release(player);
                     case DIVISION -> io.github.miguellopesdel.rangi.authority.Division.secondary(player);

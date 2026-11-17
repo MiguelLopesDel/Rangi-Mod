@@ -122,9 +122,9 @@ public final class Ballistics {
     /** What a player aims at (as far as 256 blocks; where nothing is, that far along the aim). */
     public static Vec3 aimedPoint(ServerPlayer player) {
         Vec3 eye = player.getEyePosition(), look = player.getLookAngle();
-        var hit = player.serverLevel().clip(new net.minecraft.world.level.ClipContext(eye, eye.add(look.scale(256)),
+        var hit = io.github.miguellopesdel.rangi.ability.Targeting.clip(player.serverLevel(), new net.minecraft.world.level.ClipContext(eye, eye.add(look.scale(256)),
                 net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, player));
-        return hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS ? eye.add(look.scale(256)) : hit.getLocation();
+        return hit.getLocation();
     }
 
     /** What it costs to break a block in the way (J): nothing for air or what any step goes through; for a liquid, a little; for what is spared, more than anything has. */

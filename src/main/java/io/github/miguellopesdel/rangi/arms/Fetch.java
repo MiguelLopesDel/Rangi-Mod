@@ -92,8 +92,8 @@ public final class Fetch {
         }
         ServerLevel level = player.serverLevel();
         Vec3 eye = player.getEyePosition(), look = player.getLookAngle(), end = eye.add(look.scale(REACH));
-        BlockHitResult block = level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-        Vec3 stop = block.getType() == HitResult.Type.MISS ? end : block.getLocation();
+        BlockHitResult block = io.github.miguellopesdel.rangi.ability.Targeting.clip(level, new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        Vec3 stop = block.getLocation();
         AABB box = player.getBoundingBox().expandTowards(stop.subtract(eye)).inflate(1.5);
         EntityHitResult hit = ProjectileUtil.getEntityHitResult(level, player, eye, stop, box,
                 e -> e instanceof ItemEntity || e instanceof ExperienceOrb || e instanceof LivingEntity l && Grasp.seizable(player, l));

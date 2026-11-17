@@ -91,7 +91,7 @@ public final class Harvest {
         }
         ServerLevel level = player.serverLevel();
         Vec3 eye = player.getEyePosition();
-        HitResult hit = level.clip(new ClipContext(eye, eye.add(player.getLookAngle().scale(REACH)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        HitResult hit = io.github.miguellopesdel.rangi.ability.Targeting.clip(level, new ClipContext(eye, eye.add(player.getLookAngle().scale(REACH)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
         BlockPos at = hit.getType() == HitResult.Type.MISS ? player.blockPosition() : BlockPos.containing(hit.getLocation());
         List<BlockPos> ripe = new ArrayList<>();
         int r = (int) RADIUS;

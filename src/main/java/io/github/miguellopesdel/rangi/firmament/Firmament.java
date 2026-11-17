@@ -144,7 +144,7 @@ public final class Firmament {
         Vec3 point = Targeting.point(player, REACH);
         ServerLevel level = player.serverLevel();
         BlockPos at = BlockPos.containing(point);
-        if (level.getBlockState(at.below()).isAir() && level.hasChunkAt(at)) {
+        if (level.hasChunkAt(at) && level.getBlockState(at.below()).isAir()) {
             int ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING, at.getX(), at.getZ());
             if (ground < point.y) point = new Vec3(point.x, ground, point.z);
         }

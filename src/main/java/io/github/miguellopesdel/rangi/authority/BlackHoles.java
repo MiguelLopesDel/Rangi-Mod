@@ -296,9 +296,11 @@ public final class BlackHoles {
             return;
         }
         Vec3 next = h.pos.add(h.velocity);
-        var hit = level.clip(new net.minecraft.world.level.ClipContext(h.pos, next, net.minecraft.world.level.ClipContext.Block.COLLIDER,
+        var hit = io.github.miguellopesdel.rangi.ability.Targeting.clip(level, new net.minecraft.world.level.ClipContext(h.pos, next, net.minecraft.world.level.ClipContext.Block.COLLIDER,
                 net.minecraft.world.level.ClipContext.Fluid.NONE, (Entity) null));
-        if (hit.getType() != net.minecraft.world.phys.HitResult.Type.MISS || !level.isLoaded(net.minecraft.core.BlockPos.containing(next))) {
+        if (hit.getType() != net.minecraft.world.phys.HitResult.Type.MISS
+                || hit.getLocation().distanceToSqr(next) > 1e-8
+                || !level.isLoaded(net.minecraft.core.BlockPos.containing(next))) {
             h.pos = hit.getLocation().subtract(h.velocity.normalize().scale(HORIZON * h.size + 0.3));
             h.velocity = Vec3.ZERO;
             broadcast(level, h, true); // where it stopped

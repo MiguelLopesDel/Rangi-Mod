@@ -38,13 +38,57 @@ public final class Targeting {
         return pick(player, range, true).getLocation();
     }
 
+    private static net.minecraft.world.level.chunk.ChunkAccess loadedChunk(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
+        if (level instanceof net.minecraft.server.level.ServerLevel server) {
+            return server.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+        }
+        return level.getChunkSource().getChunk(pos.getX() >> 4, pos.getZ() >> 4,
+                net.minecraft.world.level.chunk.ChunkStatus.FULL, false);
+    }
+
+    /** Clips against loaded terrain only; shape lookups cannot request new chunks. */
+    public static BlockHitResult clip(net.minecraft.world.level.Level level, ClipContext context) {
+        net.minecraft.world.level.BlockGetter loaded = new net.minecraft.world.level.BlockGetter() {
+            @Override public net.minecraft.world.level.block.state.BlockState getBlockState(net.minecraft.core.BlockPos pos) {
+                var chunk = loadedChunk(level, pos);
+                return chunk == null ? net.minecraft.world.level.block.Blocks.AIR.defaultBlockState() : chunk.getBlockState(pos);
+            }
+            @Override public net.minecraft.world.level.material.FluidState getFluidState(net.minecraft.core.BlockPos pos) {
+                return getBlockState(pos).getFluidState();
+            }
+            @Override public net.minecraft.world.level.block.entity.BlockEntity getBlockEntity(net.minecraft.core.BlockPos pos) {
+                var chunk = loadedChunk(level, pos);
+                return chunk == null ? null : chunk.getBlockEntity(pos);
+            }
+            @Override public int getHeight() { return level.getHeight(); }
+            @Override public int getMinBuildHeight() { return level.getMinBuildHeight(); }
+        };
+        return net.minecraft.world.level.BlockGetter.traverseBlocks(context.getFrom(), context.getTo(), context,
+                (ray, pos) -> {
+                    if (loadedChunk(level, pos) == null) {
+                        Vec3 boundary = new AABB(pos).clip(ray.getFrom(), ray.getTo()).orElse(ray.getFrom());
+                        return BlockHitResult.miss(boundary, net.minecraft.core.Direction.getNearest(
+                                ray.getFrom().x - ray.getTo().x, ray.getFrom().y - ray.getTo().y,
+                                ray.getFrom().z - ray.getTo().z), pos.immutable());
+                    }
+                    var state = loaded.getBlockState(pos);
+                    var block = loaded.clipWithInteractionOverride(ray.getFrom(), ray.getTo(), pos,
+                            ray.getBlockShape(state, loaded, pos), state);
+                    var fluid = ray.getFluidShape(loaded.getFluidState(pos), loaded, pos)
+                            .clip(ray.getFrom(), ray.getTo(), pos);
+                    double blockDistance = block == null ? Double.MAX_VALUE : ray.getFrom().distanceToSqr(block.getLocation());
+                    double fluidDistance = fluid == null ? Double.MAX_VALUE : ray.getFrom().distanceToSqr(fluid.getLocation());
+                    return blockDistance <= fluidDistance ? block : fluid;
+                }, ray -> BlockHitResult.miss(ray.getTo(), net.minecraft.core.Direction.getNearest(
+                        ray.getFrom().x - ray.getTo().x, ray.getFrom().y - ray.getTo().y,
+                        ray.getFrom().z - ray.getTo().z), net.minecraft.core.BlockPos.containing(ray.getTo())));
+    }
+
     public static HitResult pick(Player player, double range, boolean entities) {
         Vec3 from = player.getEyePosition();
         Vec3 to = from.add(player.getLookAngle().scale(range));
-        BlockHitResult block = player.level().clip(new ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-        if (block.getType() != HitResult.Type.MISS) {
-            to = block.getLocation();
-        }
+        BlockHitResult block = clip(player.level(), new ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        to = block.getLocation();
         if (entities) {
             EntityHitResult hit = ProjectileUtil.getEntityHitResult(player.level(), player, from, to, new AABB(from, to).inflate(1.0),
                     e -> e.isAlive() && !e.isSpectator() && e != player && (e instanceof LivingEntity || e instanceof PartEntity<?>));

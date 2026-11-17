@@ -1526,9 +1526,9 @@ public final class Grasp {
     private static Vec3 aimed(ServerPlayer player, Entity held, double side) {
         ServerLevel level = player.serverLevel();
         Vec3 eye = player.getEyePosition(), look = player.getLookAngle();
-        var hit = level.clip(new net.minecraft.world.level.ClipContext(eye, eye.add(look.scale(128)),
+        var hit = io.github.miguellopesdel.rangi.ability.Targeting.clip(level, new net.minecraft.world.level.ClipContext(eye, eye.add(look.scale(128)),
                 net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, player));
-        Vec3 at = hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS ? eye.add(look.scale(32))
+        Vec3 at = hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS ? eye.add(look.scale(Math.min(32, eye.distanceTo(hit.getLocation()))))
                 : hit.getLocation().add(Vec3.atLowerCornerOf(hit.getDirection().getNormal()).scale(0.5));
         // (one of many: so far to one side, along across the way its owner looks)
         if (side != 0) at = at.add(flatLook(player).cross(new Vec3(0, 1, 0)).scale(side));

@@ -86,7 +86,7 @@ public final class LimboManagement {
         send(player,"",0,false);
     }
     public static BlockPos pointed(ServerPlayer player) {
-        var eye=player.getEyePosition();var hit=player.level().clip(new ClipContext(eye,eye.add(player.getLookAngle().scale(128)),ClipContext.Block.OUTLINE,ClipContext.Fluid.ANY,player));
+        var eye=player.getEyePosition();var hit=io.github.miguellopesdel.rangi.ability.Targeting.clip(player.level(), new ClipContext(eye,eye.add(player.getLookAngle().scale(128)),ClipContext.Block.OUTLINE,ClipContext.Fluid.ANY,player));
         return hit.getType()==HitResult.Type.MISS?player.blockPosition():hit.getBlockPos();
     }
     public static void teleport(ServerPlayer player,double x,double y,double z) {

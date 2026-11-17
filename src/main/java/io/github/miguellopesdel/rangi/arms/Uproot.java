@@ -257,7 +257,7 @@ public final class Uproot {
         if (piece != null) PIECES.remove(player.getUUID());
         ServerLevel level = player.serverLevel();
         Vec3 eye = player.getEyePosition();
-        var hit = level.clip(new ClipContext(eye, eye.add(player.getLookAngle().scale(128)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        var hit = io.github.miguellopesdel.rangi.ability.Targeting.clip(level, new ClipContext(eye, eye.add(player.getLookAngle().scale(128)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
         if (hit.getType() != HitResult.Type.BLOCK) {
             player.displayClientMessage(Component.translatable("rangi.uproot.nothing").withStyle(ChatFormatting.GRAY), true);
             return;
@@ -465,9 +465,10 @@ public final class Uproot {
         Vec3 eye = player.getEyePosition(), look = player.getLookAngle(), end = eye.add(look.scale(256));
         Vec3 from = eye;
         for (int i = 0; i < 16; i++) {
-            var hit = level.clip(new net.minecraft.world.level.ClipContext(from, end,
+            var hit = io.github.miguellopesdel.rangi.ability.Targeting.clip(level, new net.minecraft.world.level.ClipContext(from, end,
                     net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, player));
-            if (hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS) return end;
+            // (a miss stops at the end of the aim, or where the loaded world ends)
+            if (hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS) return hit.getLocation();
             Vec3 at = hit.getLocation();
             boolean own = at.x >= m.minX - 1 && at.x <= m.maxX + 2 && at.z >= m.minZ - 1 && at.z <= m.maxZ + 2 && at.y >= m.base;
             if (!own) return at;
@@ -732,8 +733,8 @@ public final class Uproot {
         ServerLevel level = player.serverLevel();
         Vec3 eye = player.getEyePosition(), look = player.getLookAngle();
         double far = 24 + p.radius * 2;
-        var hit = level.clip(new ClipContext(eye, eye.add(look.scale(160)), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        Vec3 at = hit.getType() == HitResult.Type.MISS ? eye.add(look.scale(far))
+        var hit = io.github.miguellopesdel.rangi.ability.Targeting.clip(level, new ClipContext(eye, eye.add(look.scale(160)), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        Vec3 at = hit.getType() == HitResult.Type.MISS ? eye.add(look.scale(Math.min(far, eye.distanceTo(hit.getLocation()))))
                 : hit.getLocation().add(Vec3.atLowerCornerOf(((net.minecraft.world.phys.BlockHitResult) hit).getDirection().getNormal()).scale(0.5));
         double y = at.y;
         for (int i = 0; i < 96 && y > level.getMinBuildHeight(); i++) {

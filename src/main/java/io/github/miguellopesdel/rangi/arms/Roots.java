@@ -103,7 +103,7 @@ public final class Roots {
             return;
         }
         Vec3 eye = player.getEyePosition();
-        HitResult hit = level.clip(new ClipContext(eye, eye.add(player.getLookAngle().scale(REACH)), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        HitResult hit = io.github.miguellopesdel.rangi.ability.Targeting.clip(level, new ClipContext(eye, eye.add(player.getLookAngle().scale(REACH)), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
         Vec3 at = hit.getType() == HitResult.Type.MISS ? player.position() : hit.getLocation();
         List<LivingEntity> found = level.getEntitiesOfClass(LivingEntity.class, new AABB(at, at).inflate(RADIUS, RADIUS * 0.6, RADIUS),
                 e -> Legion.isPrey(player, e) && e.position().distanceTo(at) <= RADIUS);

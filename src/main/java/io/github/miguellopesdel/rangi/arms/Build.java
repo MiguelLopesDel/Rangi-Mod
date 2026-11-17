@@ -151,7 +151,7 @@ public final class Build {
         }
         ServerLevel level = player.serverLevel();
         Vec3 eye = player.getEyePosition();
-        HitResult hit = level.clip(new ClipContext(eye, eye.add(player.getLookAngle().scale(REACH)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        HitResult hit = io.github.miguellopesdel.rangi.ability.Targeting.clip(level, new ClipContext(eye, eye.add(player.getLookAngle().scale(REACH)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
         Shape shape = shape(player);
         if (shape != Shape.DOME && shape != Shape.BRIDGE && shape != Shape.STAIR
                 && (!(hit instanceof BlockHitResult) || hit.getType() != HitResult.Type.BLOCK)) {

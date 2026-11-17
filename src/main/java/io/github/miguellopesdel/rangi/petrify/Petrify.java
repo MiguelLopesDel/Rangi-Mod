@@ -292,10 +292,8 @@ public final class Petrify {
         Vec3 from = player.getEyePosition();
         Vec3 look = player.getLookAngle();
         Vec3 to = from.add(look.scale(RANGE));
-        HitResult block = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        if (block.getType() != HitResult.Type.MISS) {
-            to = block.getLocation();
-        }
+        HitResult block = io.github.miguellopesdel.rangi.ability.Targeting.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        to = block.getLocation();
         EntityHitResult hit = ProjectileUtil.getEntityHitResult(level, player, from, to,
                 new AABB(from, to).inflate(1.0), e -> e.isAlive() && !e.isSpectator() && e != player
                         && (e instanceof LivingEntity || e instanceof PartEntity<?>));

@@ -41,7 +41,8 @@ public final class BlastPuff extends TextureSheetParticle {
         this.gravity = 0;
         this.friction = 0.94F;
         this.roll = this.oRoll = (float) (Math.random() * Math.PI * 2);
-        var atlas = Minecraft.getInstance().getModelManager().getAtlas(TextureAtlas.LOCATION_PARTICLES);
+        // ParticleEngine registers its atlas with TextureManager, outside the model atlases.
+        var atlas = (TextureAtlas) Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_PARTICLES);
         setSprite(atlas.getSprite(new ResourceLocation("minecraft", "big_smoke_" + level.random.nextInt(12))));
         colour();
     }

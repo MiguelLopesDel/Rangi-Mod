@@ -294,7 +294,7 @@ public class CosmicEyeEntity extends Entity {
                 } else {
                     // seen through, it goes where its caster moves it, and looks where they look
                     Vec3 from = anchor();
-                    gazeTarget = level().clip(new ClipContext(from, from.add(caster.getLookAngle().scale(AIM_DISTANCE + EYE_DISTANCE)),
+                    gazeTarget = io.github.miguellopesdel.rangi.ability.Targeting.clip(level(), new ClipContext(from, from.add(caster.getLookAngle().scale(AIM_DISTANCE + EYE_DISTANCE)),
                             ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, caster)).getLocation();
                 }
                 entityData.set(MODE, mode.ordinal());
@@ -682,7 +682,7 @@ public class CosmicEyeEntity extends Entity {
     private static Vec3 aimPoint(ServerPlayer caster) {
         Vec3 from = caster.getEyePosition();
         Vec3 to = from.add(caster.getLookAngle().scale(AIM_DISTANCE));
-        return caster.level().clip(new ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, caster))
+        return io.github.miguellopesdel.rangi.ability.Targeting.clip(caster.level(), new ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, caster))
                 .getLocation();
     }
 

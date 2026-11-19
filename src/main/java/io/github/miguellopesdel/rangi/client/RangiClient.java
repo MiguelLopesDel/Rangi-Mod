@@ -29,6 +29,9 @@ public final class RangiClient {
             event.registerEntityRenderer(ModEntities.COSMIC_EYE.get(), CosmicEyeRenderer::new);
             event.registerEntityRenderer(ModEntities.LAUNCHED_OBJECT.get(), LaunchedObjectRenderer::new);
             event.registerEntityRenderer(ModEntities.END_BEAST.get(), EndBeastRenderer::new);
+            event.registerEntityRenderer(ModEntities.PEARL_MANTA.get(), WorldHeartCreatureRenderer::new);
+            event.registerEntityRenderer(ModEntities.AURELIA_LUCIS.get(), WorldHeartCreatureRenderer::new);
+            event.registerEntityRenderer(ModEntities.ARMS_MISTRESS.get(), ArmsMistressRenderer::new);
             // the carrying hands are drawn with the other arms of shadow, not as a model
             event.registerEntityRenderer(ModEntities.BORNE_HANDS.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
             event.registerBlockEntityRenderer(io.github.miguellopesdel.rangi.registry.ModShrine.BLACK_HEART_ENTITY.get(), BlackHeartRenderer::new);
@@ -74,6 +77,7 @@ public final class RangiClient {
 
         @SubscribeEvent
         public static void registerSkies(net.minecraftforge.client.event.RegisterDimensionSpecialEffectsEvent event) {
+            event.register(Rangi.id("world_heart"), new WorldHeartSkyEffects());
             event.register(Rangi.id("limbo"), new LimboSkyEffects());
             event.register(Rangi.id("hyperspace"), new HyperspaceSkyEffects());
             event.register(Rangi.id("beyond_world"), new BeyondWorldSkyEffects());
@@ -87,6 +91,8 @@ public final class RangiClient {
 
         @SubscribeEvent
         public static void registerOverlays(RegisterGuiOverlaysEvent event) {
+            event.registerBelowAll("rangi_world_heart_glitch",
+                    (gui, graphics, partialTick, width, height) -> WorldHeartSkyEffects.renderGlitch(graphics, width, height, partialTick));
             event.registerAboveAll("rangi_hud", (gui, graphics, partialTick, width, height) -> {
                 AbilityHud.render(graphics, width, height);
             });
@@ -343,6 +349,7 @@ public final class RangiClient {
             }
             if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
                 ClientArms.render(event.getPoseStack(), event.getCamera(), event.getPartialTick());
+                ClientMistress.render(event.getPoseStack(), event.getCamera(), event.getPartialTick());
                 ClientUproot.render(event.getPoseStack(), event.getCamera(), event.getPartialTick());
                 ClientLegion.render(event.getPoseStack(), event.getCamera(), event.getPartialTick());
                 ClientLift.render(event.getPoseStack(), event.getCamera(), event.getPartialTick());

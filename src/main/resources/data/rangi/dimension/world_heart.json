@@ -1,0 +1,7 @@
+{
+  "type": "rangi:world_heart",
+  "generator": {
+    "type": "rangi:world_heart",
+    "biome": "minecraft:the_void"
+  }
+}

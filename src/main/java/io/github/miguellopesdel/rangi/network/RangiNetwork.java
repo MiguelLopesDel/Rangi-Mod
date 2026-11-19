@@ -268,6 +268,10 @@ public final class RangiNetwork {
                 .encoder(UprootLoosePacket::encode).decoder(UprootLoosePacket::decode).consumerMainThread(guard(UprootLoosePacket::handle)).add();
         CHANNEL.messageBuilder(LegionClusterPacket.class, 50, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(LegionClusterPacket::encode).decoder(LegionClusterPacket::decode).consumerMainThread(guard(LegionClusterPacket::handle)).add();
+        CHANNEL.messageBuilder(MistressStrikePacket.class, 68, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(MistressStrikePacket::encode).decoder(MistressStrikePacket::decode).consumerMainThread(guard(MistressStrikePacket::handle)).add();
+        CHANNEL.messageBuilder(EclipseStrikePacket.class, 67, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(EclipseStrikePacket::encode).decoder(EclipseStrikePacket::decode).consumerMainThread(guard(EclipseStrikePacket::handle)).add();
         CHANNEL.messageBuilder(PathPacket.class, 24)
                 .encoder(PathPacket::encode)
                 .decoder(PathPacket::decode)

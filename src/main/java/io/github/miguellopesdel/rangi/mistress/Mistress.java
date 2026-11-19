@@ -1,0 +1,215 @@
+package io.github.miguellopesdel.rangi.mistress;
+
+import io.github.miguellopesdel.rangi.Rangi;
+import io.github.miguellopesdel.rangi.ability.Holders;
+import io.github.miguellopesdel.rangi.ability.RangiAbility;
+import io.github.miguellopesdel.rangi.ability.RangiPowers;
+import io.github.miguellopesdel.rangi.registry.ModEntities;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+import java.util.UUID;
+
+/**
+ * The one who truly owns the arms: there is exactly one of her in a world, kept here. Only the arms' own bearer calls
+ * her; the Rangi, only while nobody bears the arms on their own and the world's rule allows it. No command and no
+ * egg brings her: whatever puts her in the world without passing through here is turned away, and if her body is
+ * ever gone while she is called, she is simply there again beside her owner.
+ */
+@Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
+public final class Mistress extends SavedData {
+    private static final String NAME = "rangi_mistress";
+    public static final GameRules.Key<GameRules.BooleanValue> SERVES_RANGI =
+            GameRules.register("rangiMistressServesRangi", GameRules.Category.MISC, GameRules.BooleanValue.create(true));
+    /** How far from her owner she may be before she simply steps back beside them. */
+    private static final double LEASH = 48;
+
+    private UUID body;
+    private UUID owner;
+    private boolean called;
+    private MistressMode mode = MistressMode.DEFENSIVE;
+    /** True only while this class itself takes her body out of the world. */
+    private static boolean departing;
+
+    public static Mistress get(MinecraftServer server) {
+        return server.overworld().getDataStorage().computeIfAbsent(Mistress::load, Mistress::new, NAME);
+    }
+
+    private static Mistress load(CompoundTag tag) {
+        Mistress m = new Mistress();
+        if (tag.hasUUID("Body")) m.body = tag.getUUID("Body");
+        if (tag.hasUUID("Owner")) m.owner = tag.getUUID("Owner");
+        m.called = tag.getBoolean("Called");
+        m.mode = MistressMode.byId(tag.getInt("Mode"));
+        return m;
+    }
+
+    @Override
+    public CompoundTag save(CompoundTag tag) {
+        if (body != null) tag.putUUID("Body", body);
+        if (owner != null) tag.putUUID("Owner", owner);
+        tag.putBoolean("Called", called);
+        tag.putInt("Mode", mode.ordinal());
+        return tag;
+    }
+
+    public UUID owner() {
+        return called ? owner : null;
+    }
+
+    public MistressMode mode() {
+        return mode;
+    }
+
+    /** Whether this player may call her now. */
+    public static boolean mayCall(ServerPlayer player) {
+        if (!RangiPowers.can(player, RangiAbility.ARMS)) return false;
+        UUID bearer = Holders.get(player.server).arms();
+        if (bearer != null) return bearer.equals(player.getUUID());
+        return RangiPowers.full(player) && player.server.getGameRules().getBoolean(SERVES_RANGI);
+    }
+
+    /** V on her technique: call her, or send her away. */
+    public static void toggle(ServerPlayer player) {
+        Mistress m = get(player.server);
+        if (!mayCall(player)) {
+            player.displayClientMessage(Component.translatable("rangi.mistress.refused"), true);
+            return;
+        }
+        if (m.called && player.getUUID().equals(m.owner)) {
+            m.called = false;
+            m.setDirty();
+            depart(player.server, m);
+            player.displayClientMessage(Component.translatable("rangi.mistress.dismissed"), true);
+            return;
+        }
+        m.owner = player.getUUID();
+        m.called = true;
+        m.setDirty();
+        depart(player.server, m);
+        appear(player, m);
+        player.displayClientMessage(Component.translatable("rangi.mistress.called", Component.translatable(m.mode.key())), true);
+    }
+
+    /** R on her technique: the next way of behaving. */
+    public static void cycleMode(ServerPlayer player) {
+        Mistress m = get(player.server);
+        if (!m.called || !player.getUUID().equals(m.owner)) {
+            player.displayClientMessage(Component.translatable("rangi.mistress.not_yours"), true);
+            return;
+        }
+        m.mode = m.mode.next();
+        m.setDirty();
+        ArmsMistress her = find(player.server, m.body);
+        if (her != null) her.bind(m.owner, m.mode);
+        player.displayClientMessage(Component.translatable("rangi.mistress.mode", Component.translatable(m.mode.key())), true);
+    }
+
+    /** Whether her body may leave the world for this reason: only when unloaded, changing dimension, or sent away from here. */
+    public static boolean mayLeave(Entity.RemovalReason reason) {
+        return departing || reason == Entity.RemovalReason.UNLOADED_TO_CHUNK
+                || reason == Entity.RemovalReason.UNLOADED_WITH_PLAYER || reason == Entity.RemovalReason.CHANGED_DIMENSION;
+    }
+
+    private static ArmsMistress find(MinecraftServer server, UUID id) {
+        if (id == null) return null;
+        for (ServerLevel level : server.getAllLevels()) {
+            if (level.getEntity(id) instanceof ArmsMistress her && !her.isRemoved()) return her;
+        }
+        return null;
+    }
+
+    private static void depart(MinecraftServer server, Mistress m) {
+        ArmsMistress her = find(server, m.body);
+        if (her == null) return;
+        ((ServerLevel) her.level()).sendParticles(ParticleTypes.SQUID_INK, her.getX(), her.getY() + 1.2, her.getZ(), 40, .4, .8, .4, .04);
+        departing = true;
+        try {
+            her.discard();
+        } finally {
+            departing = false;
+        }
+    }
+
+    private static void appear(ServerPlayer owner, Mistress m) {
+        ServerLevel level = owner.serverLevel();
+        ArmsMistress her = ModEntities.ARMS_MISTRESS.get().create(level);
+        if (her == null) return;
+        Vec3 behind = owner.position().subtract(Vec3.directionFromRotation(0, owner.getYRot()).scale(2));
+        her.moveTo(behind.x, owner.getY(), behind.z, owner.getYRot(), 0);
+        if (!level.noCollision(her)) her.moveTo(owner.getX(), owner.getY(), owner.getZ(), owner.getYRot(), 0);
+        m.body = her.getUUID();
+        m.setDirty();
+        her.bind(m.owner, m.mode);
+        level.addFreshEntity(her);
+        level.sendParticles(ParticleTypes.SQUID_INK, her.getX(), her.getY() + 1.2, her.getZ(), 60, .4, 1, .4, .05);
+        level.playSound(null, her.getX(), her.getY(), her.getZ(), SoundEvents.WARDEN_EMERGE, SoundSource.NEUTRAL, .7F, 1.6F);
+    }
+
+    @SubscribeEvent
+    public static void keep(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || event.getServer().getTickCount() % 10 != 0) return;
+        MinecraftServer server = event.getServer();
+        Mistress m = get(server);
+        if (!m.called) return;
+        ServerPlayer owner = server.getPlayerList().getPlayer(m.owner);
+        if (owner == null || !owner.isAlive()) return;
+        if (!mayCall(owner)) {
+            m.called = false;
+            m.setDirty();
+            depart(server, m);
+            owner.displayClientMessage(Component.translatable("rangi.mistress.left"), true);
+            return;
+        }
+        ArmsMistress her = find(server, m.body);
+        if (her != null && her.level() == owner.level() && her.distanceToSqr(owner) < LEASH * LEASH) return;
+        // gone (however it was done), or left behind: she is beside her owner again
+        depart(server, m);
+        appear(owner, m);
+    }
+
+    /** Whatever brings her into the world must be her own one body, called: a command, an egg or a copy is turned away. */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void admit(EntityJoinLevelEvent event) {
+        if (!(event.getEntity() instanceof ArmsMistress her) || event.getLevel().isClientSide) return;
+        MinecraftServer server = event.getLevel().getServer();
+        if (server == null) return;
+        Mistress m = get(server);
+        ArmsMistress other = find(server, her.getUUID());
+        if (!m.called || !her.getUUID().equals(m.body) || (other != null && other != her)) {
+            event.setCanceled(true);
+            return;
+        }
+        her.bind(m.owner, m.mode);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
+    public static void neverDies(LivingDeathEvent event) {
+        if (event.getEntity() instanceof ArmsMistress) event.setCanceled(true);
+    }
+
+    /** She leaves with her owner, and comes back with them. */
+    @SubscribeEvent
+    public static void ownerLeft(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        Mistress m = get(player.server);
+        if (m.called && player.getUUID().equals(m.owner)) depart(player.server, m);
+    }
+}

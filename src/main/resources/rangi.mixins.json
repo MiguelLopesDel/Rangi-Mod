@@ -6,6 +6,7 @@
   "refmap": "rangi.refmap.json",
   "mixins": [
     "EntityMixin",
+    "MistressRemovalMixin",
     "LevelMixin",
     "LivingEntityInvoker",
     "MobMixin",

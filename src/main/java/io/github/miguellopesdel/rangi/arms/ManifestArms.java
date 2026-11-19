@@ -24,12 +24,14 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class ManifestArms {
     /** The techniques; the fifth (number 4) is the hand (Grasp), that seizes one creature; the sixth (5), being borne up (Lift). */
-    public static final int MODES = 16;
+    public static final int MODES = 17;
     /**
      * The thirteenth to sixteenth: hands out of the ground holding creatures by the feet; a hand laying blocks;
      * a hand picking what is ripe; a hand fetching what is looked at, however far.
      */
     public static final int ROOTS = 12, BUILD = 13, HARVEST = 14, FETCH = 15;
+    /** The seventeenth: calling the one the arms truly belong to (V), and how she behaves (R). */
+    public static final int MISTRESS = 16;
     /** The ninth (8): parrying (Parry), turned on and off rather than swung. */
     public static final int PARRY = 8;
     /** The ninth and tenth: the arms keeping their owner's back; all of them beating one creature down. */
@@ -54,9 +56,13 @@ public final class ManifestArms {
         // hurry must not leave a piece or a creature held with no way to let it go); only what goes on beside them
         // (the legion, guarding, lifting) is used as itself
         int chosen = Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES);
-        boolean beside = chosen == LEGION || chosen == PARRY || chosen == REARGUARD || chosen == BEATDOWN || chosen == 5;
+        boolean beside = chosen == LEGION || chosen == PARRY || chosen == REARGUARD || chosen == BEATDOWN || chosen == 5 || chosen == MISTRESS;
         if (!beside && chosen != 7 && Grasp.busy(player)) { Grasp.use(player); return; }
         if (!beside && chosen != 4 && Uproot.busy(player)) { Uproot.use(player); return; }
+        if (chosen == MISTRESS) {
+            io.github.miguellopesdel.rangi.mistress.Mistress.toggle(player);
+            return;
+        }
         if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == LEGION) {
             if (!Legion.executeVoiceOrder(player)) Legion.toggle(player);
             return;
@@ -138,6 +144,10 @@ public final class ManifestArms {
     }
 
     public static void secondary(ServerPlayer player) {
+        if (Math.floorMod(RangiPowers.mode(player, RangiAbility.ARMS), MODES) == MISTRESS && !Uproot.holding(player)) {
+            io.github.miguellopesdel.rangi.mistress.Mistress.cycleMode(player);
+            return;
+        }
         // holding a piece of the world: R turns it a quarter round
         if (Uproot.holding(player)) {
             Uproot.turn(player);

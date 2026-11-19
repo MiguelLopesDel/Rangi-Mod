@@ -6,6 +6,7 @@ import io.github.miguellopesdel.rangi.network.RangiNetwork;
 import io.github.miguellopesdel.rangi.registry.ModEntities;
 import io.github.miguellopesdel.rangi.registry.ModParticles;
 import io.github.miguellopesdel.rangi.registry.ModSounds;
+import io.github.miguellopesdel.rangi.registry.ModWorldHeart;
 import io.github.miguellopesdel.rangi.registry.ModWorldgen;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.common.MinecraftForge;
@@ -29,6 +30,8 @@ public final class Rangi {
         ModSounds.SOUNDS.register(modBus);
         ModParticles.PARTICLES.register(modBus);
         ModWorldgen.CHUNK_GENERATORS.register(modBus);
+        ModWorldHeart.BLOCKS.register(modBus);
+        ModWorldHeart.ITEMS.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.BLOCKS.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.ITEMS.register(modBus);
         io.github.miguellopesdel.rangi.gift.ModGifts.ITEMS.register(modBus);
@@ -47,6 +50,9 @@ public final class Rangi {
     }
 
     private static void creativeTabs(net.minecraftforge.event.BuildCreativeModeTabContentsEvent event) {
+        if (event.getTabKey() == net.minecraft.world.item.CreativeModeTabs.COLORED_BLOCKS) {
+            event.accept(ModWorldHeart.SOLID_LIGHT_ITEM);
+        }
         if (event.getTabKey() == net.minecraft.world.item.CreativeModeTabs.INGREDIENTS) {
             event.accept(io.github.miguellopesdel.rangi.registry.ModShrine.BLACK_SOUL_FRAGMENT);
             event.accept(io.github.miguellopesdel.rangi.registry.ModFlora.PRIMORDIAL_FRUIT);

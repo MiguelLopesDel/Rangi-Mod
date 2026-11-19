@@ -3,6 +3,7 @@ package io.github.miguellopesdel.rangi.registry;
 import com.mojang.serialization.Codec;
 import io.github.miguellopesdel.rangi.Rangi;
 import io.github.miguellopesdel.rangi.limbo.LimboChunkGenerator;
+import io.github.miguellopesdel.rangi.worldheart.WorldHeartGenerator;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
@@ -14,6 +15,7 @@ public final class ModWorldgen {
             DeferredRegister.create(Registries.CHUNK_GENERATOR, Rangi.MOD_ID);
 
     static {
+        CHUNK_GENERATORS.register("world_heart", () -> WorldHeartGenerator.CODEC);
         CHUNK_GENERATORS.register("limbo", () -> LimboChunkGenerator.CODEC);
         CHUNK_GENERATORS.register("beyond", () -> io.github.miguellopesdel.rangi.beyond.BeyondChunkGenerator.CODEC);
         CHUNK_GENERATORS.register("beyond_realm", () -> io.github.miguellopesdel.rangi.beyond.BeyondRealmGenerator.CODEC);

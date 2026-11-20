@@ -284,7 +284,7 @@ public final class Legion {
     static final class Host {
         final ArmsWielder wielder;
         final UUID owner;
-        Arm[] arms = new Arm[COUNT];
+        Arm[] arms;
         Behavior behavior = Behavior.STILL; // risen, it waits to be bidden
         Vec3 anchor;
         long born;
@@ -335,12 +335,21 @@ public final class Legion {
         /** The things shielding a creature near, standing (by id): gone for first, while any stands. */
         List<Integer> crystals = new ArrayList<>();
 
+        /** How many of its arms are out now (all it has, unless it musters fewer: see muster). */
+        int muster;
+
         Host(ArmsWielder w) {
+            this(w, w.arms());
+        }
+
+        Host(ArmsWielder w, int count) {
             wielder = w;
             owner = w.id();
+            muster = Math.max(1, Math.min(count, w.arms()));
+            arms = new Arm[muster];
             anchor = w.body().position();
             born = w.level().getGameTime();
-            for (int i = 0; i < COUNT; i++) {
+            for (int i = 0; i < arms.length; i++) {
                 arms[i] = new Arm(i, place(w, i), 14 + 10 * frac(i * 0.618), temperOf(i));
             }
         }
@@ -348,15 +357,20 @@ public final class Legion {
 
     /** Preserve ongoing fights when a live reload increases the number of arms. */
     static Arm[] expandArms(Arm[] previous, Vec3 anchor) {
-        if (previous.length >= COUNT) return previous;
-        Arm[] expanded = Arrays.copyOf(previous, COUNT);
-        for (int i=previous.length;i<COUNT;i++) {
-            expanded[i] = new Arm(i, anchor.add(behind(i)), 14 + 10 * frac(i * .618), temperOf(i));
+        return expandArms(previous, anchor, COUNT, COUNT);
+    }
+
+    /** The same, for a legion of {@code total} arms of which {@code count} are out. */
+    static Arm[] expandArms(Arm[] previous, Vec3 anchor, int count, int total) {
+        if (previous.length >= count) return previous;
+        Arm[] expanded = Arrays.copyOf(previous, count);
+        for (int i=previous.length;i<count;i++) {
+            expanded[i] = new Arm(i, anchor.add(behind(i, total)), 14 + 10 * frac(i * .618), temperOf(i));
         }
         return expanded;
     }
 
-    private static void ensureArms(Host host) { host.arms = expandArms(host.arms, host.anchor); }
+    private static void ensureArms(Host host) { host.arms = expandArms(host.arms, host.anchor, host.muster, host.wielder.arms()); }
 
     private static final Map<UUID, Host> HOSTS = new HashMap<>();
     private static final Map<UUID, Behavior> PREPARED_ORDERS = new HashMap<>();
@@ -503,8 +517,96 @@ public final class Legion {
         dismiss(new PlayerWielder(player));
     }
 
+    // ------------------------------------------------------------------ wielders the players' tick does not reach
+
+    /** Whether this wielder's legion is risen. */
+    public static boolean risen(ArmsWielder w) {
+        return HOSTS.containsKey(w.id());
+    }
+
+    /** The wielder bids its legion do that, at once: risen first (all its arms), if it was not. */
+    public static void wield(ArmsWielder w, Behavior behavior) {
+        wield(w, behavior, w.arms());
+    }
+
+    /** The same, rising with only so many of its arms (see muster). */
+    public static void wield(ArmsWielder w, Behavior behavior, int count) {
+        Host host = HOSTS.get(w.id());
+        if (host == null) {
+            host = new Host(w, count);
+            host.behavior = behavior;
+            HOSTS.put(w.id(), host);
+            w.level().playSound(null, w.body().blockPosition(), SoundEvents.WARDEN_EMERGE, SoundSource.HOSTILE, 2.0F, 0.6F);
+            sync(w, host);
+        } else if (host.guardUntil == 0) {
+            host.pending = null;
+            obey(w, host, behavior);
+        }
+    }
+
+    /**
+     * How many of its arms are out: as many as are asked for (at least one, at most all it has). More come out at
+     * once; fewer go back one at a time, every half second, and only one with nothing in hand and nothing to do.
+     */
+    public static void muster(ArmsWielder w, int count) {
+        Host host = HOSTS.get(w.id());
+        if (host == null) return;
+        count = Math.max(1, Math.min(count, w.arms()));
+        if (count > host.arms.length) {
+            Arm[] more = Arrays.copyOf(host.arms, count);
+            for (int i = host.arms.length; i < count; i++) more[i] = new Arm(i, place(w, i), 14 + 10 * frac(i * 0.618), temperOf(i));
+            host.arms = more;
+        } else if (count < host.arms.length && w.level().getGameTime() % 10 == 0 && idle(host, host.arms[host.arms.length - 1])) {
+            host.arms = Arrays.copyOf(host.arms, host.arms.length - 1);
+        }
+        host.muster = host.arms.length;
+    }
+
+    /** Whether an arm is about nothing at all: holding nothing, in no fight, no flight and no task. */
+    private static boolean idle(Host host, Arm a) {
+        if (a.held != null || a.cluster != null || a.duty != Duty.NONE || a.task != 0 || a.shell) return false;
+        for (Fight f : host.fights.values()) if (f.holder == a || f.crew.contains(a)) return false;
+        for (Flight f : host.flights) if (f.from == a || f.to == a) return false;
+        return true;
+    }
+
+    /** All the wielder's arms on that one creature, beating it down (risen for it with so many, if they were not out). */
+    public static void focus(ArmsWielder w, LivingEntity foe, int count) {
+        Host host = HOSTS.get(w.id());
+        if (host == null) {
+            wield(w, Behavior.BEATDOWN, count);
+            host = HOSTS.get(w.id());
+            host.risenToBeat = true;
+        } else if (host.guardUntil > 0) return;
+        host.focus = foe.getId();
+        if (host.behavior != Behavior.BEATDOWN) obey(w, host, Behavior.BEATDOWN);
+    }
+
+    /** What its arms are beating down now, if anything. */
+    public static int focusOf(ArmsWielder w) {
+        Host host = HOSTS.get(w.id());
+        return host != null && host.behavior == Behavior.BEATDOWN ? host.focus : -1;
+    }
+
+    /** Its legion's tick, called from the wielder's own tick. */
+    public static void tickFor(ArmsWielder w) {
+        Host host = HOSTS.get(w.id());
+        if (host == null) return;
+        ensureArms(host);
+        if (!w.body().isAlive() || w.body().isRemoved()) {
+            dismiss(w);
+            return;
+        }
+        ticking = w.id();
+        try {
+            tick(host);
+        } finally {
+            ticking = null;
+        }
+    }
+
     /** The legion sinks away, letting go of whatever it holds. */
-    static void dismiss(ArmsWielder w) {
+    public static void dismiss(ArmsWielder w) {
         UUID id = w.id();
         PREPARED_ORDERS.remove(id);
         DOMES.remove(id);
@@ -540,11 +642,14 @@ public final class Legion {
     /** Compact, evenly distributed emergence points directly behind the owner's back. */
     public static Vec3 behind(int i) { return ArmGeometry.origin(i); }
 
+    /** The same, for a legion of so many arms. */
+    public static Vec3 behind(int i, int count) { return ArmGeometry.origin(i, count); }
+
     /** That place in the world, as its owner stands and faces now. */
     private static Vec3 place(ArmsWielder w, int i) {
         Vec3 fwd = Vec3.directionFromRotation(0, w.body().yBodyRot);
         Vec3 right = fwd.cross(new Vec3(0, 1, 0)).normalize();
-        Vec3 l = behind(i);
+        Vec3 l = behind(i, w.arms());
         return w.body().position().add(right.scale(l.x)).add(0, l.y, 0).add(fwd.scale(l.z));
     }
 
@@ -876,13 +981,13 @@ public final class Legion {
      * The arms are solid, as they are drawn. Each part of an arm that has moved since it last broke
      * through breaks whatever block it touches now (an arm in the open air, as most of one is most of
      * the time, costs only a look at whether its sections hold anything); and every other tick,
-     * whatever creature an arm touches is struck aside.
+     * whatever creature an arm touches is struck aside. (Only a wielder whose arms tear in passing breaks blocks so.)
      */
     private static void solid(ServerLevel level, ArmsWielder w, Host host, TerrainBatch batch, int[] budget,
                               long deadline, double grown, long now) {
         double scale = 1 + (GIANT - 1) * grown;
         Vec3 owner = w.body().position();
-        boolean strike = now % 2 == 0;
+        boolean strike = now % 2 == 0, tears = w.tearsInPassing();
         for (Arm arm : host.arms) {
             // (an arm made before its shape had these many parts gets room for them)
             if (arm.shape == null || arm.shape.length != CAPSULES * CAPSULE) arm.shape = new double[CAPSULES * CAPSULE];
@@ -892,7 +997,7 @@ public final class Legion {
             }
             shape(arm.root, arm.tip, scale, grown, arm.index, arm.grip, arm.shape);
             double[] cap = arm.shape, c = arm.carved;
-            for (int k = 0; k < CAPSULES; k++) {
+            for (int k = 0; tears && k < CAPSULES; k++) {
                 if (budget[0] <= 0 || System.nanoTime() > deadline) break;
                 int o = k * CAPSULE, m = k * 6;
                 double r = cap[o + 6], step = Math.max(0.25, r * 0.6);
@@ -2598,9 +2703,9 @@ public final class Legion {
 
     /** Another playing hand with nothing to do just now, to toss to (or none). */
     private static Arm catcher(ServerLevel level, Host host, Arm from) {
-        int start = level.random.nextInt(COUNT);
-        for (int k = 0; k < COUNT; k++) {
-            Arm a = host.arms[(start + k) % COUNT];
+        int n = host.arms.length, start = level.random.nextInt(n);
+        for (int k = 0; k < n; k++) {
+            Arm a = host.arms[(start + k) % n];
             if (a != from && a.temper == Temper.PLAYER && a.task == 0 && a.cluster == null && a.held == null) return a;
         }
         return null;
@@ -2941,15 +3046,18 @@ public final class Legion {
     public static float[] snapshot(Object hostObject, Vec3 anchor) {
         Host host = (Host) hostObject;
         ensureArms(host);
-        float[] out = new float[COUNT * STRIDE + 5];
+        int n = host.arms.length;
+        // (and, last, how many arms the legion has in all, out or not: where each comes out of depends on it)
+        float[] out = new float[n * STRIDE + 6];
+        out[n * STRIDE + 5] = host.wielder.arms();
         // after the arms: the last heavy blow (where, how heavy, its number), for the view to shake
         Vec3 blow = host.impactAt == null ? anchor : host.impactAt;
-        out[COUNT * STRIDE] = (float) (blow.x - anchor.x);
-        out[COUNT * STRIDE + 1] = (float) (blow.y - anchor.y);
-        out[COUNT * STRIDE + 2] = (float) (blow.z - anchor.z);
-        out[COUNT * STRIDE + 3] = host.impactPower;
-        out[COUNT * STRIDE + 4] = host.impactSerial;
-        for (int i = 0; i < COUNT; i++) {
+        out[n * STRIDE] = (float) (blow.x - anchor.x);
+        out[n * STRIDE + 1] = (float) (blow.y - anchor.y);
+        out[n * STRIDE + 2] = (float) (blow.z - anchor.z);
+        out[n * STRIDE + 3] = host.impactPower;
+        out[n * STRIDE + 4] = host.impactSerial;
+        for (int i = 0; i < n; i++) {
             Arm a = host.arms[i];
             Vec3 piece = a.tip;
             if (a.cluster != null) for (Flight f : host.flights) if (f.from == a && f.cluster == a.cluster) piece = f.at;
@@ -2972,8 +3080,8 @@ public final class Legion {
     public static int[] captives(Object hostObject) {
         Host host = (Host) hostObject;
         ensureArms(host);
-        int[] ids = new int[COUNT];
-        for (int i = 0; i < COUNT; i++) {
+        int[] ids = new int[host.arms.length];
+        for (int i = 0; i < ids.length; i++) {
             Entity captive = host.arms[i].held;
             ids[i] = captive != null && captive.isAlive() ? captive.getId() : -1;
         }
@@ -2990,7 +3098,9 @@ public final class Legion {
 
     @SubscribeEvent
     public static void tracking(PlayerEvent.StartTracking event) {
-        if (event.getEntity() instanceof ServerPlayer viewer && event.getTarget() instanceof ServerPlayer owner) {
+        // (whoever wields it: a player, or anything else with a legion)
+        if (event.getEntity() instanceof ServerPlayer viewer) {
+            Entity owner = event.getTarget();
             Host host = HOSTS.get(owner.getUUID());
             if (host != null) {
                 long now = owner.level().getGameTime();

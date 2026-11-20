@@ -7,7 +7,9 @@ public final class ArmGeometry {
     private static final double[][] HIGH=curve(40,0),MEDIUM=curve(24,0),LOW=curve(16,0),COLLISION=curve(13,.12);
     private static final double[][][][] FINGERS=fingers();
     private static final double[][][][] HANDS=hands();
-    private static final Vec3[] ORIGINS=origins();
+    private static final Vec3[] ORIGINS=origins(Legion.COUNT);
+    /** Origins for legions of another size, made once per size. */
+    private static final java.util.Map<Integer,Vec3[]> SIZED=new java.util.concurrent.ConcurrentHashMap<>();
     private ArmGeometry() { }
     public static double[][] samples(int lod) { return lod==0?HIGH:lod==1?MEDIUM:LOW; }
     public static double[][] collision() { return COLLISION; }
@@ -16,6 +18,10 @@ public final class ArmGeometry {
         return FINGERS[pose][side>0?1:0];
     }
     public static Vec3 origin(int index) { return ORIGINS[index]; }
+    /** Where arm {@code index} of a legion of {@code count} arms comes out of (the same spread, denser or sparser). */
+    public static Vec3 origin(int index,int count) {
+        return (count==Legion.COUNT?ORIGINS:SIZED.computeIfAbsent(count,ArmGeometry::origins))[index];
+    }
     public static double[][] hand(Legion.Grip grip,int side) {
         int pose=grip==Legion.Grip.REACH?1:grip==Legion.Grip.FIST||grip==Legion.Grip.HOLD?2:0;
         return HANDS[pose][side>0?1:0];
@@ -41,8 +47,8 @@ public final class ArmGeometry {
     }
     /** Whether an arm comes out of the air over its owner's head (one in five), rather than out of their back. */
     public static boolean overhead(int index) { return index%5==2; }
-    private static Vec3[] origins() {
-        Vec3[] points=new Vec3[Legion.COUNT];
+    private static Vec3[] origins(int count) {
+        Vec3[] points=new Vec3[count];
         for(int i=0;i<points.length;i++) {
             double r=Math.sqrt((i+.5)/points.length),a=i*2.399963229728653;
             // (one in five out of the air over and behind the head, the rest out of the back)

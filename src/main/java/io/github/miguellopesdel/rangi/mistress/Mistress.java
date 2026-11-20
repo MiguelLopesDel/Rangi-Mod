@@ -78,6 +78,14 @@ public final class Mistress extends SavedData {
         return mode;
     }
 
+    /** Whether she is called by this player and about them now (then her hands take every blow aimed at them). */
+    public static boolean guards(ServerPlayer player) {
+        Mistress m = get(player.server);
+        if (!m.called || !player.getUUID().equals(m.owner)) return false;
+        ArmsMistress her = find(player.server, m.body);
+        return her != null && her.level() == player.level() && her.distanceToSqr(player) < LEASH * LEASH;
+    }
+
     /** Whether this player may call her now. */
     public static boolean mayCall(ServerPlayer player) {
         if (!RangiPowers.can(player, RangiAbility.ARMS)) return false;
@@ -206,6 +214,27 @@ public final class Mistress extends SavedData {
             return;
         }
         her.bind(m.owner, m.mode);
+    }
+
+    /**
+     * Whoever strikes at her owner is remembered by her, and whoever her owner strikes at too (see
+     * ArmsMistress.wronged). Heard before any hand parries it: a blow parried was still meant.
+     */
+    @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
+    public static void struck(net.minecraftforge.event.entity.living.LivingAttackEvent event) {
+        if (event.getEntity().level().isClientSide || event.getAmount() <= 0) return;
+        MinecraftServer server = event.getEntity().getServer();
+        if (server == null) return;
+        Mistress m = get(server);
+        if (!m.called || m.owner == null) return;
+        Entity cause = event.getSource().getEntity();
+        if (cause == null || cause == event.getEntity()) return;
+        boolean atOwner = event.getEntity().getUUID().equals(m.owner), byOwner = cause.getUUID().equals(m.owner);
+        if (!atOwner && !byOwner) return;
+        ArmsMistress her = find(server, m.body);
+        if (her == null) return;
+        if (atOwner && cause instanceof net.minecraft.world.entity.LivingEntity attacker) her.wronged(attacker, event.getAmount());
+        else if (byOwner) her.ownerStruck(event.getEntity());
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)

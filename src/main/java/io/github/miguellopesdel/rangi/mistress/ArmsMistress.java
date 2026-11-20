@@ -1,7 +1,8 @@
 package io.github.miguellopesdel.rangi.mistress;
 
 import io.github.miguellopesdel.rangi.Rangi;
-import io.github.miguellopesdel.rangi.network.MistressStrikePacket;
+import io.github.miguellopesdel.rangi.arms.Legion;
+import io.github.miguellopesdel.rangi.arms.MistressWielder;
 import io.github.miguellopesdel.rangi.network.RangiNetwork;
 import io.github.miguellopesdel.rangi.registry.ModDamageTypes;
 import io.github.miguellopesdel.rangi.registry.ModEntities;
@@ -11,6 +12,7 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
@@ -70,7 +72,27 @@ public final class ArmsMistress extends PathfinderMob {
     private UUID owner;
     private LivingEntity provoker;
     private int provokedAt = -1000;
-    private int cooldown;
+    /** Her arms: the very legion a player's are, wielded by her. */
+    private final MistressWielder wielder = new MistressWielder(this);
+    /** How long nothing has called for her legion (ticks); after a while, it sinks. */
+    private int quiet;
+    private static final int QUIET = 100;
+    /**
+     * Who wronged her owner (or her), by who they are: when they first and last did, how many blows and how much,
+     * whether one of them came while her owner was low, and whether her owner struck them first.
+     */
+    private final java.util.Map<UUID, Grudge> grudges = new java.util.HashMap<>();
+    /** Players her owner struck, and when: one who only struck back was not the one who began it. */
+    private final java.util.Map<UUID, Integer> ownerStruck = new java.util.HashMap<>();
+    /** The one she is teaching a lesson, and until when (ticks); null when no one. */
+    private UUID scolding;
+    private int scoldUntil;
+    /** How long she has been far from her owner without getting nearer (ticks). */
+    private int stuck;
+    private double lastGap = Double.MAX_VALUE;
+    /** How long a grudge is kept, how long a lesson lasts, and how much life a lesson always leaves them. */
+    private static final int GRUDGE = 6000, SCOLD = 80, BEGAN = 200;
+    private static final float SPARED_LIFE = 6;
     /** Client: how roused she is, 0 at rest to 1 in her aggressive mode, eased. */
     private float fury, furyO;
     /** Client: how far she has settled into sitting, 0 standing to 1 sat, eased. */
@@ -101,6 +123,10 @@ public final class ArmsMistress extends PathfinderMob {
         super(type, level);
         setPersistenceRequired();
         xpReward = 0;
+        // (her way never goes through fire or lava)
+        setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.LAVA, -1);
+        setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.DAMAGE_FIRE, -1);
+        setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.DANGER_FIRE, 16);
     }
 
     public static AttributeSupplier.Builder attributes() {
@@ -255,10 +281,10 @@ public final class ArmsMistress extends PathfinderMob {
         return net.minecraft.util.Mth.lerp(partial, furyO, fury);
     }
 
-    LivingEntity owner() {
+    /** Server: her owner, while they are alive in her world (null otherwise). */
+    public ServerPlayer owner() {
         if (owner == null || !(level() instanceof ServerLevel server)) return null;
-        Player p = server.getPlayerByUUID(owner);
-        return p != null && p.isAlive() ? p : null;
+        return server.getPlayerByUUID(owner) instanceof ServerPlayer p && p.isAlive() ? p : null;
     }
 
     // ------------------------------------------------------------------ what nothing can do to her
@@ -283,6 +309,7 @@ public final class ArmsMistress extends PathfinderMob {
         if (!level().isClientSide && source.getEntity() instanceof LivingEntity attacker && !attacker.getUUID().equals(owner)) {
             provoker = attacker;
             provokedAt = tickCount;
+            wronged(attacker, amount);
             RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> this), new io.github.miguellopesdel.rangi.network.MistressScornPacket(getId(), attacker.getId()));
         }
         return false;
@@ -308,7 +335,9 @@ public final class ArmsMistress extends PathfinderMob {
 
     @Override
     public void remove(RemovalReason reason) {
-        if (Mistress.mayLeave(this, reason)) super.remove(reason);
+        if (!Mistress.mayLeave(this, reason)) return;
+        if (!level().isClientSide) Legion.dismiss(wielder);
+        super.remove(reason);
     }
 
     @Override
@@ -381,6 +410,9 @@ public final class ArmsMistress extends PathfinderMob {
         } else {
             LivingEntity master = owner();
             entityData.set(OWNER, master == null ? -1 : master.getId());
+            // (with no owner about, nothing calls for her arms)
+            if (master == null && Legion.risen(wielder)) Legion.dismiss(wielder);
+            Legion.tickFor(wielder);
         }
     }
 
@@ -681,57 +713,182 @@ public final class ArmsMistress extends PathfinderMob {
         if (SNOW.equals(key)) snowSeen = tickCount;
     }
 
-    /** One strike of the arms: she steps through the dark to the first, and the arms take it and the nearest others with it. */
-    private void strike(List<LivingEntity> targets) {
-        LivingEntity first = targets.get(0);
-        if (distanceToSqr(first) > 5 * 5) stepTo(first);
-        int arms = mode() == MistressMode.AGGRESSIVE ? 4 : 2;
-        List<LivingEntity> taken = new ArrayList<>();
-        for (LivingEntity t : targets) {
-            if (taken.size() == arms) break;
-            if (t.distanceToSqr(this) < 7.5 * 7.5) taken.add(t);
+    // ------------------------------------------------------------------ her grudges
+
+    /** Server: someone struck her owner (or her) so hard. */
+    public void wronged(LivingEntity attacker, float amount) {
+        if (attacker == this || attacker instanceof ArmsMistress || attacker.getUUID().equals(owner)) return;
+        Grudge g = grudges.computeIfAbsent(attacker.getUUID(), k -> new Grudge());
+        if (g.blows == 0) {
+            g.first = tickCount;
+            Integer began = ownerStruck.get(attacker.getUUID());
+            g.provoked = began != null && tickCount - began < BEGAN;
         }
-        if (taken.isEmpty()) return;
-        ServerLevel server = (ServerLevel) level();
-        DamageSource source = new DamageSource(server.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE)
-                .getHolderOrThrow(ModDamageTypes.MISTRESS), this);
-        int[] ids = taken.stream().mapToInt(LivingEntity::getId).toArray();
-        RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> this), new MistressStrikePacket(getId(), ids));
-        for (LivingEntity t : taken) {
-            t.invulnerableTime = 0;
-            t.hurt(source, Math.max(Vigor.WHOLE, t.getMaxHealth() * 10));
-            server.sendParticles(ParticleTypes.SQUID_INK, t.getX(), t.getY(.6), t.getZ(), 12, .3, .4, .3, .05);
-        }
-        getLookControl().setLookAt(first, 60, 60);
-        server.playSound(null, getX(), getY(), getZ(), SoundEvents.WARDEN_ATTACK_IMPACT, SoundSource.HOSTILE, .9F, .7F + random.nextFloat() * .3F);
+        g.last = tickCount;
+        g.blows++;
+        g.dealt += amount;
+        LivingEntity master = owner();
+        if (master != null && master.getHealth() - amount <= master.getMaxHealth() * .4F) g.whileLow = true;
     }
 
-    /** Through the dark to a free place beside {@code target}, on her side of it. */
-    private void stepTo(LivingEntity target) {
-        Vec3 away = position().subtract(target.position()).multiply(1, 0, 1);
-        away = away.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : away.normalize();
+    /** Server: her owner struck this player (so a blow back from them is not the start of anything). */
+    public void ownerStruck(LivingEntity victim) {
+        if (victim instanceof Player) ownerStruck.put(victim.getUUID(), tickCount);
+    }
+
+    /** Whether she holds this one's wrongs against them still. */
+    public boolean holdsGrudge(Entity e) {
+        Grudge g = grudges.get(e.getUUID());
+        return g != null && tickCount - g.last < GRUDGE;
+    }
+
+    /** As much of a blow as she lets land: a player she is teaching a lesson is hit lightly and never brought low. */
+    public float temper(LivingEntity victim, float damage) {
+        if (!(victim instanceof Player) || mode() == MistressMode.AGGRESSIVE) return damage;
+        Grudge g = grudges.get(victim.getUUID());
+        if (g != null && g.enemy(true)) return damage;
+        return Math.min(Math.min(damage, 2), Math.max(0, victim.getHealth() + victim.getAbsorptionAmount() - SPARED_LIFE));
+    }
+
+    /**
+     * Whom she goes after for a grudge now (not in her passive mode): the nearest who wronged her owner and is about,
+     * with all her arms on them; a lesson lasts a few seconds and settles the grudge. Whether one has her now.
+     */
+    private boolean avenge(LivingEntity master) {
+        grudges.values().removeIf(g -> tickCount - g.last >= GRUDGE);
+        ownerStruck.values().removeIf(at -> tickCount - at >= BEGAN);
+        if (mode() == MistressMode.PASSIVE || grudges.isEmpty()) return false;
+        if (scolding != null) {
+            if (tickCount < scoldUntil && ((ServerLevel) level()).getEntity(scolding) instanceof LivingEntity p && p.isAlive()) return true;
+            grudges.remove(scolding);
+            scolding = null;
+            Legion.dismiss(wielder);
+            return false;
+        }
+        LivingEntity nearest = null;
+        for (UUID id : grudges.keySet()) {
+            if (!(((ServerLevel) level()).getEntity(id) instanceof LivingEntity e) || !e.isAlive() || e.distanceToSqr(master) > 32 * 32
+                    || e instanceof Player p && (p.isCreative() || p.isSpectator()) || master.isAlliedTo(e)) continue;
+            if (nearest == null || e.distanceToSqr(this) < nearest.distanceToSqr(this)) nearest = e;
+        }
+        if (nearest == null) return false;
+        int count = Muster.arms(Muster.need(nearest.getMaxHealth()), MistressWielder.ARMS);
+        if (Legion.focusOf(wielder) != nearest.getId()) Legion.focus(wielder, nearest, count);
+        Legion.muster(wielder, count);
+        if (!grudges.get(nearest.getUUID()).enemy(nearest instanceof Player)) {
+            scolding = nearest.getUUID();
+            scoldUntil = tickCount + SCOLD;
+        }
+        return true;
+    }
+
+    /**
+     * Her legion: out while something calls for it (in her aggressive mode it hunts everyone about but her owner;
+     * in her defensive one it keeps her owner's back), sunk after a quiet while; never out in her passive mode.
+     */
+    private void arms(LivingEntity master) {
+        MistressMode mode = mode();
+        List<LivingEntity> foes = mode == MistressMode.PASSIVE || master.level() != level() ? List.of() : targets(master);
+        boolean called = !foes.isEmpty();
+        quiet = called ? 0 : quiet + 1;
+        if (called) {
+            int count = called(foes, master);
+            Legion.wield(wielder, mode == MistressMode.AGGRESSIVE ? Legion.Behavior.HUNT_ALL : Legion.Behavior.REARGUARD, count);
+            Legion.muster(wielder, count);
+        } else if (Legion.risen(wielder) && (mode == MistressMode.PASSIVE || quiet > QUIET)) Legion.dismiss(wielder);
+    }
+
+    /**
+     * How many arms the fight calls for (see Muster): asked by what she would strike, and, keeping her owner's
+     * back, by every hostile thing about them too.
+     */
+    private int called(List<LivingEntity> foes, LivingEntity master) {
+        java.util.Set<LivingEntity> all = new java.util.HashSet<>(foes);
+        if (mode() == MistressMode.DEFENSIVE)
+            all.addAll(level().getEntitiesOfClass(Mob.class, master.getBoundingBox().inflate(18),
+                    m -> m instanceof net.minecraft.world.entity.monster.Enemy && m.isAlive()));
+        double asked = 0;
+        for (LivingEntity e : all) asked += Muster.need(e.getMaxHealth());
+        return Muster.arms(asked, MistressWielder.ARMS);
+    }
+
+    /**
+     * How near she keeps (a share of her usual distance): closer at night under the open sky, and closer still
+     * underground; 1 otherwise.
+     */
+    private double closeness(LivingEntity master) {
+        net.minecraft.core.BlockPos at = master.blockPosition();
+        if (!level().canSeeSky(at) && at.getY() < level().getSeaLevel()) return .5;
+        return level().isNight() ? .65 : 1;
+    }
+
+    /**
+     * After her owner: walking, or (far off, or a while far without getting any nearer) stepping through the dark
+     * to their side. She keeps out of doorways while she waits.
+     */
+    private void follow(LivingEntity master) {
+        double d = distanceToSqr(master), k = closeness(master), gap = Math.sqrt(d);
+        stuck = gap > 4 * k && gap > lastGap - .05 ? stuck + 1 : 0;
+        lastGap = gap;
+        if ((gap > 16 * k || stuck > 40) && stepTo(master)) return;
+        if (gap > 4 * k) getNavigation().moveTo(master, gap > 10 * k ? 1.6 : 1.1);
+        else if (gap < Math.max(1.5, 2.5 * k)) {
+            getNavigation().stop();
+            if (tickCount % 10 == 0) clearDoorway();
+        }
+        getLookControl().setLookAt(master, 20, 20);
+    }
+
+    /** Through the dark to a free, safe place beside her owner (never into fire or lava). Whether she found one. */
+    private boolean stepTo(LivingEntity master) {
+        Vec3 back = Vec3.directionFromRotation(0, master.getYRot()).scale(-1);
         for (int turn = 0; turn < 8; turn++) {
-            Vec3 spot = target.position().add(away.yRot(turn * (float) Math.PI / 4).scale(target.getBbWidth() / 2 + 1.6));
-            if (!level().noCollision(this, getBoundingBox().move(spot.subtract(position())))) continue;
+            Vec3 spot = master.position().add(back.yRot(turn * (float) Math.PI / 4).scale(1.8));
+            net.minecraft.core.BlockPos feet = net.minecraft.core.BlockPos.containing(spot);
+            if (!level().noCollision(this, getBoundingBox().move(spot.subtract(position()))) || !safe(feet)) continue;
             ((ServerLevel) level()).sendParticles(ParticleTypes.SQUID_INK, getX(), getY(1), getZ(), 20, .3, .7, .3, .02);
             teleportTo(spot.x, spot.y, spot.z);
-            return;
+            getNavigation().stop();
+            stuck = 0;
+            lastGap = Double.MAX_VALUE;
+            ((ServerLevel) level()).sendParticles(ParticleTypes.SQUID_INK, spot.x, spot.y + 1, spot.z, 20, .3, .7, .3, .02);
+            return true;
         }
+        return false;
     }
 
-    private void follow(LivingEntity master) {
-        double d = distanceToSqr(master);
-        if (d > 16 * 16) {
-            Vec3 behind = master.position().subtract(Vec3.directionFromRotation(0, master.getYRot()).scale(2));
-            if (level().noCollision(this, getBoundingBox().move(behind.subtract(position())))) {
-                teleportTo(behind.x, master.getY(), behind.z);
-                getNavigation().stop();
+    /** Ground to stand on, and no fire or lava where she would stand. */
+    private boolean safe(net.minecraft.core.BlockPos feet) {
+        var below = level().getBlockState(feet.below());
+        if (below.getCollisionShape(level(), feet.below()).isEmpty() || below.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)) return false;
+        for (net.minecraft.core.BlockPos p : new net.minecraft.core.BlockPos[]{feet, feet.above()}) {
+            var state = level().getBlockState(p);
+            if (state.is(net.minecraft.tags.BlockTags.FIRE) || !state.getFluidState().isEmpty() && state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)) return false;
+        }
+        return true;
+    }
+
+    /** Standing in a doorway (a door or a gate), she steps out of it to the nearest free place beside. */
+    private void clearDoorway() {
+        net.minecraft.core.BlockPos at = blockPosition();
+        if (!doorway(at)) return;
+        for (net.minecraft.core.Direction side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            for (int far = 1; far <= 2; far++) {
+                net.minecraft.core.BlockPos to = at.relative(side, far);
+                if (doorway(to) || !safe(to) || !level().noCollision(this, getBoundingBox().move(Vec3.atBottomCenterOf(to).subtract(position()))))
+                    continue;
+                getNavigation().moveTo(to.getX() + .5, to.getY(), to.getZ() + .5, 1.0);
                 return;
             }
         }
-        if (d > 4 * 4) getNavigation().moveTo(master, d > 10 * 10 ? 1.6 : 1.1);
-        else if (d < 2.5 * 2.5) getNavigation().stop();
-        getLookControl().setLookAt(master, 20, 20);
+    }
+
+    private boolean doorway(net.minecraft.core.BlockPos at) {
+        for (net.minecraft.core.BlockPos p : new net.minecraft.core.BlockPos[]{at, at.above()}) {
+            var block = level().getBlockState(p).getBlock();
+            if (block instanceof net.minecraft.world.level.block.DoorBlock || block instanceof net.minecraft.world.level.block.FenceGateBlock) return true;
+        }
+        return false;
     }
 
     private final class Behaviour extends Goal {
@@ -759,6 +916,7 @@ public final class ArmsMistress extends PathfinderMob {
             boolean still = ownerLast != null && master.position().distanceToSqr(ownerLast) < .04 * .04;
             ownerLast = master.position();
             ownerStill = still ? ownerStill + 1 : 0;
+            if (!avenge(master)) arms(master);
             if (snowPlay(master)) {
                 entityData.set(SITTING, false);
                 return;
@@ -770,16 +928,7 @@ public final class ArmsMistress extends PathfinderMob {
                 getLookControl().setLookAt(master, 10, 10);
                 return;
             }
-            if (cooldown > 0) cooldown--;
-            if (cooldown == 0 && master.level() == level()) {
-                List<LivingEntity> targets = targets(master);
-                if (!targets.isEmpty()) {
-                    strike(targets);
-                    cooldown = mode() == MistressMode.AGGRESSIVE ? 4 : 8;
-                    return;
-                }
-            }
-            if (cooldown < 3) follow(master);
+            follow(master);
         }
     }
 }

@@ -40,4 +40,20 @@ public record PlayerWielder(ServerPlayer player) implements ArmsWielder {
     public boolean grasps(Entity e) {
         return Grasp.holds(player, e);
     }
+
+    @Override
+    public int arms() {
+        return Legion.COUNT;
+    }
+
+    @Override
+    public boolean tearsInPassing() {
+        return true;
+    }
+
+    /** Every blow lands whole. */
+    @Override
+    public float temper(LivingEntity victim, float damage) {
+        return damage;
+    }
 }

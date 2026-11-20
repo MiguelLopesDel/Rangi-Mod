@@ -93,6 +93,11 @@ public final class ClientLegion {
         return false;
     }
 
+    /** Whether the entity with this number has a legion out (as far as this client knows). */
+    public static boolean active(int owner) {
+        return HOSTS.containsKey(owner);
+    }
+
     public static void accept(LegionPacket packet) {
         sync();
         ClientGrasp.accept(packet);
@@ -159,6 +164,9 @@ public final class ClientLegion {
             // closed round its owner, the arms wound into the dome wind round a ball about them (the rest are free)
             Vec3 dome = anchorA.lerp(anchorB, t).add(0, 0.9, 0);
             int count = Math.min(a.arms().length, b.arms().length) / S;
+            // (how many arms it has in all, told after its last heavy blow; as many as are drawn, from an older server)
+            int tail = b.arms().length - (b.arms().length / S) * S;
+            int total = tail >= 6 ? Math.max(count, (int) b.arms()[b.arms().length - tail + 5]) : count;
             Entity owner=e.getKey()>=0?mc.level.getEntity(e.getKey()):null;
             double ox=0,oy=0,oz=0,fx=0,fz=1;
             if(owner!=null) {
@@ -172,7 +180,7 @@ public final class ClientLegion {
                 double rx=anchorA.x+a.arms()[offset]+(anchorB.x+b.arms()[offset]-anchorA.x-a.arms()[offset])*t;
                 double ry=anchorA.y+a.arms()[offset+1]+(anchorB.y+b.arms()[offset+1]-anchorA.y-a.arms()[offset+1])*t;
                 double rz=anchorA.z+a.arms()[offset+2]+(anchorB.z+b.arms()[offset+2]-anchorA.z-a.arms()[offset+2])*t;
-                if(owner!=null) {Vec3 local=Legion.behind(i);rx=ox-fz*local.x+fx*local.z;ry=oy+local.y;rz=oz+fx*local.x+fz*local.z;}
+                if(owner!=null) {Vec3 local=Legion.behind(i, total);rx=ox-fz*local.x+fx*local.z;ry=oy+local.y;rz=oz+fx*local.x+fz*local.z;}
                 double tx=anchorA.x+a.arms()[offset+3]+(anchorB.x+b.arms()[offset+3]-anchorA.x-a.arms()[offset+3])*t;
                 double ty=anchorA.y+a.arms()[offset+4]+(anchorB.y+b.arms()[offset+4]-anchorA.y-a.arms()[offset+4])*t;
                 double tz=anchorA.z+a.arms()[offset+5]+(anchorB.z+b.arms()[offset+5]-anchorA.z-a.arms()[offset+5])*t;

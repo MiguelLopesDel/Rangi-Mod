@@ -2,7 +2,6 @@ package io.github.miguellopesdel.rangi.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.miguellopesdel.rangi.mistress.ArmsMistress;
-import io.github.miguellopesdel.rangi.network.MistressStrikePacket;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
@@ -42,18 +41,6 @@ public final class ClientMistress {
     private ClientMistress() {
     }
 
-    public static void strike(MistressStrikePacket packet) {
-        var level = Minecraft.getInstance().level;
-        if (level == null) return;
-        List<Lunge> lunges = LUNGES.computeIfAbsent(packet.mistress(), k -> new ArrayList<>());
-        long now = level.getGameTime();
-        int[] targets = packet.targets();
-        for (int i = 0; i < targets.length; i++) {
-            Entity target = level.getEntity(targets[i]);
-            lunges.add(new Lunge(targets[i], i % 2 == 0 ? -1 : 1, now + i * .7, target == null ? null : target.getBoundingBox().getCenter()));
-        }
-    }
-
     public static void scorn(io.github.miguellopesdel.rangi.network.MistressScornPacket packet) {
         var level = Minecraft.getInstance().level;
         if (level != null && level.getEntity(packet.mistress()) instanceof ArmsMistress her) her.scorned(packet.attacker());
@@ -70,6 +57,8 @@ public final class ClientMistress {
         ClientArms.Frame frame = new ClientArms.Frame();
         for (Entity e : mc.level.entitiesForRendering()) {
             if (!(e instanceof ArmsMistress her) || her.distanceToSqr(cam) > 160 * 160) continue;
+            // (while her legion is out, its arms are hers: the resting ones are not drawn)
+            if (ClientLegion.active(her.getId())) continue;
             // roused and struck, after her look, an arm flicks back at whoever did it
             int flick = her.flickDue();
             if (flick >= 0) {

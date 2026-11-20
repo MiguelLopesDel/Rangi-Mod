@@ -46,7 +46,7 @@ public record LegionPacket(int owner, boolean present, int behavior, float grow,
         int n = Math.min(buf.readVarInt(), 4096);
         float[] arms = new float[n];
         for (int i = 0; i < n; i++) arms[i] = buf.readFloat();
-        return new LegionPacket(owner, true, behavior, grow, anchor, arms, buf.readVarIntArray(Legion.COUNT));
+        return new LegionPacket(owner, true, behavior, grow, anchor, arms, buf.readVarIntArray(4096));
     }
 
     public void handle(Supplier<NetworkEvent.Context> ctx) {

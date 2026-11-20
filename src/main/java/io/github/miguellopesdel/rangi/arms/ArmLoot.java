@@ -73,6 +73,8 @@ public final class ArmLoot {
 
     /** The same, struck by a wielder's arms: the claim (and so the loot) is their creditor's, if they have one. */
     public static boolean hurt(ArmsWielder wielder, LivingEntity victim, float damage) {
+        damage = wielder.temper(victim, damage);
+        if (damage <= 0) return false;
         UUID owner = wielder.creditor().map(Entity::getUUID).orElse(null);
         Claim previous = owner == null ? null : CLAIMS.put(victim, new Claim(owner, ticks + CLAIM_TICKS));
         UUID outer = ATTACKER.get();

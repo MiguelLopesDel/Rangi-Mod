@@ -43,7 +43,8 @@ import java.util.UUID;
  * player's, a beam, a blast) brings a hand out at the very moment it lands, between them and it, to take
  * it. Taken on the palm, the arrow falls and the one who struck is thrown back. A creature merely near, or
  * set on them, brings out no hand. Turned on and off (the Parry technique, V); and whatever would kill
- * them outright is parried so whether it is on or not, whenever the arms watch over them.
+ * them outright is parried so whether it is on or not, whenever the arms watch over them. While the one who
+ * truly owns the arms is called by them and about, every blow is parried, on or not.
  */
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID)
 public final class Parry {
@@ -171,7 +172,7 @@ public final class Parry {
             }
             return;
         }
-        boolean all = on(player);
+        boolean all = on(player) || io.github.miguellopesdel.rangi.mistress.Mistress.guards(player);
 
         ServerLevel level = player.serverLevel();
         if (guards == null) guards = new ArrayList<>();
@@ -425,7 +426,7 @@ public final class Parry {
             return true;
         }
         // no hand there: one comes out of the air as the blow lands, between them and it, and takes it
-        if (!watching(player) || !(on(player) || deadly(player, amount))) return false;
+        if (!watching(player) || !(on(player) || io.github.miguellopesdel.rangi.mistress.Mistress.guards(player) || deadly(player, amount))) return false;
         if (guards.size() >= HANDS) {
             io.github.miguellopesdel.rangi.Rangi.LOGGER.debug("Parry: a blow from {} got through, every hand already out ({})",
                     source.getEntity(), guards.size());

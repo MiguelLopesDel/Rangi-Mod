@@ -15,7 +15,7 @@ import java.util.UUID;
  * The arms themselves (the legion, the screen, the blows and what is won by them) are the same for
  * every wielder; only what differs between wielders is asked of it here.
  */
-public sealed interface ArmsWielder permits PlayerWielder {
+public sealed interface ArmsWielder permits PlayerWielder, MistressWielder {
     /** The one the arms come out of: they stand behind it, turn with it and keep about it. */
     LivingEntity body();
 
@@ -33,6 +33,18 @@ public sealed interface ArmsWielder permits PlayerWielder {
 
     /** Whether the wielder's own hand (not one of the arms) holds this. */
     boolean grasps(Entity e);
+
+    /** How many arms their legion has. */
+    int arms();
+
+    /**
+     * Whether their arms break whatever they pass through, just by being out and moving. Blows that break the
+     * ground on purpose (a slam, a pit, tearing the world apart) break it whatever this says.
+     */
+    boolean tearsInPassing();
+
+    /** How much of a blow of so much their arms let land on this one (less, to spare a life they will not take). */
+    float temper(LivingEntity victim, float damage);
 
     default ServerLevel level() {
         return (ServerLevel) body().level();

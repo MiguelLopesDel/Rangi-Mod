@@ -1,0 +1,77 @@
+package io.github.miguellopesdel.rangi.arms;
+
+import io.github.miguellopesdel.rangi.mistress.ArmsMistress;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.OwnableEntity;
+
+import java.util.Optional;
+
+/** The Mistress wielding the arms: they come out of her, keep her owner, and win for them. */
+public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
+    /** Her legion: more arms than a player's. */
+    public static final int ARMS = 180;
+
+    @Override
+    public LivingEntity body() {
+        return mistress;
+    }
+
+    /** Her owner while they are about; herself otherwise. */
+    @Override
+    public LivingEntity guarded() {
+        ServerPlayer owner = mistress.owner();
+        return owner != null ? owner : mistress;
+    }
+
+    @Override
+    public Optional<ServerPlayer> creditor() {
+        return Optional.ofNullable(mistress.owner());
+    }
+
+    /**
+     * Never herself nor another like her, nor her owner, what is theirs, or who rides with them; nor their team or
+     * a named creature, unless it wronged her owner.
+     */
+    @Override
+    public boolean spares(LivingEntity target) {
+        if (target == mistress || target instanceof ArmsMistress) return true;
+        ServerPlayer owner = mistress.owner();
+        if (owner == null) return false;
+        if (target == owner || target instanceof OwnableEntity pet && owner.getUUID().equals(pet.getOwnerUUID())
+                || target.isPassengerOfSameVehicle(owner) || owner.hasPassenger(target)) return true;
+        // (their team, and creatures someone gave a name, unless they wronged her owner)
+        return (owner.isAlliedTo(target) || !(target instanceof net.minecraft.world.entity.player.Player) && target.hasCustomName())
+                && !mistress.holdsGrudge(target);
+    }
+
+    /** She is told nothing: she sees for herself. */
+    @Override
+    public void tell(Component message) {
+    }
+
+    /** She holds nothing in her own hands while her arms fight. */
+    @Override
+    public boolean grasps(Entity e) {
+        return false;
+    }
+
+    @Override
+    public int arms() {
+        return ARMS;
+    }
+
+    /** Hers pass through the world without breaking it; only her blows do. */
+    @Override
+    public boolean tearsInPassing() {
+        return false;
+    }
+
+    /** As much as she means to hurt them (one she is only teaching a lesson is never brought low). */
+    @Override
+    public float temper(LivingEntity victim, float damage) {
+        return mistress.temper(victim, damage);
+    }
+}

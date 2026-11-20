@@ -33,7 +33,7 @@ public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
 
     /**
      * Never herself nor another like her, nor her owner, what is theirs, who rides with them, or a fight of theirs
-     * they are winning; nor their team or a named creature, unless it wronged her owner.
+     * they are winning; nor their team or a creature they named that is no threat, unless it wronged her owner.
      */
     @Override
     public boolean spares(LivingEntity target) {
@@ -42,9 +42,16 @@ public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
         if (owner == null) return false;
         if (target == owner || target instanceof OwnableEntity pet && owner.getUUID().equals(pet.getOwnerUUID())
                 || target.isPassengerOfSameVehicle(owner) || owner.hasPassenger(target) || mistress.leftToOwner(target)) return true;
-        // (their team, and creatures someone gave a name, unless they wronged her owner)
-        return (owner.isAlliedTo(target) || !(target instanceof net.minecraft.world.entity.player.Player) && target.hasCustomName())
-                && !mistress.holdsGrudge(target);
+        // (their team, and a creature her owner named themselves while it is no threat to them, unless they wronged
+        // her owner; a name alone spares nothing, since some foes come into the world named)
+        return (owner.isAlliedTo(target) || namedBy(target, owner) && !Legion.threat(this, target)) && !mistress.holdsGrudge(target);
+    }
+
+    /** Whether this player named this creature (with a name tag: see Mistress.naming). */
+    private static boolean namedBy(LivingEntity target, ServerPlayer owner) {
+        var data = target.getPersistentData();
+        return target.hasCustomName() && data.hasUUID(io.github.miguellopesdel.rangi.mistress.Mistress.NAMED_BY)
+                && owner.getUUID().equals(data.getUUID(io.github.miguellopesdel.rangi.mistress.Mistress.NAMED_BY));
     }
 
     /** She is told nothing: she sees for herself. */
@@ -68,6 +75,15 @@ public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
     public boolean tearsInPassing() {
         return false;
     }
+
+    /** She keeps her owner from every side, not only their back. */
+    @Override
+    public double guardsAllRound() {
+        return ROUND;
+    }
+
+    /** How far round her owner she keeps guard (blocks). */
+    public static final double ROUND = 24;
 
     /** As much as she means to hurt them (one she is only teaching a lesson is never brought low). */
     @Override

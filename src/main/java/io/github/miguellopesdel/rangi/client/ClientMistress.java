@@ -79,7 +79,8 @@ public final class ClientMistress {
             build(frame, her.getPosition(partial), Mth.rotLerp(partial, her.yBodyRotO, her.yBodyRot), her.tickCount + partial,
                     her.fury(partial), her.walkAnimation.speed(partial), Math.max(her.sit(partial), her.carry(partial)) * (1 - her.asleep(partial)),
                     dust, drum, her.shelter(partial), cover, her.tuck(partial), her.asleep(partial), stoop,
-                    her.snowPhase() == ArmsMistress.SNOW_GATHER ? her.snowSpot() : null, her.snowTime(partial), clock, lunges, id -> {
+                    her.snowPhase() == ArmsMistress.SNOW_GATHER ? her.snowSpot() : null, her.snowTime(partial),
+                    her.chore(), her.chore() == ArmsMistress.CHORE_NONE ? null : her.choreSpot(), her.choreTime(partial), clock, lunges, id -> {
                         Entity t = mc.level.getEntity(id);
                         return t == null ? null : t.getPosition(partial).add(0, t.getBbHeight() * .55, 0);
                     }, cam);
@@ -143,7 +144,8 @@ public final class ClientMistress {
      * round under her, palm up, holding her; then whatever lunges are under way. Pure: tests and previews call it too.
      */
     static void build(ClientArms.Frame frame, Vec3 feet, float bodyYaw, float time, float fury, float stride, float sit,
-                      float dust, float drum, float shelter, Vec3 cover, float tuckBack, float asleep, float stoop, Vec3 scoopAt, float scoopT, double clock, List<Lunge> lunges, IntFunction<Vec3> where, Vec3 cam) {
+                      float dust, float drum, float shelter, Vec3 cover, float tuckBack, float asleep, float stoop, Vec3 scoopAt, float scoopT,
+                      int chore, Vec3 choreAt, float choreT, double clock, List<Lunge> lunges, IntFunction<Vec3> where, Vec3 cam) {
         // (a hand's moments: in and out over their span)
         double tuck = tuckBack <= 0 || tuckBack >= 1 ? 0 : Math.sin(tuckBack * Math.PI);
         int pairs = fury > .5F ? 2 : 1;
@@ -266,6 +268,31 @@ public final class ClientMistress {
                 // (sheltering her, the fingers lie together: one broad palm over her, not a fan)
                 ClientArms.hand(frame, wrist, fingers, back, handed(side), .3 * (open > 0 ? handGrow : grow), curl, Mth.lerp(open, spread, .08), clock, phase, grown, root, cam);
             }
+        }
+        if (choreAt != null) {
+            // a hand at a small task, out of the tear at her right: resting in the water as her owner fishes (bobbing,
+            // fingers down in it), or out to a flower, plucking it, and back
+            double grown, t = choreT;
+            Vec3 wrist;
+            if (chore == ArmsMistress.CHORE_FISH) {
+                grown = Math.min(1, t / 12);
+                wrist = choreAt.add(0, .06 * Math.sin(clock * .08), 0);
+            } else {
+                double out = t < ArmsMistress.PICK ? Mth.smoothstep(t / ArmsMistress.PICK) : 1 - Mth.smoothstep((t - ArmsMistress.PICK) / (ArmsMistress.FLOWER - ArmsMistress.PICK));
+                grown = out;
+                wrist = on(feet, bodyYaw, -.6, 1.3 + lift, .6).lerp(choreAt, out);
+            }
+            Vec3 tear = ArmsMistressRenderer.rift(-1, time);
+            Vec3 root = on(feet, bodyYaw, tear.x, tear.y + lift, tear.z);
+            Vec3 reach = wrist.subtract(root);
+            double distance = Math.max(.5, reach.length());
+            Vec3 dir = reach.scale(1 / distance);
+            Vec3 c1 = root.add(along(bodyYaw, -.9, .5, -.4).scale(Math.min(1.6, distance * .35)));
+            Vec3 c2 = wrist.subtract(dir.scale(Math.min(1.2, distance * .35))).add(0, .5, 0);
+            Vec3 fingers = new Vec3(dir.x * .3, -1, dir.z * .3).normalize();
+            ClientArms.arm(frame, root, c1, c2, wrist, 1.4, clock, 9.1, Math.max(.02, grown), cam);
+            ClientArms.hand(frame, wrist, fingers, upright(dir, fingers), handed(-1), .3 * 1.4, chore == ArmsMistress.CHORE_FISH ? .25 : .7, .12,
+                    clock, 9.1, Math.max(.02, grown), root, cam);
         }
         for (Lunge lunge : lunges) {
             double t = clock - lunge.start;

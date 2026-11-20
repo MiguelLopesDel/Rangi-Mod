@@ -43,6 +43,12 @@ public sealed interface ArmsWielder permits PlayerWielder, MistressWielder {
      */
     boolean tearsInPassing();
 
+    /**
+     * How far round the one they keep their arms keep guard (blocks), keeping their back: only behind them (0), or
+     * all round them, that far.
+     */
+    double guardsAllRound();
+
     /** How much of a blow of so much their arms let land on this one (less, to spare a life they will not take). */
     float temper(LivingEntity victim, float damage);
 

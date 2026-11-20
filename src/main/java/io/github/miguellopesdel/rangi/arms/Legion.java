@@ -98,12 +98,28 @@ public final class Legion {
      */
     static boolean atTheirBack(ArmsWielder w, LivingEntity e) {
         LivingEntity kept = w.guarded();
-        double d = e.distanceTo(kept);
+        double d = e.distanceTo(kept), round = w.guardsAllRound();
+        if (round > 0) return d <= round && threat(w, e);
         if (d > REAR) return false;
         boolean hostile = e instanceof net.minecraft.world.entity.monster.Enemy || e instanceof net.minecraft.world.entity.Mob m && m.getTarget() == kept;
         if (!hostile) return false;
         Vec3 look = kept.getLookAngle().multiply(1, 0, 1), to = e.position().subtract(kept.position()).multiply(1, 0, 1);
         return d <= REAR_NEAR || look.lengthSqr() < 1e-6 || to.normalize().dot(look.normalize()) < 0.2;
+    }
+
+    /**
+     * Whether a creature threatens the one kept, or the wielder: set on either, or hostile by nature (a creature that
+     * is only hostile when roused, left alone until it is).
+     */
+    public static boolean threat(ArmsWielder w, LivingEntity e) {
+        if (e instanceof net.minecraft.world.entity.Mob m && (m.getTarget() == w.guarded() || m.getTarget() == w.body())) return true;
+        if (e instanceof net.minecraft.world.entity.NeutralMob n && !n.isAngry()) return false;
+        return e instanceof net.minecraft.world.entity.monster.Enemy;
+    }
+
+    /** How far about the one they keep the arms keeping their back go: REAR, or all round as far as the wielder keeps. */
+    static double rear(ArmsWielder w) {
+        return Math.max(REAR, w.guardsAllRound());
     }
 
     /** Whether its hunting takes players too. */
@@ -298,6 +314,9 @@ public final class Legion {
         Vec3 tower;
         /** When each creature was thrown away from the one the arms keep (by id): they go after it to finish it. */
         final Map<Integer, Long> flung = new HashMap<>();
+        /** Blows in a row each creature took no harm from (by id), and until when one that keeps taking none is let be. */
+        final Map<Integer, Integer> refused = new HashMap<>();
+        final Map<Integer, Long> untouchable = new HashMap<>();
         /** When each creature an arm struck was struck (by id). */
         final Map<Integer, Long> struck = new HashMap<>();
         /** The last heavy blow: where, how heavy, and its number (clients shake the view once for each). */
@@ -837,6 +856,7 @@ public final class Legion {
         host.pits.removeIf(BooleanSupplier::getAsBoolean);
         if (now % 40 == 0) host.struck.values().removeIf(at -> now - at > 40);
         if (now % 40 == 0) host.flung.values().removeIf(at -> now - at > FINISH);
+        if (now % 40 == 0) host.untouchable.values().removeIf(until -> now >= until);
         if (host.guardUntil > 0 && now >= host.guardUntil) {
             host.guardUntil = 0;
             if (host.risenToGuard) {
@@ -871,7 +891,7 @@ public final class Legion {
             }
             if (now % 20 == 0) {
                 host.crystals = new ArrayList<>();
-                if (hunting(host) && host.behavior != Behavior.REARGUARD || host.behavior == Behavior.BEATDOWN)
+                if (hunting(host) && (host.behavior != Behavior.REARGUARD || w.guardsAllRound() > 0) || host.behavior == Behavior.BEATDOWN)
                     for (Entity c : ArmTargets.crystalsAbout(level, body.position())) host.crystals.add(c.getId());
             }
             if (huntingOn) command(level, w, host, now);
@@ -1081,7 +1101,7 @@ public final class Legion {
         }
         AABB box = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
         Vec3 motion = arm.tip.subtract(arm.lastTip);
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, box, e -> isPrey(w, e, huntsPlayers(host)))) {
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, box, e -> isPrey(w, e, huntsPlayers(host)) && !untouchable(host, e, now))) {
             if (e.getId() == arm.targetId || taken(host, e)) continue;
             Long last = host.struck.get(e.getId());
             if (last != null && now - last < STRIKE_COOLDOWN) continue;
@@ -1099,7 +1119,7 @@ public final class Legion {
             out = out.lengthSqr() < 1.0E-4 ? new Vec3(0, 1, 0) : out.normalize();
             boolean hard = arm.temper == Temper.DESTROYER;
             e.invulnerableTime = 0;
-            ArmLoot.hurt(w, e, hard ? Math.max(10.0F, e.getMaxHealth() * 0.06F) : 2.0F);
+            hit(host, w, e, hard ? Math.max(10.0F, e.getMaxHealth() * 0.06F) : 2.0F);
             Vec3 push = out.scale(hard ? 1.6 : 1.0).add(motion.scale(0.5)).add(0, hard ? 0.5 : 0.8, 0);
             e.setDeltaMovement(push);
             e.hurtMarked = true;
@@ -1147,9 +1167,10 @@ public final class Legion {
             boolean ours = taken(host, foe);
             // (what is fought is chased however it flees, as far as CHASE; keeping their owner's back, nothing is chased
             // off out of reach of it, but what they threw away themselves, which they go after to finish)
-            double far = host.behavior == Behavior.REARGUARD && !flung(host, foe, now) ? REAR + 6 : CHASE;
-            // (one the wielder now spares, a fight that is someone else's say, is let go of at once)
-            if (foe instanceof LivingEntity l && w.spares(l)) {
+            double far = host.behavior == Behavior.REARGUARD && !flung(host, foe, now) ? rear(w) + 6 : CHASE;
+            // (one the wielder now spares, a fight that is someone else's say, or one no blow harms just now, is let
+            // go of at once)
+            if (foe instanceof LivingEntity l && (w.spares(l) || untouchable(host, l, now))) {
                 for (Arm a : host.arms) if (a.held == foe) a.held = null;
                 end(f);
                 it.remove();
@@ -1187,6 +1208,31 @@ public final class Legion {
             }
             script(level, w, host, f, index++, now);
         }
+    }
+
+    /** Blows in a row a creature may take no harm from before the arms let it be, and for how long (ticks). */
+    static final int REFUSALS = 6, LEAVE = 60;
+
+    /**
+     * A blow of the arms: struck as ArmLoot strikes, and seen whether it did any harm (the blow taken, and life or
+     * its shield of extra life gone down). Whatever takes none blow after blow (a creature that cannot be harmed
+     * just now, say) is let be a while, so the arms go about something else instead of beating on it in vain.
+     */
+    static boolean hit(Host host, ArmsWielder w, LivingEntity foe, float damage) {
+        float before = foe.getHealth() + foe.getAbsorptionAmount();
+        boolean harmed = ArmLoot.hurt(w, foe, damage) && (!foe.isAlive() || foe.getHealth() + foe.getAbsorptionAmount() < before);
+        if (harmed) host.refused.remove(foe.getId());
+        else if (host.refused.merge(foe.getId(), 1, Integer::sum) >= REFUSALS) {
+            host.refused.remove(foe.getId());
+            host.untouchable.put(foe.getId(), foe.level().getGameTime() + LEAVE);
+        }
+        return harmed;
+    }
+
+    /** Whether the arms let this creature be just now (see hit). */
+    static boolean untouchable(Host host, Entity e, long now) {
+        Long until = host.untouchable.get(e.getId());
+        return until != null && now < until;
     }
 
     /** How long after throwing a creature away from the one they keep the arms still go after it to finish it (ticks). */
@@ -1236,8 +1282,8 @@ public final class Legion {
      */
     private static void assign(ServerLevel level, ArmsWielder w, Host host, long now) {
         boolean rear = host.behavior == Behavior.REARGUARD;
-        assignTo(level, w, host, now, level.getEntitiesOfClass(LivingEntity.class, w.body().getBoundingBox().inflate(rear && host.flung.isEmpty() ? REAR : HUNT),
-                e -> isPrey(w, e, huntsPlayers(host)) && (!rear || atTheirBack(w, e) || flung(host, e, now))
+        assignTo(level, w, host, now, level.getEntitiesOfClass(LivingEntity.class, w.body().getBoundingBox().inflate(rear && host.flung.isEmpty() ? rear(w) : HUNT),
+                e -> isPrey(w, e, huntsPlayers(host)) && !untouchable(host, e, now) && (!rear || atTheirBack(w, e) || flung(host, e, now))
                         // (what stands shielded is left alone while what shields it stands: they go for that)
                         && !(ArmTargets.shielded(e) && !host.crystals.isEmpty())));
     }
@@ -1476,7 +1522,7 @@ public final class Legion {
                 if (--h.timer <= 0 || h.tip.y <= below.y + 1.6) {
                     h.held = null;
                     host.struck.put(foe.getId(), now);
-                    slam(level, w, foe, h.tip);
+                    slam(level, host, w, foe, h.tip);
                     impact(host, h.tip, 0.8F + f.level * 0.1F);
                     if (f.level >= 2) level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, h.tip.x, h.tip.y, h.tip.z, 1, 0, 0, 0, 0);
                     let(f, h, Math.max(6, 25 - f.level * 5));
@@ -1489,7 +1535,7 @@ public final class Legion {
                     h.held = null;
                     host.struck.put(foe.getId(), now);
                     foe.invulnerableTime = 0;
-                    ArmLoot.hurt(w, foe, Math.max(30.0F, foe.getMaxHealth() * 0.15F));
+                    hit(host, w, foe, Math.max(30.0F, foe.getMaxHealth() * 0.15F));
                     level.playSound(null, BlockPos.containing(h.tip), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 2.5F, 0.4F);
                     // and someone goes down after it
                     let(f, h, 12);
@@ -1504,7 +1550,7 @@ public final class Legion {
                     Vec3 away = foe.position().subtract(w.body().position()).multiply(1, 0, 1);
                     away = away.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : away.normalize();
                     foe.invulnerableTime = 0;
-                    ArmLoot.hurt(w, foe, Math.max(15.0F, foe.getMaxHealth() * 0.08F));
+                    hit(host, w, foe, Math.max(15.0F, foe.getMaxHealth() * 0.08F));
                     foe.setDeltaMovement(away.scale(2.4 + f.level * 0.4).add(0, 1.0, 0));
                     foe.hurtMarked = true;
                     level.playSound(null, foe.blockPosition(), SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 2.5F, 0.5F);
@@ -1640,7 +1686,7 @@ public final class Legion {
     private static void punch(ServerLevel level, ArmsWielder w, Host host, Fight f, Arm a, LivingEntity foe, Vec3 c, boolean held) {
         foe.invulnerableTime = 0;
         float damage = (float) (Math.max(12.0F, foe.getMaxHealth() * 0.07F) * (1 + f.level * 0.3));
-        ArmLoot.hurt(w, foe, damage);
+        hit(host, w, foe, damage);
         Vec3 dir = c.subtract(a.lastTip);
         dir = dir.lengthSqr() < 1.0E-4 ? new Vec3(0, 0, 1) : dir.normalize();
         if (held && f.holder != null) {
@@ -1776,7 +1822,7 @@ public final class Legion {
     }
 
     private static void beat(ServerLevel level, ArmsWielder w, Host host, Arm arm, long now) {
-        if (!(level.getEntity(host.focus) instanceof LivingEntity foe) || !foe.isAlive()) {
+        if (!(level.getEntity(host.focus) instanceof LivingEntity foe) || !foe.isAlive() || untouchable(host, foe, now)) {
             arm.held = null;
             arm.grip = Grip.OPEN;
             arm.goal = rest(w, arm, now, 0.8);
@@ -1876,7 +1922,7 @@ public final class Legion {
         if (focus != null && ArmTargets.shielded(focus) && now % 5 != 0) return;
         if (focus instanceof LivingEntity foe && foe.isAlive()) {
             foe.invulnerableTime = 0;
-            ArmLoot.hurt(w, foe, host.beatPool);
+            hit(host, w, foe, host.beatPool);
         }
         host.beatPool = 0;
     }
@@ -1990,7 +2036,7 @@ public final class Legion {
                     return;
                 }
                 arm.goal = arm.root.add(0, arm.length * 0.95, 0);
-                if (arm.timer % 10 == 0 && arm.held instanceof LivingEntity prey) squeeze(w, prey);
+                if (arm.timer % 10 == 0 && arm.held instanceof LivingEntity prey) squeeze(host, w, prey);
                 if (--arm.timer <= 0) {
                     arm.task = level.random.nextFloat() < 0.6F ? 3 : 4;
                     arm.timer = arm.task == 3 ? 7 : 16;
@@ -2021,7 +2067,7 @@ public final class Legion {
                     Entity e = arm.held;
                     arm.held = null;
                     if (e != null) host.struck.put(e.getId(), level.getGameTime());
-                    if (e instanceof LivingEntity prey) slam(level, w, prey, arm.tip);
+                    if (e instanceof LivingEntity prey) slam(level, host, w, prey, arm.tip);
                     impact(host, arm.tip, 0.8F);
                     reset(arm, 25);
                 }
@@ -2058,7 +2104,7 @@ public final class Legion {
         double bestD = range * range;
         for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, w.body().getBoundingBox().inflate(range), e -> isPrey(w, e, huntsPlayers(host)))) {
             if (hostileOnly && !(e instanceof Enemy)) continue;
-            if (taken(host, e)) continue;
+            if (taken(host, e) || untouchable(host, e, level.getGameTime())) continue;
             // one just let go of (flung, batted, set down) is left alone a while: no hand snatches it straight back
             Long let = host.struck.get(e.getId());
             if (let != null && level.getGameTime() - let < 40) continue;
@@ -2090,15 +2136,15 @@ public final class Legion {
     }
 
     /** Crushed in the hand: hurt by a share of its own strength, so the strong are not spared. */
-    private static void squeeze(ArmsWielder w, LivingEntity prey) {
+    private static void squeeze(Host host, ArmsWielder w, LivingEntity prey) {
         prey.invulnerableTime = 0;
-        ArmLoot.hurt(w, prey, Math.max(6.0F, prey.getMaxHealth() * 0.04F));
+        hit(host, w, prey, Math.max(6.0F, prey.getMaxHealth() * 0.04F));
     }
 
     /** Beaten into the ground: a heavy blow, and the ground broken where it lands. */
-    private static void slam(ServerLevel level, ArmsWielder w, LivingEntity prey, Vec3 at) {
+    private static void slam(ServerLevel level, Host host, ArmsWielder w, LivingEntity prey, Vec3 at) {
         prey.invulnerableTime = 0;
-        ArmLoot.hurt(w, prey, Math.max(40.0F, prey.getMaxHealth() * 0.25F));
+        hit(host, w, prey, Math.max(40.0F, prey.getMaxHealth() * 0.25F));
         level.sendParticles(ParticleTypes.EXPLOSION, at.x, at.y, at.z, 3, 1.2, 0.4, 1.2, 0);
         level.playSound(null, BlockPos.containing(at), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.6F, 0.6F);
         if (at.distanceTo(w.body().position()) > SPARE) {
@@ -2121,7 +2167,7 @@ public final class Legion {
             arm.goal = e.position().add(0, e.getBbHeight() * 0.5, 0);
             if (arm.tip.distanceTo(arm.goal) < 2.5 + e.getBbWidth()) {
                 e.invulnerableTime = 0;
-                ArmLoot.hurt(w, e, Math.max(20.0F, e.getMaxHealth() * 0.2F));
+                hit(host, w, e, Math.max(20.0F, e.getMaxHealth() * 0.2F));
                 Vec3 away = e.position().subtract(w.body().position()).multiply(1, 0, 1);
                 e.setDeltaMovement((away.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : away.normalize()).scale(2.5).add(0, 0.8, 0));
                 e.hurtMarked = true;

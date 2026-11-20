@@ -50,7 +50,7 @@ final class Screen {
 
     /** Whether a creature is coming at the owner: hostile to them, and drawing nearer (or already near). */
     static boolean coming(ArmsWielder w, LivingEntity foe, Legion.Host host) {
-        if (!Legion.isPrey(w, foe, Legion.huntsPlayers(host))) return false;
+        if (!Legion.isPrey(w, foe, Legion.huntsPlayers(host)) || Legion.untouchable(host, foe, foe.level().getGameTime())) return false;
         LivingEntity owner = w.guarded();
         boolean hostile = foe instanceof Enemy || foe instanceof Mob m && m.getTarget() == owner || foe instanceof Player;
         if (!hostile) return false;
@@ -173,7 +173,7 @@ final class Screen {
                 e.hurtMarked = true;
                 if (host.struck.getOrDefault(e.getId(), Long.MIN_VALUE) < host.swellAt) {
                     e.invulnerableTime = 0;
-                    ArmLoot.hurt(w, e, Math.max(4.0F, e.getMaxHealth() * 0.05F));
+                    Legion.hit(host, w, e, Math.max(4.0F, e.getMaxHealth() * 0.05F));
                     host.struck.put(e.getId(), now);
                 }
             }
@@ -250,7 +250,7 @@ final class Screen {
         foe.setDeltaMovement(fling.x, 0.55, fling.z);
         foe.hurtMarked = true;
         foe.invulnerableTime = 0;
-        ArmLoot.hurt(w, foe, Math.max(2.0F, foe.getMaxHealth() * 0.02F));
+        Legion.hit(host, w, foe, Math.max(2.0F, foe.getMaxHealth() * 0.02F));
         host.struck.put(foe.getId(), now);
         // (thrown off only to keep it away: the arms go after it to finish it)
         host.flung.put(foe.getId(), now);

@@ -268,6 +268,19 @@ public final class Mistress extends SavedData {
         if (her != null) her.react(ownerDied ? ArmsMistress.REACT_COVER : ArmsMistress.REACT_BOW);
     }
 
+    /** Who gave a creature its name, kept on it (the game keeps only the name): what her owner named she spares. */
+    public static final String NAMED_BY = "rangi:namedBy";
+
+    /** A player putting a name tag on a creature: who named it is kept on it. */
+    @SubscribeEvent
+    public static void naming(net.minecraftforge.event.entity.player.PlayerInteractEvent.EntityInteract event) {
+        if (event.getLevel().isClientSide || !(event.getTarget() instanceof net.minecraft.world.entity.LivingEntity named)
+                || named instanceof net.minecraft.world.entity.player.Player) return;
+        var stack = event.getItemStack();
+        if (stack.is(net.minecraft.world.item.Items.NAME_TAG) && stack.hasCustomHoverName())
+            named.getPersistentData().putUUID(NAMED_BY, event.getEntity().getUUID());
+    }
+
     /** She bows when her owner gains a level. */
     @SubscribeEvent
     public static void levelled(net.minecraftforge.event.entity.player.PlayerXpEvent.LevelChange event) {

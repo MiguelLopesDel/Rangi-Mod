@@ -34,10 +34,10 @@ public final class MistressFigure {
     /** What she is doing this frame. */
     public record State(float time, float fury, float headYaw, float pitch, float walk, float stride, float sit, float strike,
                         float halo, float bow, float scorn, float scornYaw, int boredWith, float bored,
-                        float carry, float sleep, float squint, float tuck, float shelter, int snow, float snowT, float cover) {
+                        float carry, float sleep, float squint, float tuck, float shelter, int snow, float snowT, float cover, float lean) {
         /** Standing calm, nothing under way: for previews. */
         public State(float time, float fury, float headYaw, float pitch, float walk, float stride, float sit, float strike) {
-            this(time, fury, headYaw, pitch, walk, stride, sit, strike, time * .9F, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            this(time, fury, headYaw, pitch, walk, stride, sit, strike, time * .9F, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         /** How far she is seated on a hand: sat at rest or borne along, but not asleep (raw, 0 to 1). */
@@ -128,12 +128,14 @@ public final class MistressFigure {
         float scorn = envelope(state.scorn(), .2F, .8F);
         // and her eyes covered with both hands, head bowed (her owner fallen)
         float cover = envelope(state.cover(), .15F, .85F);
+        // leaning back on a wall, arms crossed, one ankle over the other
+        float leaning = (float) Mth.smoothstep(state.lean()) * (1 - state.seat());
         float yawn = state.boredWith() == 0 ? Mth.sin(state.bored() * Mth.PI) : 0;
 
         // gliding she leans into it; sat, she leans back a touch into the palm; bowing, she leans forward
         m.offset(rig.body, 0, lift(time, state.stride(), state.seat()) - 1.2F * bow + 7 * sleep - STOOP_DROP * stoop, 0);
         // borne along she leans into the way; asleep she lies back on the air
-        m.turn(rig.body, x(6 * stride * (1 - sit) - 5 * sit + 6 * state.carry() + 8 * bow - 85 * sleep + throwing[4] + STOOP_LEAN * stoop));
+        m.turn(rig.body, x(6 * stride * (1 - sit) - 5 * sit + 6 * state.carry() + 8 * bow - 7 * leaning - 85 * sleep + throwing[4] + STOOP_LEAN * stoop));
 
         for (int i = 0; i < 2; i++) {
             int s = i == 0 ? -1 : 1;
@@ -184,11 +186,16 @@ public final class MistressFigure {
                 flare = Mth.lerp(throwing[0], flare, throwing[3]);
                 fold *= 1 - throwing[0];
             }
-            // covering her eyes: both hands up over her face, palms in
-            upper = Mth.lerp(cover, upper, -118);
-            lower = Mth.lerp(cover, lower, -96);
-            fold = Mth.lerp(cover, fold, -s * 38);
-            flare = Mth.lerp(cover, flare, 6);
+            // leaning, her arms folded across her waist (the right over the left)
+            upper = Mth.lerp(leaning, upper, -48);
+            lower = Mth.lerp(leaning, lower, -84 - (s < 0 ? 10 : 0));
+            fold = Mth.lerp(leaning, fold, -s * 40);
+            flare = Mth.lerp(leaning, flare, 20);
+            // covering her eyes: each hand up over its own eye, palms in, the elbows out to her sides
+            upper = Mth.lerp(cover, upper, -70);
+            lower = Mth.lerp(cover, lower, -110);
+            fold = Mth.lerp(cover, fold, s * 10);
+            flare = Mth.lerp(cover, flare, 40);
             // asleep, her hands rest folded on her breast
             upper = Mth.lerp(sleep, upper, -38);
             lower = Mth.lerp(sleep, lower, -98);
@@ -229,7 +236,8 @@ public final class MistressFigure {
         int calm = m.bone("mouth"), level = m.bone("mouth_flat"), sly = m.bone("mouth_smirk"), opened = m.bone("mouth_open");
         // (at play with the snow she smiles sidelong; hurling it, her mouth sets)
         boolean playing = snow == ArmsMistress.SNOW_HOLD || snow == ArmsMistress.SNOW_THROW;
-        int mouth = sleep > .5F ? calm : snow == ArmsMistress.SNOW_HURL ? level : playing ? sly
+        // (her eyes covered, never a smile: the level line)
+        int mouth = cover > .05F ? level : sleep > .5F ? calm : snow == ArmsMistress.SNOW_HURL ? level : playing ? sly
                 : strike > .3F || yawn > .3F ? opened : scorn > .1F ? level : state.fury() >= .65F ? sly : state.fury() >= .15F ? level : calm;
         if (mouth < 0) mouth = calm;
         for (int bone : new int[]{calm, level, sly, opened}) m.show(bone, bone == mouth);

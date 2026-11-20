@@ -61,6 +61,14 @@ public final class ArmsMistress extends PathfinderMob {
     private static final EntityDataAccessor<Integer> REACTION = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.INT);
     /** A bow (a great foe of theirs down, a level gained), scorn (a long fall), her eyes covered (they died). */
     public static final int REACT_BOW = 1, REACT_SCORN = 2, REACT_COVER = 3;
+    /** Leaning on a wall, her arms crossed, while her owner stays put. */
+    private static final EntityDataAccessor<Boolean> LEANING = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BOOLEAN);
+    /** A small task of a hand of hers (a CHORE_ kind), and where: the water she fishes in, the flower she picks. */
+    private static final EntityDataAccessor<Byte> CHORE = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BYTE);
+    private static final EntityDataAccessor<net.minecraft.core.BlockPos> CHORE_AT = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BLOCK_POS);
+    public static final int CHORE_NONE = 0, CHORE_FISH = 1, CHORE_FLOWER = 2;
+    /** How long a flower takes: reached for, picked at PICK, the hand gone again at FLOWER (ticks). */
+    public static final int PICK = 30, FLOWER = 50;
     private static final EntityDataAccessor<Boolean> POINTING = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<net.minecraft.core.BlockPos> POINT_AT = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BLOCK_POS);
     /**
@@ -74,7 +82,7 @@ public final class ArmsMistress extends PathfinderMob {
     /** How long each part of it takes (ticks): three scoops, the packing, the longest she holds it, the throws. */
     public static final int GATHER = 60, PACK = 50, HOLD = 200, THROW = 14, HURL = 18;
     /** How long her owner has to stand still near her, with nothing about, before she sits (ticks). */
-    private static final int SETTLE = 100;
+    private static final int SETTLE = 600;
     private static final double REACH = 24;
     private UUID owner;
     private LivingEntity provoker;
@@ -107,7 +115,7 @@ public final class ArmsMistress extends PathfinderMob {
     private int coverAt = -1000;
     private static final float COVER = 100;
     /** Server: how many reactions she has told, when she may bow again, and how far her owner has been falling. */
-    private int reactions, bowAgain;
+    private int reactions, bowAgain, standUntil;
     private float fallPeak;
     /** Client: how long her owner has been away, and how long she has stood idle (ticks). */
     private int ownerAway, idle;
@@ -121,6 +129,15 @@ public final class ArmsMistress extends PathfinderMob {
     /** Client: an animation shown on demand, and when (to test it without waiting for its moment). */
     private Showing showing;
     private int showingAt;
+    /** Client: her lean, eased; how long she has sat (for the pebbles, toppled and begun again after five); when the hand's task began. */
+    private float leanNow, leanO;
+    private int seated, choreSeen;
+    /** Server: where she settles while her owner stays put, facing which way, and whether she leans there (or sits). */
+    private net.minecraft.core.BlockPos restSpot;
+    private float restYaw;
+    private boolean restLeans, restSought;
+    /** Server: when the next fish comes, and when she may next think of a flower (ticks). */
+    private int nextFish = -1, flowerAgain = 2400, choreAt;
     /** Client: her pointing arm, eased. Server: until when she points (ticks), and what she pointed out lately, until when. */
     private float point, pointO;
     private int pointUntil, warnAgain, senseAgain = 1200;
@@ -165,6 +182,9 @@ public final class ArmsMistress extends PathfinderMob {
         entityData.define(SNOW_SPOT, net.minecraft.core.BlockPos.ZERO);
         entityData.define(SNOW_TARGET, -1);
         entityData.define(REACTION, 0);
+        entityData.define(LEANING, false);
+        entityData.define(CHORE, (byte) CHORE_NONE);
+        entityData.define(CHORE_AT, net.minecraft.core.BlockPos.ZERO);
         entityData.define(POINTING, false);
         entityData.define(POINT_AT, net.minecraft.core.BlockPos.ZERO);
     }
@@ -189,6 +209,36 @@ public final class ArmsMistress extends PathfinderMob {
 
     public boolean sitting() {
         return entityData.get(SITTING);
+    }
+
+    /** Client: how far she leans on a wall, arms crossed (0 to 1, eased). */
+    public float lean(float partial) {
+        return net.minecraft.util.Mth.lerp(partial, leanO, leanNow);
+    }
+
+    /** Client: how many pebbles she has stacked beside her, sitting long (0 to 5). */
+    public int pebbles() {
+        return holding(Showing.PEBBLES) ? Math.min(5, (tickCount - showingAt) / 25) : Math.min(5, seated / 80);
+    }
+
+    /** Client: the small task a hand of hers is at (a CHORE_ kind; shown on demand too). */
+    public int chore() {
+        if (holding(Showing.FISH)) return CHORE_FISH;
+        if (holding(Showing.FLOWER) && tickCount - showingAt < FLOWER) return CHORE_FLOWER;
+        return entityData.get(CHORE);
+    }
+
+    /** Client: how long the hand has been at it (ticks). */
+    public float choreTime(float partial) {
+        return (holding(Showing.FISH) || holding(Showing.FLOWER) ? tickCount - showingAt : tickCount - choreSeen) + partial;
+    }
+
+    /** Client: where the hand is at its task: on the water, or at the flower (shown on demand: on the ground ahead). */
+    public Vec3 choreSpot() {
+        if (holding(Showing.FISH) || holding(Showing.FLOWER))
+            return position().add(Vec3.directionFromRotation(0, yBodyRot).scale(2.5)).add(0, holding(Showing.FISH) ? -.1 : .1, 0);
+        net.minecraft.core.BlockPos p = entityData.get(CHORE_AT);
+        return new Vec3(p.getX() + .5, p.getY() + (entityData.get(CHORE) == CHORE_FISH ? .85 : .3), p.getZ() + .5);
     }
 
     /**
@@ -439,6 +489,11 @@ public final class ArmsMistress extends PathfinderMob {
             if (tickCount == 5 || near && ownerAway > 200) bowAt = tickCount;
             ownerAway = near ? 0 : ownerAway + 1;
             idle = walkAnimation.speed() < .05F && tickCount - scornAt > 80 ? idle + 1 : 0;
+            leanO = leanNow;
+            leanNow = net.minecraft.util.Mth.approach(leanNow, entityData.get(LEANING) || holding(Showing.LEAN) ? 1 : 0, .05F);
+            // (sat long, she stacks pebbles beside her; five high, they topple and she begins again)
+            seated = sit > .9F ? seated + 1 : 0;
+            if (seated > 5 * 80 + 120) seated = 0;
             pointO = point;
             point = net.minecraft.util.Mth.approach(point, entityData.get(POINTING) ? 1 : 0, entityData.get(POINTING) ? .15F : .06F);
         } else {
@@ -482,6 +537,11 @@ public final class ArmsMistress extends PathfinderMob {
         LivingEntity fought = master.getLastHurtMob();
         if (fought != null && master.tickCount - master.getLastHurtMobTimestamp() < 200) threats.add(fought);
         if (provoker != null && tickCount - provokedAt < 200) threats.add(provoker);
+        // (and every creature that wronged her owner lately and is about still)
+        long now = now();
+        grudges().forEach((id, g) -> {
+            if (!g.player && g.active(now) && ((ServerLevel) level()).getEntity(id) instanceof LivingEntity e) threats.add(e);
+        });
         threats.addAll(level().getEntitiesOfClass(Mob.class, around, e -> e.getTarget() == master || e.getTarget() == this));
         threats.removeIf(e -> !prey(e, master) || e.distanceToSqr(this) > REACH * REACH * 2 || leftToOwner(e));
         threats.sort(Comparator.comparingDouble(this::distanceToSqr));
@@ -745,6 +805,7 @@ public final class ArmsMistress extends PathfinderMob {
     public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
         if (SNOW.equals(key)) snowSeen = tickCount;
+        if (CHORE.equals(key)) choreSeen = tickCount;
         if (REACTION.equals(key) && level().isClientSide) {
             switch (entityData.get(REACTION) & 3) {
                 case REACT_BOW -> bowAt = tickCount;
@@ -822,7 +883,7 @@ public final class ArmsMistress extends PathfinderMob {
     }
 
     /**
-     * Whom she goes after for a grudge now (not in her passive mode): the nearest who wronged her owner and is about,
+     * Whom she goes after for a grudge now (not in her passive mode): the nearest player who wronged her owner and is about,
      * with all her arms on them; a lesson lasts a few seconds and settles the grudge. Whether one has her now.
      */
     private boolean avenge(LivingEntity master) {
@@ -841,8 +902,10 @@ public final class ArmsMistress extends PathfinderMob {
         }
         LivingEntity nearest = null;
         for (java.util.Map.Entry<UUID, Grudge> held : grudges.entrySet()) {
-            if (!held.getValue().active(now) || !(((ServerLevel) level()).getEntity(held.getKey()) instanceof LivingEntity e) || !e.isAlive()
-                    || e.distanceToSqr(master) > 32 * 32 || e instanceof Player p && (p.isCreative() || p.isSpectator())
+            // (only players are gone after one at a time: creatures that wronged her owner are fought by her legion
+            // as a whole, with as many arms as all of them together call for: see targets)
+            if (!held.getValue().active(now) || !(((ServerLevel) level()).getEntity(held.getKey()) instanceof Player e) || !e.isAlive()
+                    || e.distanceToSqr(master) > 32 * 32 || e.isCreative() || e.isSpectator()
                     || master.isAlliedTo(e) || leftToOwner(e)) continue;
             if (nearest == null || e.distanceToSqr(this) < nearest.distanceToSqr(this)) nearest = e;
         }
@@ -903,6 +966,8 @@ public final class ArmsMistress extends PathfinderMob {
             bowAgain = tickCount + 200;
         }
         entityData.set(REACTION, kind | ++reactions << 2);
+        // (she stands for it: answered sat, the moment would be lost in the sitting)
+        standUntil = tickCount + 80;
     }
 
     /** A long fall of her owner's (more than ten blocks), once they land: she scorns it. */
@@ -913,6 +978,153 @@ public final class ArmsMistress extends PathfinderMob {
         }
         if (fallPeak > 10) react(REACT_SCORN);
         fallPeak = 0;
+    }
+
+    // ------------------------------------------------------------------ her quiet hours
+
+    /**
+     * Her owner staying put: she settles beside their bed, their fire or their chest (sat, facing it), or failing
+     * those, against a wall near them (leaning, arms crossed). Whether she is settling or settled.
+     */
+    private boolean settle(ServerPlayer master) {
+        if (ownerStill < SETTLE || Legion.risen(wielder)) {
+            restSpot = null;
+            restSought = false;
+            entityData.set(LEANING, false);
+            return false;
+        }
+        if (!restSought) {
+            restSought = true;
+            findRest(master);
+        }
+        if (restSpot == null) return false;
+        Vec3 to = Vec3.atBottomCenterOf(restSpot);
+        if (distanceToSqr(to) > .6 * .6) {
+            entityData.set(SITTING, false);
+            entityData.set(LEANING, false);
+            if (!getNavigation().moveTo(to.x, to.y, to.z, 1.0)) restSpot = null;
+            return restSpot != null;
+        }
+        getNavigation().stop();
+        setYRot(restYaw);
+        setYBodyRot(restYaw);
+        setYHeadRot(restYaw);
+        entityData.set(SITTING, !restLeans);
+        entityData.set(LEANING, restLeans);
+        return true;
+    }
+
+    /** The place for her to settle about her owner, if there is one (see settle). */
+    private void findRest(ServerPlayer master) {
+        net.minecraft.core.BlockPos at = master.blockPosition(), thing = null;
+        for (net.minecraft.core.BlockPos p : net.minecraft.core.BlockPos.betweenClosed(at.offset(-6, -2, -6), at.offset(6, 2, 6))) {
+            var block = level().getBlockState(p).getBlock();
+            if (!(block instanceof net.minecraft.world.level.block.BedBlock || block instanceof net.minecraft.world.level.block.CampfireBlock
+                    || block instanceof net.minecraft.world.level.block.ChestBlock || block instanceof net.minecraft.world.level.block.BarrelBlock
+                    || block instanceof net.minecraft.world.level.block.EnderChestBlock)) continue;
+            if (thing == null || p.distSqr(at) < thing.distSqr(at)) thing = p.immutable();
+        }
+        if (thing != null) {
+            for (net.minecraft.core.Direction side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                net.minecraft.core.BlockPos spot = thing.relative(side);
+                if (!free(spot) || spot.equals(at)) continue;
+                restSpot = spot;
+                restYaw = side.getOpposite().toYRot();
+                restLeans = false;
+                return;
+            }
+        }
+        double best = Double.MAX_VALUE;
+        for (net.minecraft.core.BlockPos p : net.minecraft.core.BlockPos.betweenClosed(at.offset(-4, -1, -4), at.offset(4, 1, 4))) {
+            if (p.distSqr(at) < 2 || p.distSqr(at) >= best || !free(p)) continue;
+            for (net.minecraft.core.Direction side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                net.minecraft.core.BlockPos wall = p.relative(side);
+                if (!level().getBlockState(wall).isFaceSturdy(level(), wall, side.getOpposite())
+                        || !level().getBlockState(wall.above()).isFaceSturdy(level(), wall.above(), side.getOpposite())) continue;
+                best = p.distSqr(at);
+                restSpot = p.immutable();
+                restYaw = side.getOpposite().toYRot();
+                restLeans = true;
+                break;
+            }
+        }
+    }
+
+    /** Room for her to stand there, safely. */
+    private boolean free(net.minecraft.core.BlockPos feet) {
+        return safe(feet) && level().noCollision(this, getBoundingBox().move(Vec3.atBottomCenterOf(feet).subtract(position())));
+    }
+
+    /**
+     * Her owner fishing: a hand of hers rests in the water near their float, and now and then brings up a fish of
+     * its own (what the water gives, as to a rod) and sends it to them.
+     */
+    private void fish(ServerPlayer master) {
+        var hook = master.fishing;
+        if (hook == null || !hook.isAlive() || hook.distanceToSqr(this) > 16 * 16) {
+            if (entityData.get(CHORE) == CHORE_FISH) entityData.set(CHORE, (byte) CHORE_NONE);
+            nextFish = -1;
+            return;
+        }
+        if (entityData.get(CHORE) != CHORE_FISH) {
+            net.minecraft.core.BlockPos water = null, bob = hook.blockPosition();
+            for (net.minecraft.core.BlockPos p : net.minecraft.core.BlockPos.betweenClosed(bob.offset(-3, -1, -3), bob.offset(3, 0, 3))) {
+                if (p.equals(bob) || !level().getFluidState(p).is(net.minecraft.tags.FluidTags.WATER) || !level().getBlockState(p.above()).isAir()) continue;
+                if (water == null || p.distSqr(blockPosition()) < water.distSqr(blockPosition())) water = p.immutable();
+            }
+            if (water == null) return;
+            entityData.set(CHORE_AT, water);
+            entityData.set(CHORE, (byte) CHORE_FISH);
+            nextFish = tickCount + 400 + random.nextInt(500);
+            return;
+        }
+        if (tickCount < nextFish) return;
+        nextFish = tickCount + 400 + random.nextInt(500);
+        ServerLevel server = (ServerLevel) level();
+        Vec3 at = Vec3.atCenterOf(entityData.get(CHORE_AT)).add(0, .6, 0);
+        var params = new net.minecraft.world.level.storage.loot.LootParams.Builder(server)
+                .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN, at)
+                .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL, net.minecraft.world.item.ItemStack.EMPTY)
+                .create(net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.FISHING);
+        for (net.minecraft.world.item.ItemStack stack : server.getServer().getLootData()
+                .getLootTable(net.minecraft.world.level.storage.loot.BuiltInLootTables.FISHING_FISH).getRandomItems(params)) {
+            var item = new net.minecraft.world.entity.item.ItemEntity(server, at.x, at.y, at.z, stack);
+            item.setDeltaMovement(Vec3.ZERO);
+            server.addFreshEntity(item);
+            io.github.miguellopesdel.rangi.arms.ArmLoot.deliver(master, item);
+        }
+        server.sendParticles(ParticleTypes.SPLASH, at.x, at.y - .5, at.z, 12, .3, .1, .3, .1);
+        server.playSound(null, at.x, at.y, at.z, SoundEvents.FISHING_BOBBER_SPLASH, SoundSource.NEUTRAL, .6F, 1.2F);
+    }
+
+    /** Now and then, idle, she picks a flower near and gives it to her owner (a hand reaches it, plucks it, and it flies to them). */
+    private void flower(ServerPlayer master) {
+        if (entityData.get(CHORE) == CHORE_FLOWER) {
+            int t = tickCount - choreAt;
+            net.minecraft.core.BlockPos p = entityData.get(CHORE_AT);
+            if (t == PICK && level().getBlockState(p).is(net.minecraft.tags.BlockTags.SMALL_FLOWERS)) {
+                net.minecraft.world.item.ItemStack stack = new net.minecraft.world.item.ItemStack(level().getBlockState(p).getBlock());
+                level().removeBlock(p, false);
+                var item = new net.minecraft.world.entity.item.ItemEntity(level(), p.getX() + .5, p.getY() + .5, p.getZ() + .5, stack);
+                item.setDeltaMovement(Vec3.ZERO);
+                level().addFreshEntity(item);
+                io.github.miguellopesdel.rangi.arms.ArmLoot.deliver(master, item);
+            }
+            if (t >= FLOWER) entityData.set(CHORE, (byte) CHORE_NONE);
+            return;
+        }
+        if (entityData.get(CHORE) != CHORE_NONE || --flowerAgain > 0) return;
+        flowerAgain = 2400 + random.nextInt(3600);
+        if (Legion.risen(wielder) || random.nextFloat() > .5F) return;
+        net.minecraft.core.BlockPos at = blockPosition(), best = null;
+        for (net.minecraft.core.BlockPos p : net.minecraft.core.BlockPos.betweenClosed(at.offset(-7, -2, -7), at.offset(7, 2, 7))) {
+            if (!level().getBlockState(p).is(net.minecraft.tags.BlockTags.SMALL_FLOWERS)) continue;
+            if (best == null || p.distSqr(at) < best.distSqr(at)) best = p.immutable();
+        }
+        if (best == null) return;
+        entityData.set(CHORE_AT, best);
+        entityData.set(CHORE, (byte) CHORE_FLOWER);
+        choreAt = tickCount;
     }
 
     /** While she points: facing it, still (unless her owner is getting away from her). Whether she is pointing. */
@@ -1006,7 +1218,9 @@ public final class ArmsMistress extends PathfinderMob {
      */
     private void arms(LivingEntity master) {
         MistressMode mode = mode();
-        List<LivingEntity> foes = mode == MistressMode.PASSIVE || master.level() != level() ? List.of() : targets(master);
+        List<LivingEntity> foes = mode == MistressMode.PASSIVE || master.level() != level() ? List.of() : new ArrayList<>(targets(master));
+        // (keeping her owner, whatever threatens them about them calls her arms too, not only what has struck already)
+        if (mode == MistressMode.DEFENSIVE && master.level() == level()) foes.addAll(threats(master));
         boolean called = !foes.isEmpty();
         quiet = called ? 0 : quiet + 1;
         if (called) {
@@ -1016,15 +1230,19 @@ public final class ArmsMistress extends PathfinderMob {
         } else if (Legion.risen(wielder) && (mode == MistressMode.PASSIVE || quiet > QUIET)) Legion.dismiss(wielder);
     }
 
+    /** What threatens her owner (or her) about them, as far round as she keeps guard: what her arms go for, defending. */
+    private List<LivingEntity> threats(LivingEntity master) {
+        return level().getEntitiesOfClass(Mob.class, master.getBoundingBox().inflate(MistressWielder.ROUND), m -> m.isAlive()
+                && m.distanceTo(master) <= MistressWielder.ROUND && Legion.threat(wielder, m) && prey(m, master) && !wielder.spares(m))
+                .stream().map(m -> (LivingEntity) m).toList();
+    }
+
     /**
      * How many arms the fight calls for (see Muster): asked by what she would strike, and, keeping her owner's
      * back, by every hostile thing about them too.
      */
     private int called(List<LivingEntity> foes, LivingEntity master) {
         java.util.Set<LivingEntity> all = new java.util.HashSet<>(foes);
-        if (mode() == MistressMode.DEFENSIVE)
-            all.addAll(level().getEntitiesOfClass(Mob.class, master.getBoundingBox().inflate(18),
-                    m -> m instanceof net.minecraft.world.entity.monster.Enemy && m.isAlive()));
         double asked = 0;
         for (LivingEntity e : all) asked += Muster.need(e.getMaxHealth());
         return Muster.arms(asked, MistressWielder.ARMS);
@@ -1129,6 +1347,7 @@ public final class ArmsMistress extends PathfinderMob {
             ServerPlayer master = owner();
             if (master == null) {
                 entityData.set(SITTING, false);
+                entityData.set(LEANING, false);
                 return;
             }
             boolean still = ownerLast != null && master.position().distanceToSqr(ownerLast) < .04 * .04;
@@ -1139,19 +1358,27 @@ public final class ArmsMistress extends PathfinderMob {
             warn(master);
             sense(master);
             fall(master);
+            fish(master);
+            flower(master);
             if (!avenge(master)) arms(master);
             if (snowPlay(master)) {
                 entityData.set(SITTING, false);
+                entityData.set(LEANING, false);
                 return;
             }
-            boolean rest = mode() == MistressMode.PASSIVE && ownerStill > SETTLE && distanceToSqr(master) < 6 * 6;
+            if (pointing(master)) return;
+            boolean standing = tickCount < standUntil;
+            if (standing) {
+                entityData.set(SITTING, false);
+                entityData.set(LEANING, false);
+            } else if (settle(master)) return;
+            boolean rest = !standing && mode() == MistressMode.PASSIVE && ownerStill > SETTLE && distanceToSqr(master) < 6 * 6;
             entityData.set(SITTING, rest);
             if (rest) {
                 getNavigation().stop();
                 getLookControl().setLookAt(master, 10, 10);
                 return;
             }
-            if (pointing(master)) return;
             follow(master);
             watch(master);
         }

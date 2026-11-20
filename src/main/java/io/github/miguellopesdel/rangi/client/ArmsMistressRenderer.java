@@ -81,7 +81,7 @@ public final class ArmsMistressRenderer extends EntityRenderer<ArmsMistress> {
                     Math.max(ClientMistress.strike(mistress.getId(), mistress.level().getGameTime() + partial), mistress.pointing(partial)), mistress.halo(partial),
                     mistress.bow(partial), mistress.scorn(partial), mistress.scornYaw(partial), mistress.boredWith(), mistress.bored(partial),
                     mistress.carry(partial), mistress.asleep(partial), mistress.squint(partial), mistress.tuck(partial), mistress.shelter(partial),
-                    mistress.snowPhase(), mistress.snowTime(partial), mistress.cover(partial)));
+                    mistress.snowPhase(), mistress.snowTime(partial), mistress.cover(partial), mistress.lean(partial)));
             pose.pushPose();
             pose.mulPose(Axis.YP.rotationDegrees(-body));
             pose.scale(MistressFigure.SCALE, MistressFigure.SCALE, MistressFigure.SCALE);
@@ -98,7 +98,30 @@ public final class ArmsMistressRenderer extends EntityRenderer<ArmsMistress> {
             rig.model.render(pose, buffers.getBuffer(RenderType.eyes(GLOW)), LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, true, bright);
             pose.popPose();
         }
+        pebbles(pose, Mth.rotLerp(partial, mistress.yBodyRotO, mistress.yBodyRot), mistress.pebbles(), buffers, light);
         super.render(mistress, yaw, partial, pose, buffers, light);
+    }
+
+    private static final ResourceLocation STONE = ResourceLocation.fromNamespaceAndPath("minecraft", "textures/block/cobblestone.png");
+
+    /** The pebbles she has stacked on the ground beside her, sitting long: each a little smaller, each turned its own way. */
+    private static void pebbles(PoseStack pose, float body, int count, MultiBufferSource buffers, int light) {
+        if (count <= 0) return;
+        pose.pushPose();
+        pose.mulPose(Axis.YP.rotationDegrees(-body));
+        org.joml.Matrix4f m = pose.last().pose();
+        var out = buffers.getBuffer(RenderType.entityCutoutNoCull(STONE));
+        float y = 0;
+        for (int i = 0; i < count; i++) {
+            float h = .055F - .006F * i, w = h * (1.5F - .1F * i), turn = i * 1.3F;
+            org.joml.Vector3f x = m.transformDirection(new org.joml.Vector3f(Mth.cos(turn) * w, 0, Mth.sin(turn) * w), new org.joml.Vector3f());
+            org.joml.Vector3f up = m.transformDirection(new org.joml.Vector3f(0, h, 0), new org.joml.Vector3f());
+            org.joml.Vector3f z = m.transformDirection(new org.joml.Vector3f(-Mth.sin(turn) * w, 0, Mth.cos(turn) * w), new org.joml.Vector3f());
+            org.joml.Vector3f at = m.transformPosition(new org.joml.Vector3f(.8F + .01F * (i % 2), y + h, .45F), new org.joml.Vector3f());
+            cube(out, at, x, up, z, light);
+            y += 2 * h;
+        }
+        pose.popPose();
     }
 
     private static final ResourceLocation SNOW = ResourceLocation.fromNamespaceAndPath("minecraft", "textures/block/snow.png");

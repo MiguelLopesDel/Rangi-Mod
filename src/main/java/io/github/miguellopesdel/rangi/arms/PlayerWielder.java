@@ -51,6 +51,12 @@ public record PlayerWielder(ServerPlayer player) implements ArmsWielder {
         return true;
     }
 
+    /** A player's arms keep their back only. */
+    @Override
+    public double guardsAllRound() {
+        return 0;
+    }
+
     /** Every blow lands whole. */
     @Override
     public float temper(LivingEntity victim, float damage) {

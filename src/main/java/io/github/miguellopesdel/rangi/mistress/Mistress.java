@@ -45,6 +45,8 @@ public final class Mistress extends SavedData {
     private UUID owner;
     private boolean called;
     private MistressMode mode = MistressMode.DEFENSIVE;
+    /** What she holds against whom (kept with her, not her body: she remembers across worlds' reloads and her returns). */
+    final java.util.Map<UUID, Grudge> grudges = new java.util.HashMap<>();
     /** True only while this class itself takes her body out of the world. */
     private static boolean departing;
 
@@ -58,6 +60,14 @@ public final class Mistress extends SavedData {
         if (tag.hasUUID("Owner")) m.owner = tag.getUUID("Owner");
         m.called = tag.getBoolean("Called");
         m.mode = MistressMode.byId(tag.getInt("Mode"));
+        CompoundTag held = tag.getCompound("Grudges");
+        for (String id : held.getAllKeys()) {
+            try {
+                m.grudges.put(UUID.fromString(id), Grudge.load(held.getCompound(id)));
+            } catch (IllegalArgumentException ignored) {
+                // (not one of hers)
+            }
+        }
         return m;
     }
 
@@ -67,6 +77,9 @@ public final class Mistress extends SavedData {
         if (owner != null) tag.putUUID("Owner", owner);
         tag.putBoolean("Called", called);
         tag.putInt("Mode", mode.ordinal());
+        CompoundTag held = new CompoundTag();
+        grudges.forEach((id, g) -> held.put(id.toString(), g.save()));
+        tag.put("Grudges", held);
         return tag;
     }
 

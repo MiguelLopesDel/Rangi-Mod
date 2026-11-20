@@ -78,7 +78,7 @@ public final class ArmsMistressRenderer extends EntityRenderer<ArmsMistress> {
             MistressFigure.pose(rig, new MistressFigure.State(mistress.tickCount + partial, mistress.fury(partial),
                     Mth.clamp(Mth.wrapDegrees(body - head), -50, 50), mistress.getXRot(), mistress.walkAnimation.position(partial),
                     mistress.walkAnimation.speed(partial), mistress.sit(partial),
-                    ClientMistress.strike(mistress.getId(), mistress.level().getGameTime() + partial), mistress.halo(partial),
+                    Math.max(ClientMistress.strike(mistress.getId(), mistress.level().getGameTime() + partial), mistress.pointing(partial)), mistress.halo(partial),
                     mistress.bow(partial), mistress.scorn(partial), mistress.scornYaw(partial), mistress.boredWith(), mistress.bored(partial),
                     mistress.carry(partial), mistress.asleep(partial), mistress.squint(partial), mistress.tuck(partial), mistress.shelter(partial),
                     mistress.snowPhase(), mistress.snowTime(partial)));

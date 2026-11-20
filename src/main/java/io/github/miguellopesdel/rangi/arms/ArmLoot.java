@@ -135,6 +135,11 @@ public final class ArmLoot {
         }
     }
 
+    /** Whether an item is already on its way to someone. */
+    public static boolean carried(ItemEntity item) {
+        return item.getPersistentData().getBoolean(COURIER);
+    }
+
     /** Any item a hand has got for its owner (a mined ore's drop, say), sent to them the way loot is. */
     public static void deliver(ServerPlayer owner, ItemEntity item) {
         if (item.getItem().isEmpty() || !(item.level() instanceof ServerLevel level) || owner.serverLevel() != level) return;

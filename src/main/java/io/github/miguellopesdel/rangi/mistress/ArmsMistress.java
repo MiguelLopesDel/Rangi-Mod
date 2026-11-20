@@ -56,6 +56,9 @@ public final class ArmsMistress extends PathfinderMob {
     private static final EntityDataAccessor<Byte> SNOW = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<net.minecraft.core.BlockPos> SNOW_SPOT = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BLOCK_POS);
     private static final EntityDataAccessor<Integer> SNOW_TARGET = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.INT);
+    /** Pointing something out to her owner: whether she is, and what at (a danger, an ore). */
+    private static final EntityDataAccessor<Boolean> POINTING = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<net.minecraft.core.BlockPos> POINT_AT = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BLOCK_POS);
     /**
      * Not at it; gathering snow with a hand of shadow; packing it into a ball; holding it ready; throwing it at her
      * owner; hurling it at a foe; gathering it stooped, with her own hands; walking to the snow.
@@ -77,21 +80,18 @@ public final class ArmsMistress extends PathfinderMob {
     /** How long nothing has called for her legion (ticks); after a while, it sinks. */
     private int quiet;
     private static final int QUIET = 100;
-    /**
-     * Who wronged her owner (or her), by who they are: when they first and last did, how many blows and how much,
-     * whether one of them came while her owner was low, and whether her owner struck them first.
-     */
-    private final java.util.Map<UUID, Grudge> grudges = new java.util.HashMap<>();
-    /** Players her owner struck, and when: one who only struck back was not the one who began it. */
-    private final java.util.Map<UUID, Integer> ownerStruck = new java.util.HashMap<>();
+    /** Players her owner struck, and when (game time): one who only struck back was not the one who began it. */
+    private final java.util.Map<UUID, Long> ownerStruck = new java.util.HashMap<>();
+    /** When she may next close her owner's own dome over them, low on life (ticks). */
+    private int shelterAgain;
     /** The one she is teaching a lesson, and until when (ticks); null when no one. */
     private UUID scolding;
     private int scoldUntil;
     /** How long she has been far from her owner without getting nearer (ticks). */
     private int stuck;
     private double lastGap = Double.MAX_VALUE;
-    /** How long a grudge is kept, how long a lesson lasts, and how much life a lesson always leaves them. */
-    private static final int GRUDGE = 6000, SCOLD = 80, BEGAN = 200;
+    /** How long a lesson lasts, and how long a blow back counts as answering her owner's (ticks). */
+    private static final int SCOLD = 80, BEGAN = 200;
     private static final float SPARED_LIFE = 6;
     /** Client: how roused she is, 0 at rest to 1 in her aggressive mode, eased. */
     private float fury, furyO;
@@ -111,6 +111,12 @@ public final class ArmsMistress extends PathfinderMob {
     /** Client: an animation shown on demand, and when (to test it without waiting for its moment). */
     private Showing showing;
     private int showingAt;
+    /** Client: her pointing arm, eased. Server: until when she points (ticks), and what she pointed out lately, until when. */
+    private float point, pointO;
+    private int pointUntil, warnAgain, senseAgain = 1200;
+    private final java.util.Map<Object, Integer> pointedOut = new java.util.HashMap<>();
+    /** How long she points; how long before the same thing is pointed out again (ticks). */
+    private static final int POINT = 40, AGAIN = 600;
     /** Server: when her present part of the game of snow began, and how long until she may play again (ticks). */
     private int snowAt, snowRest = 200;
     /** Client: when the present part of the game of snow began here (its phases come from the server). */
@@ -148,6 +154,8 @@ public final class ArmsMistress extends PathfinderMob {
         entityData.define(SNOW, (byte) SNOW_NONE);
         entityData.define(SNOW_SPOT, net.minecraft.core.BlockPos.ZERO);
         entityData.define(SNOW_TARGET, -1);
+        entityData.define(POINTING, false);
+        entityData.define(POINT_AT, net.minecraft.core.BlockPos.ZERO);
     }
 
     void bind(UUID owner, MistressMode mode) {
@@ -192,6 +200,11 @@ public final class ArmsMistress extends PathfinderMob {
     public void scorned(int attacker) {
         scornAt = tickCount;
         scornFrom = attacker;
+    }
+
+    /** Client: how far her arm is raised to point something out (0 to 1, eased). */
+    public float pointing(float partial) {
+        return net.minecraft.util.Mth.lerp(partial, pointO, point);
     }
 
     /** Client: how far through her bow (0 to 1; 0 when not bowing). */
@@ -407,6 +420,8 @@ public final class ArmsMistress extends PathfinderMob {
             if (tickCount == 5 || near && ownerAway > 200) bowAt = tickCount;
             ownerAway = near ? 0 : ownerAway + 1;
             idle = walkAnimation.speed() < .05F && tickCount - scornAt > 80 ? idle + 1 : 0;
+            pointO = point;
+            point = net.minecraft.util.Mth.approach(point, entityData.get(POINTING) ? 1 : 0, entityData.get(POINTING) ? .15F : .06F);
         } else {
             LivingEntity master = owner();
             entityData.set(OWNER, master == null ? -1 : master.getId());
@@ -437,7 +452,7 @@ public final class ArmsMistress extends PathfinderMob {
         if (mode == MistressMode.PASSIVE) return List.of();
         AABB around = getBoundingBox().inflate(REACH, REACH / 2, REACH);
         if (mode == MistressMode.AGGRESSIVE) {
-            List<LivingEntity> all = level().getEntitiesOfClass(LivingEntity.class, around, e -> prey(e, master));
+            List<LivingEntity> all = level().getEntitiesOfClass(LivingEntity.class, around, e -> prey(e, master) && !leftToOwner(e));
             all.sort(Comparator.comparingDouble(this::distanceToSqr));
             return all;
         }
@@ -449,7 +464,7 @@ public final class ArmsMistress extends PathfinderMob {
         if (fought != null && master.tickCount - master.getLastHurtMobTimestamp() < 200) threats.add(fought);
         if (provoker != null && tickCount - provokedAt < 200) threats.add(provoker);
         threats.addAll(level().getEntitiesOfClass(Mob.class, around, e -> e.getTarget() == master || e.getTarget() == this));
-        threats.removeIf(e -> !prey(e, master) || e.distanceToSqr(this) > REACH * REACH * 2);
+        threats.removeIf(e -> !prey(e, master) || e.distanceToSqr(this) > REACH * REACH * 2 || leftToOwner(e));
         threats.sort(Comparator.comparingDouble(this::distanceToSqr));
         return threats;
     }
@@ -715,39 +730,62 @@ public final class ArmsMistress extends PathfinderMob {
 
     // ------------------------------------------------------------------ her grudges
 
+    /** What she holds against whom (kept by {@link Mistress}, so it outlives this body). */
+    private java.util.Map<UUID, Grudge> grudges() {
+        return Mistress.get(getServer()).grudges;
+    }
+
+    private long now() {
+        return level().getGameTime();
+    }
+
     /** Server: someone struck her owner (or her) so hard. */
     public void wronged(LivingEntity attacker, float amount) {
         if (attacker == this || attacker instanceof ArmsMistress || attacker.getUUID().equals(owner)) return;
-        Grudge g = grudges.computeIfAbsent(attacker.getUUID(), k -> new Grudge());
+        long now = now();
+        Grudge g = grudges().computeIfAbsent(attacker.getUUID(), k -> new Grudge());
         if (g.blows == 0) {
-            g.first = tickCount;
-            Integer began = ownerStruck.get(attacker.getUUID());
-            g.provoked = began != null && tickCount - began < BEGAN;
+            g.first = now;
+            g.player = attacker instanceof Player;
+            Long began = ownerStruck.get(attacker.getUUID());
+            g.provoked = began != null && now - began < BEGAN;
         }
-        g.last = tickCount;
+        g.last = now;
         g.blows++;
         g.dealt += amount;
         LivingEntity master = owner();
         if (master != null && master.getHealth() - amount <= master.getMaxHealth() * .4F) g.whileLow = true;
+        Mistress.get(getServer()).setDirty();
     }
 
     /** Server: her owner struck this player (so a blow back from them is not the start of anything). */
     public void ownerStruck(LivingEntity victim) {
-        if (victim instanceof Player) ownerStruck.put(victim.getUUID(), tickCount);
+        if (victim instanceof Player) ownerStruck.put(victim.getUUID(), now());
     }
 
-    /** Whether she holds this one's wrongs against them still. */
+    /** Whether she acts on this one's wrongs still. */
     public boolean holdsGrudge(Entity e) {
-        Grudge g = grudges.get(e.getUUID());
-        return g != null && tickCount - g.last < GRUDGE;
+        Grudge g = grudges().get(e.getUUID());
+        return g != null && g.active(now());
     }
 
     /** As much of a blow as she lets land: a player she is teaching a lesson is hit lightly and never brought low. */
     public float temper(LivingEntity victim, float damage) {
         if (!(victim instanceof Player) || mode() == MistressMode.AGGRESSIVE) return damage;
-        Grudge g = grudges.get(victim.getUUID());
+        Grudge g = grudges().get(victim.getUUID());
         if (g != null && g.enemy(true)) return damage;
         return Math.min(Math.min(damage, 2), Math.max(0, victim.getHealth() + victim.getAbsorptionAmount() - SPARED_LIFE));
+    }
+
+    /**
+     * Whether a foe is her owner's own fight, left to them: one they are striking at close quarters, not much for
+     * them, while they are winning (above half their life). Once they are not, it is hers too.
+     */
+    public boolean leftToOwner(LivingEntity foe) {
+        LivingEntity master = owner();
+        if (master == null || master.getLastHurtMob() != foe || master.tickCount - master.getLastHurtMobTimestamp() > 60) return false;
+        if (foe.distanceToSqr(master) > 5 * 5 || foe instanceof net.minecraft.world.entity.monster.Creeper) return false;
+        return master.getHealth() > master.getMaxHealth() * .5F && foe.getMaxHealth() <= master.getMaxHealth() * 5;
     }
 
     /**
@@ -755,20 +793,24 @@ public final class ArmsMistress extends PathfinderMob {
      * with all her arms on them; a lesson lasts a few seconds and settles the grudge. Whether one has her now.
      */
     private boolean avenge(LivingEntity master) {
-        grudges.values().removeIf(g -> tickCount - g.last >= GRUDGE);
-        ownerStruck.values().removeIf(at -> tickCount - at >= BEGAN);
+        long now = now();
+        java.util.Map<UUID, Grudge> grudges = grudges();
+        if (grudges.values().removeIf(g -> !g.kept(now))) Mistress.get(getServer()).setDirty();
+        ownerStruck.values().removeIf(at -> now - at >= BEGAN);
         if (mode() == MistressMode.PASSIVE || grudges.isEmpty()) return false;
         if (scolding != null) {
             if (tickCount < scoldUntil && ((ServerLevel) level()).getEntity(scolding) instanceof LivingEntity p && p.isAlive()) return true;
             grudges.remove(scolding);
+            Mistress.get(getServer()).setDirty();
             scolding = null;
             Legion.dismiss(wielder);
             return false;
         }
         LivingEntity nearest = null;
-        for (UUID id : grudges.keySet()) {
-            if (!(((ServerLevel) level()).getEntity(id) instanceof LivingEntity e) || !e.isAlive() || e.distanceToSqr(master) > 32 * 32
-                    || e instanceof Player p && (p.isCreative() || p.isSpectator()) || master.isAlliedTo(e)) continue;
+        for (java.util.Map.Entry<UUID, Grudge> held : grudges.entrySet()) {
+            if (!held.getValue().active(now) || !(((ServerLevel) level()).getEntity(held.getKey()) instanceof LivingEntity e) || !e.isAlive()
+                    || e.distanceToSqr(master) > 32 * 32 || e instanceof Player p && (p.isCreative() || p.isSpectator())
+                    || master.isAlliedTo(e) || leftToOwner(e)) continue;
             if (nearest == null || e.distanceToSqr(this) < nearest.distanceToSqr(this)) nearest = e;
         }
         if (nearest == null) return false;
@@ -780,6 +822,130 @@ public final class ArmsMistress extends PathfinderMob {
             scoldUntil = tickCount + SCOLD;
         }
         return true;
+    }
+
+    /**
+     * An enemy of old come back (one she only remembers now): she keeps her eyes on them, and between them and her
+     * owner when they come near. Whether one has her eyes.
+     */
+    private boolean watch(LivingEntity master) {
+        long now = now();
+        Player seen = null;
+        for (java.util.Map.Entry<UUID, Grudge> held : grudges().entrySet()) {
+            Grudge g = held.getValue();
+            if (!g.player || g.active(now) || !g.kept(now)) continue;
+            Player p = level().getPlayerByUUID(held.getKey());
+            if (p != null && p.isAlive() && !p.isSpectator() && p.distanceToSqr(master) < 24 * 24
+                    && (seen == null || p.distanceToSqr(master) < seen.distanceToSqr(master))) seen = p;
+        }
+        if (seen == null) return false;
+        getLookControl().setLookAt(seen, 30, 30);
+        if (seen.distanceToSqr(master) < 8 * 8) {
+            Vec3 between = master.position().lerp(seen.position(), .35);
+            getNavigation().moveTo(between.x, between.y, between.z, 1.3);
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ looking after her owner
+
+    /**
+     * She points it out to her owner: turns to it and raises her arm at it, for a moment. The same thing (a creature,
+     * or a place) is not pointed out again for a while. Whether she does now.
+     */
+    private boolean pointAt(Object what, Vec3 at) {
+        Integer last = pointedOut.get(what);
+        if (last != null && tickCount - last < AGAIN) return false;
+        pointedOut.put(what, tickCount);
+        entityData.set(POINT_AT, net.minecraft.core.BlockPos.containing(at));
+        entityData.set(POINTING, true);
+        pointUntil = tickCount + POINT;
+        return true;
+    }
+
+    /** While she points: facing it, still (unless her owner is getting away from her). Whether she is pointing. */
+    private boolean pointing(LivingEntity master) {
+        if (!entityData.get(POINTING)) return false;
+        if (tickCount >= pointUntil) {
+            entityData.set(POINTING, false);
+            return false;
+        }
+        Vec3 at = Vec3.atCenterOf(entityData.get(POINT_AT));
+        getLookControl().setLookAt(at.x, at.y, at.z, 40, 40);
+        float yaw = (float) (Math.toDegrees(Math.atan2(at.z - getZ(), at.x - getX())) - 90);
+        setYRot(yaw);
+        setYBodyRot(yaw);
+        if (distanceToSqr(master) < 12 * 12) getNavigation().stop();
+        return true;
+    }
+
+    /**
+     * Dangers about her owner, pointed out: a creeper behind them or about to go off, lava close to them, a sheer drop
+     * just ahead of them. Looked for every half second.
+     */
+    private void warn(ServerPlayer master) {
+        pointedOut.values().removeIf(at -> tickCount - at >= AGAIN);
+        if (tickCount < warnAgain || tickCount % 10 != 0 || master.level() != level()) return;
+        Vec3 look = master.getLookAngle().multiply(1, 0, 1);
+        for (net.minecraft.world.entity.monster.Creeper c : level().getEntitiesOfClass(net.minecraft.world.entity.monster.Creeper.class,
+                master.getBoundingBox().inflate(12), net.minecraft.world.entity.LivingEntity::isAlive)) {
+            Vec3 to = c.position().subtract(master.position()).multiply(1, 0, 1);
+            boolean behind = look.lengthSqr() > 1e-6 && to.lengthSqr() > 1e-6 && to.normalize().dot(look.normalize()) < .2;
+            if ((behind || c.getSwellDir() > 0) && pointAt(c.getUUID(), c.getEyePosition())) {
+                warnAgain = tickCount + 60;
+                return;
+            }
+        }
+        net.minecraft.core.BlockPos feet = master.blockPosition();
+        for (net.minecraft.core.BlockPos p : net.minecraft.core.BlockPos.betweenClosed(feet.offset(-3, -2, -3), feet.offset(3, 1, 3))) {
+            if (level().getFluidState(p).is(net.minecraft.tags.FluidTags.LAVA) && pointAt(p.immutable(), Vec3.atCenterOf(p))) {
+                warnAgain = tickCount + 60;
+                return;
+            }
+        }
+        if (look.lengthSqr() < 1e-6 || !master.onGround()) return;
+        Vec3 ahead = master.position().add(look.normalize().scale(2));
+        net.minecraft.core.BlockPos edge = net.minecraft.core.BlockPos.containing(ahead.x, master.getY() - .5, ahead.z);
+        int depth = 0;
+        while (depth < 8 && level().getBlockState(edge.below(depth)).getCollisionShape(level(), edge.below(depth)).isEmpty()) depth++;
+        if (depth >= 8 && pointAt(edge.immutable(), Vec3.atCenterOf(edge.below(2)))) warnAgain = tickCount + 60;
+    }
+
+    /** Now and then she feels a vein of ore near her owner and points toward it (she never digs it out). */
+    private void sense(ServerPlayer master) {
+        if (--senseAgain > 0 || master.level() != level()) return;
+        senseAgain = 1200;
+        if (random.nextFloat() > .35F) return;
+        net.minecraft.core.BlockPos feet = master.blockPosition(), best = null;
+        for (net.minecraft.core.BlockPos p : net.minecraft.core.BlockPos.betweenClosed(feet.offset(-12, -10, -12), feet.offset(12, 6, 12))) {
+            if (!level().getBlockState(p).is(net.minecraftforge.common.Tags.Blocks.ORES)) continue;
+            if (best == null || p.distSqr(feet) < best.distSqr(feet)) best = p.immutable();
+        }
+        if (best != null) pointAt(best, Vec3.atCenterOf(best));
+    }
+
+    /** What lies on the ground about her owner (dropped, not thrown away by them) is gathered and taken to them. */
+    private void gather(ServerPlayer master) {
+        if (tickCount % 10 != 0 || master.level() != level()) return;
+        int taken = 0;
+        for (net.minecraft.world.entity.item.ItemEntity item : level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                master.getBoundingBox().inflate(10, 4, 10), i -> i.isAlive() && i.getAge() > 30 && !io.github.miguellopesdel.rangi.arms.ArmLoot.carried(i)
+                        && i.getOwner() != master && i.distanceToSqr(master) > 1.5 * 1.5)) {
+            io.github.miguellopesdel.rangi.arms.ArmLoot.deliver(master, item);
+            if (++taken == 8) return;
+        }
+    }
+
+    /**
+     * Her owner low (under a third of their life) with something hostile close: their own arms close over them for
+     * a moment (not again for half a minute).
+     */
+    private void shelter(ServerPlayer master) {
+        if (tickCount < shelterAgain || master.getHealth() > master.getMaxHealth() / 3 || Legion.guarding(master)) return;
+        if (level().getEntitiesOfClass(Mob.class, master.getBoundingBox().inflate(10),
+                m -> m.isAlive() && (m instanceof net.minecraft.world.entity.monster.Enemy || m.getTarget() == master)).isEmpty()) return;
+        Legion.guard(master, 100);
+        shelterAgain = tickCount + 600;
     }
 
     /**
@@ -908,7 +1074,7 @@ public final class ArmsMistress extends PathfinderMob {
 
         @Override
         public void tick() {
-            LivingEntity master = owner();
+            ServerPlayer master = owner();
             if (master == null) {
                 entityData.set(SITTING, false);
                 return;
@@ -916,6 +1082,10 @@ public final class ArmsMistress extends PathfinderMob {
             boolean still = ownerLast != null && master.position().distanceToSqr(ownerLast) < .04 * .04;
             ownerLast = master.position();
             ownerStill = still ? ownerStill + 1 : 0;
+            gather(master);
+            shelter(master);
+            warn(master);
+            sense(master);
             if (!avenge(master)) arms(master);
             if (snowPlay(master)) {
                 entityData.set(SITTING, false);
@@ -928,7 +1098,9 @@ public final class ArmsMistress extends PathfinderMob {
                 getLookControl().setLookAt(master, 10, 10);
                 return;
             }
+            if (pointing(master)) return;
             follow(master);
+            watch(master);
         }
     }
 }

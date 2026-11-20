@@ -32,8 +32,8 @@ public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
     }
 
     /**
-     * Never herself nor another like her, nor her owner, what is theirs, or who rides with them; nor their team or
-     * a named creature, unless it wronged her owner.
+     * Never herself nor another like her, nor her owner, what is theirs, who rides with them, or a fight of theirs
+     * they are winning; nor their team or a named creature, unless it wronged her owner.
      */
     @Override
     public boolean spares(LivingEntity target) {
@@ -41,7 +41,7 @@ public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
         ServerPlayer owner = mistress.owner();
         if (owner == null) return false;
         if (target == owner || target instanceof OwnableEntity pet && owner.getUUID().equals(pet.getOwnerUUID())
-                || target.isPassengerOfSameVehicle(owner) || owner.hasPassenger(target)) return true;
+                || target.isPassengerOfSameVehicle(owner) || owner.hasPassenger(target) || mistress.leftToOwner(target)) return true;
         // (their team, and creatures someone gave a name, unless they wronged her owner)
         return (owner.isAlliedTo(target) || !(target instanceof net.minecraft.world.entity.player.Player) && target.hasCustomName())
                 && !mistress.holdsGrudge(target);

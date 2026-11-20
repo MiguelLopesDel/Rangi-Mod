@@ -252,6 +252,8 @@ final class Screen {
         foe.invulnerableTime = 0;
         ArmLoot.hurt(w, foe, Math.max(2.0F, foe.getMaxHealth() * 0.02F));
         host.struck.put(foe.getId(), now);
+        // (thrown off only to keep it away: the arms go after it to finish it)
+        host.flung.put(foe.getId(), now);
         if (foe instanceof Mob m && m.getTarget() == owner) m.setTarget(null);
         Vec3 at = foe.position().add(0, foe.getBbHeight() * 0.5, 0);
         level.sendParticles(ParticleTypes.SWEEP_ATTACK, at.x, at.y, at.z, 1, 0, 0, 0, 0);

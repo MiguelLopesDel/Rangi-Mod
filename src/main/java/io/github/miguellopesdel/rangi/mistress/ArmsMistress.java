@@ -769,11 +769,17 @@ public final class ArmsMistress extends PathfinderMob {
         return g != null && g.active(now());
     }
 
-    /** As much of a blow as she lets land: a player she is teaching a lesson is hit lightly and never brought low. */
+    /** How much harder her arms strike than a player's. */
+    private static final float STRENGTH = 3;
+
+    /**
+     * As much of a blow as she lets land: three times what a player's arms would; but a player she is teaching a
+     * lesson is hit lightly and never brought low.
+     */
     public float temper(LivingEntity victim, float damage) {
-        if (!(victim instanceof Player) || mode() == MistressMode.AGGRESSIVE) return damage;
+        if (!(victim instanceof Player) || mode() == MistressMode.AGGRESSIVE) return damage * STRENGTH;
         Grudge g = grudges().get(victim.getUUID());
-        if (g != null && g.enemy(true)) return damage;
+        if (g != null && g.enemy(true)) return damage * STRENGTH;
         return Math.min(Math.min(damage, 2), Math.max(0, victim.getHealth() + victim.getAbsorptionAmount() - SPARED_LIFE));
     }
 
@@ -783,8 +789,8 @@ public final class ArmsMistress extends PathfinderMob {
      */
     public boolean leftToOwner(LivingEntity foe) {
         LivingEntity master = owner();
-        if (master == null || master.getLastHurtMob() != foe || master.tickCount - master.getLastHurtMobTimestamp() > 60) return false;
-        if (foe.distanceToSqr(master) > 5 * 5 || foe instanceof net.minecraft.world.entity.monster.Creeper) return false;
+        if (master == null || master.getLastHurtMob() != foe || master.tickCount - master.getLastHurtMobTimestamp() > 100) return false;
+        if (foe.distanceToSqr(master) > 6 * 6 || foe instanceof net.minecraft.world.entity.monster.Creeper) return false;
         return master.getHealth() > master.getMaxHealth() * .5F && foe.getMaxHealth() <= master.getMaxHealth() * 5;
     }
 

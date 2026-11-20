@@ -296,6 +296,8 @@ public final class Legion {
         long quakeAt = Long.MIN_VALUE / 2;
         /** Where the playful arms heap what they set on top of one another. */
         Vec3 tower;
+        /** When each creature was thrown away from the one the arms keep (by id): they go after it to finish it. */
+        final Map<Integer, Long> flung = new HashMap<>();
         /** When each creature an arm struck was struck (by id). */
         final Map<Integer, Long> struck = new HashMap<>();
         /** The last heavy blow: where, how heavy, and its number (clients shake the view once for each). */
@@ -834,6 +836,7 @@ public final class Legion {
         host.thrown.removeIf(Entity::isRemoved);
         host.pits.removeIf(BooleanSupplier::getAsBoolean);
         if (now % 40 == 0) host.struck.values().removeIf(at -> now - at > 40);
+        if (now % 40 == 0) host.flung.values().removeIf(at -> now - at > FINISH);
         if (host.guardUntil > 0 && now >= host.guardUntil) {
             host.guardUntil = 0;
             if (host.risenToGuard) {
@@ -1143,8 +1146,15 @@ public final class Legion {
             }
             boolean ours = taken(host, foe);
             // (what is fought is chased however it flees, as far as CHASE; keeping their owner's back, nothing is chased
-            // off out of reach of it)
-            double far = host.behavior == Behavior.REARGUARD ? REAR + 6 : CHASE;
+            // off out of reach of it, but what they threw away themselves, which they go after to finish)
+            double far = host.behavior == Behavior.REARGUARD && !flung(host, foe, now) ? REAR + 6 : CHASE;
+            // (one the wielder now spares, a fight that is someone else's say, is let go of at once)
+            if (foe instanceof LivingEntity l && w.spares(l)) {
+                for (Arm a : host.arms) if (a.held == foe) a.held = null;
+                end(f);
+                it.remove();
+                continue;
+            }
             if (foe instanceof LivingEntity l && l.isAlive() && !ours && foe.distanceTo(w.body()) > far) slip(level, host, foe, now);
             // (nor is anything held carried off further than that: it is let go there)
             if (ours && foe.distanceTo(w.body()) > far) for (Arm a : host.arms) if (a.held == foe) a.held = null;
@@ -1155,9 +1165,12 @@ public final class Legion {
             }
         }
         for (Arm a : host.arms) {
-            if (a.duty != Duty.SOLO || a.task != 0) continue;
+            if (a.duty != Duty.SOLO && a.duty != Duty.SCREEN) continue;
             LivingEntity t = target(a);
-            if (t == null || !t.isAlive()) reset(a, 5);
+            if (t != null && w.spares(t)) {
+                if (a.held == t) a.held = null;
+                reset(a, 5);
+            } else if (a.duty == Duty.SOLO && a.task == 0 && (t == null || !t.isAlive())) reset(a, 5);
         }
         for (Fight f : host.fights.values()) if (level.getEntity(f.target) instanceof LivingEntity foe) openField(w, host, foe);
         if (now % 10 == 0) assign(level, w, host, now);
@@ -1174,6 +1187,15 @@ public final class Legion {
             }
             script(level, w, host, f, index++, now);
         }
+    }
+
+    /** How long after throwing a creature away from the one they keep the arms still go after it to finish it (ticks). */
+    static final int FINISH = 200;
+
+    /** Whether the arms threw this away from the one they keep lately (and so go after it, wherever it landed). */
+    static boolean flung(Host host, Entity foe, long now) {
+        Long at = host.flung.get(foe.getId());
+        return at != null && now - at <= FINISH;
     }
 
     /** How many times something may get away before they are furious with it. */
@@ -1214,8 +1236,8 @@ public final class Legion {
      */
     private static void assign(ServerLevel level, ArmsWielder w, Host host, long now) {
         boolean rear = host.behavior == Behavior.REARGUARD;
-        assignTo(level, w, host, now, level.getEntitiesOfClass(LivingEntity.class, w.body().getBoundingBox().inflate(rear ? REAR : HUNT),
-                e -> isPrey(w, e, huntsPlayers(host)) && (!rear || atTheirBack(w, e))
+        assignTo(level, w, host, now, level.getEntitiesOfClass(LivingEntity.class, w.body().getBoundingBox().inflate(rear && host.flung.isEmpty() ? REAR : HUNT),
+                e -> isPrey(w, e, huntsPlayers(host)) && (!rear || atTheirBack(w, e) || flung(host, e, now))
                         // (what stands shielded is left alone while what shields it stands: they go for that)
                         && !(ArmTargets.shielded(e) && !host.crystals.isEmpty())));
     }

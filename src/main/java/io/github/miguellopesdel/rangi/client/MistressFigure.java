@@ -34,10 +34,10 @@ public final class MistressFigure {
     /** What she is doing this frame. */
     public record State(float time, float fury, float headYaw, float pitch, float walk, float stride, float sit, float strike,
                         float halo, float bow, float scorn, float scornYaw, int boredWith, float bored,
-                        float carry, float sleep, float squint, float tuck, float shelter, int snow, float snowT) {
+                        float carry, float sleep, float squint, float tuck, float shelter, int snow, float snowT, float cover) {
         /** Standing calm, nothing under way: for previews. */
         public State(float time, float fury, float headYaw, float pitch, float walk, float stride, float sit, float strike) {
-            this(time, fury, headYaw, pitch, walk, stride, sit, strike, time * .9F, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0);
+            this(time, fury, headYaw, pitch, walk, stride, sit, strike, time * .9F, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         /** How far she is seated on a hand: sat at rest or borne along, but not asleep (raw, 0 to 1). */
@@ -126,6 +126,8 @@ public final class MistressFigure {
         // her moments: a bow (in and out), scorn of a blow (turned to it, held, let go), and when long idle a yawn
         float bow = Mth.sin(state.bow() * Mth.PI);
         float scorn = envelope(state.scorn(), .2F, .8F);
+        // and her eyes covered with both hands, head bowed (her owner fallen)
+        float cover = envelope(state.cover(), .15F, .85F);
         float yawn = state.boredWith() == 0 ? Mth.sin(state.bored() * Mth.PI) : 0;
 
         // gliding she leans into it; sat, she leans back a touch into the palm; bowing, she leans forward
@@ -182,6 +184,11 @@ public final class MistressFigure {
                 flare = Mth.lerp(throwing[0], flare, throwing[3]);
                 fold *= 1 - throwing[0];
             }
+            // covering her eyes: both hands up over her face, palms in
+            upper = Mth.lerp(cover, upper, -118);
+            lower = Mth.lerp(cover, lower, -96);
+            fold = Mth.lerp(cover, fold, -s * 38);
+            flare = Mth.lerp(cover, flare, 6);
             // asleep, her hands rest folded on her breast
             upper = Mth.lerp(sleep, upper, -38);
             lower = Mth.lerp(sleep, lower, -98);
@@ -206,7 +213,7 @@ public final class MistressFigure {
         float yaw = state.headYaw() - Mth.clamp(state.scornYaw(), -70, 70) * scorn;
         // (gathering and packing she looks down at the snow, then at her hands)
         float snowLook = snow == ArmsMistress.SNOW_GATHER ? 18 * cup : snow == ArmsMistress.SNOW_PACK ? 22 : 10 * stoop;
-        float pitch = (Mth.clamp(state.pitch(), -30, 30) + snowLook + 14 * bow - 6 * scorn - 12 * yawn - 5 * state.shelter()) * (1 - sleep) + 6 * sleep;
+        float pitch = (Mth.clamp(state.pitch(), -30, 30) + snowLook + 14 * bow + 18 * cover - 6 * scorn - 12 * yawn - 5 * state.shelter()) * (1 - sleep) + 6 * sleep;
         // tucking her hair back, she leans her head a touch toward that side
         float lean = (tilt(time) * idle * (1 - scorn) + 4 * tuck) * (1 - sleep);
         m.set(rig.head, new Quaternionf().rotationY(rad(yaw * (1 - sleep))).mul(x(pitch)).mul(z(lean)));
@@ -258,7 +265,7 @@ public final class MistressFigure {
             sway = .25F;
         }
         // scorning, her eyes half lidded; yawning, nearly shut
-        float closed = Math.max(Math.max(closing(since), sleep), Math.max(Math.max(.4F * scorn, .85F * yawn), .35F * state.squint()));
+        float closed = Math.max(Math.max(Math.max(closing(since), sleep), cover), Math.max(Math.max(.4F * scorn, .85F * yawn), .35F * state.squint()));
         if (snow == ArmsMistress.SNOW_HURL) closed = Math.max(closed, .3F);
         float settle = (since - 5) / 20;
         float glint = settle > 0 && settle < 1.5F ? sway * Mth.sin(settle * Mth.TWO_PI * 4) * (float) Math.exp(-5 * settle) : 0;

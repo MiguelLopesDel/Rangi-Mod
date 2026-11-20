@@ -250,6 +250,34 @@ public final class Mistress extends SavedData {
         else if (byOwner) her.ownerStruck(event.getEntity());
     }
 
+    /** She covers her eyes when her owner dies, and bows when they bring a great foe down. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void died(LivingDeathEvent event) {
+        if (event.isCanceled() || event.getEntity().level().isClientSide) return;
+        MinecraftServer server = event.getEntity().getServer();
+        if (server == null) return;
+        Mistress m = get(server);
+        if (!m.called || m.owner == null) return;
+        Entity cause = event.getSource().getEntity();
+        boolean ownerDied = event.getEntity().getUUID().equals(m.owner);
+        net.minecraft.world.entity.LivingEntity fallen = event.getEntity();
+        boolean greatFoe = cause != null && cause.getUUID().equals(m.owner)
+                && (fallen.getType().is(net.minecraftforge.common.Tags.EntityTypes.BOSSES) || fallen.getMaxHealth() >= 150);
+        if (!ownerDied && !greatFoe) return;
+        ArmsMistress her = find(server, m.body);
+        if (her != null) her.react(ownerDied ? ArmsMistress.REACT_COVER : ArmsMistress.REACT_BOW);
+    }
+
+    /** She bows when her owner gains a level. */
+    @SubscribeEvent
+    public static void levelled(net.minecraftforge.event.entity.player.PlayerXpEvent.LevelChange event) {
+        if (event.getLevels() <= 0 || !(event.getEntity() instanceof ServerPlayer p)) return;
+        Mistress m = get(p.server);
+        if (!m.called || !p.getUUID().equals(m.owner)) return;
+        ArmsMistress her = find(p.server, m.body);
+        if (her != null) her.react(ArmsMistress.REACT_BOW);
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
     public static void neverDies(LivingDeathEvent event) {
         if (event.getEntity() instanceof ArmsMistress) event.setCanceled(true);

@@ -57,6 +57,10 @@ public final class ArmsMistress extends PathfinderMob {
     private static final EntityDataAccessor<net.minecraft.core.BlockPos> SNOW_SPOT = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BLOCK_POS);
     private static final EntityDataAccessor<Integer> SNOW_TARGET = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.INT);
     /** Pointing something out to her owner: whether she is, and what at (a danger, an ore). */
+    /** How she answers what befalls her owner (a REACT_ kind in the low bits, a count above, so each is told once). */
+    private static final EntityDataAccessor<Integer> REACTION = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.INT);
+    /** A bow (a great foe of theirs down, a level gained), scorn (a long fall), her eyes covered (they died). */
+    public static final int REACT_BOW = 1, REACT_SCORN = 2, REACT_COVER = 3;
     private static final EntityDataAccessor<Boolean> POINTING = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<net.minecraft.core.BlockPos> POINT_AT = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BLOCK_POS);
     /**
@@ -99,6 +103,12 @@ public final class ArmsMistress extends PathfinderMob {
     private float sit, sitO;
     /** Client: when she last bowed, when she was last struck and by whom, and when she answered it (ticks). */
     private int bowAt = -1000, scornAt = -1000, scornFrom = -1, flickedAt = -1000;
+    /** Client: when she covered her eyes (ticks), and for how long she does. */
+    private int coverAt = -1000;
+    private static final float COVER = 100;
+    /** Server: how many reactions she has told, when she may bow again, and how far her owner has been falling. */
+    private int reactions, bowAgain;
+    private float fallPeak;
     /** Client: how long her owner has been away, and how long she has stood idle (ticks). */
     private int ownerAway, idle;
     /** Client: her halo's turn (degrees), which speeds up with her fury and slows as she sleeps. */
@@ -154,6 +164,7 @@ public final class ArmsMistress extends PathfinderMob {
         entityData.define(SNOW, (byte) SNOW_NONE);
         entityData.define(SNOW_SPOT, net.minecraft.core.BlockPos.ZERO);
         entityData.define(SNOW_TARGET, -1);
+        entityData.define(REACTION, 0);
         entityData.define(POINTING, false);
         entityData.define(POINT_AT, net.minecraft.core.BlockPos.ZERO);
     }
@@ -189,6 +200,7 @@ public final class ArmsMistress extends PathfinderMob {
         showingAt = tickCount;
         if (what == Showing.BOW) bowAt = tickCount;
         if (what == Showing.SCORN || what == Showing.FLICK) scorned(by);
+        if (what == Showing.COVER) coverAt = tickCount;
     }
 
     /** Whether this is being shown on demand, and still within its span. */
@@ -205,6 +217,12 @@ public final class ArmsMistress extends PathfinderMob {
     /** Client: how far her arm is raised to point something out (0 to 1, eased). */
     public float pointing(float partial) {
         return net.minecraft.util.Mth.lerp(partial, pointO, point);
+    }
+
+    /** Client: how far through covering her eyes (0 to 1; 0 when not). */
+    public float cover(float partial) {
+        float t = (tickCount - coverAt + partial) / COVER;
+        return t < 0 || t > 1 ? 0 : t;
     }
 
     /** Client: how far through her bow (0 to 1; 0 when not bowing). */
@@ -230,7 +248,8 @@ public final class ArmsMistress extends PathfinderMob {
 
     /** Client, once per blow, in her aggressive mode, after her look: the one to flick back at, or -1. */
     public int flickDue() {
-        if (scornAt == flickedAt || tickCount - scornAt < 40 || tickCount - scornAt > 70 || mode() != MistressMode.AGGRESSIVE && !holding(Showing.FLICK)) return -1;
+        // (scorn of her owner, after a fall of theirs, is never answered with a flick)
+        if (scornAt == flickedAt || scornFrom == ownerId() || tickCount - scornAt < 40 || tickCount - scornAt > 70 || mode() != MistressMode.AGGRESSIVE && !holding(Showing.FLICK)) return -1;
         flickedAt = scornAt;
         return scornFrom;
     }
@@ -726,6 +745,14 @@ public final class ArmsMistress extends PathfinderMob {
     public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
         if (SNOW.equals(key)) snowSeen = tickCount;
+        if (REACTION.equals(key) && level().isClientSide) {
+            switch (entityData.get(REACTION) & 3) {
+                case REACT_BOW -> bowAt = tickCount;
+                case REACT_SCORN -> scorned(ownerId());
+                case REACT_COVER -> coverAt = tickCount;
+                default -> { }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ her grudges
@@ -867,6 +894,25 @@ public final class ArmsMistress extends PathfinderMob {
         entityData.set(POINTING, true);
         pointUntil = tickCount + POINT;
         return true;
+    }
+
+    /** Server: she answers what befalls her owner (a REACT_ kind); a bow not more than once every ten seconds. */
+    public void react(int kind) {
+        if (kind == REACT_BOW) {
+            if (tickCount < bowAgain) return;
+            bowAgain = tickCount + 200;
+        }
+        entityData.set(REACTION, kind | ++reactions << 2);
+    }
+
+    /** A long fall of her owner's (more than ten blocks), once they land: she scorns it. */
+    private void fall(ServerPlayer master) {
+        if (!master.onGround()) {
+            fallPeak = Math.max(fallPeak, master.fallDistance);
+            return;
+        }
+        if (fallPeak > 10) react(REACT_SCORN);
+        fallPeak = 0;
     }
 
     /** While she points: facing it, still (unless her owner is getting away from her). Whether she is pointing. */
@@ -1092,6 +1138,7 @@ public final class ArmsMistress extends PathfinderMob {
             shelter(master);
             warn(master);
             sense(master);
+            fall(master);
             if (!avenge(master)) arms(master);
             if (snowPlay(master)) {
                 entityData.set(SITTING, false);

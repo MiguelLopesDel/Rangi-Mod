@@ -48,6 +48,12 @@ public final class RangiClient {
         }
 
         @SubscribeEvent
+        public static void registerReloadListeners(net.minecraftforge.client.event.RegisterClientReloadListenersEvent event) {
+            // models read from the resources are read again when they reload (an edited model shows without a restart)
+            event.registerReloadListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) resources -> ArmsMistressRenderer.reload());
+        }
+
+        @SubscribeEvent
         public static void registerShaders(net.minecraftforge.client.event.RegisterShadersEvent event) throws java.io.IOException {
             PetrifyRenderTypes.registerShaders(event);
             ArmRenderTypes.registerShaders(event);

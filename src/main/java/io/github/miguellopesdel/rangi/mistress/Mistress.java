@@ -122,7 +122,15 @@ public final class Mistress extends SavedData {
         player.displayClientMessage(Component.translatable("rangi.mistress.mode", Component.translatable(m.mode.key())), true);
     }
 
-    /** Whether her body may leave the world for this reason: only when unloaded, changing dimension, or sent away from here. */
+    /**
+     * Whether her body may leave the world for this reason. A client's copy always may: it only mirrors the server, and
+     * kept back it would linger there after she is gone.
+     */
+    public static boolean mayLeave(Entity body, Entity.RemovalReason reason) {
+        return body.level().isClientSide || mayLeave(reason);
+    }
+
+    /** Whether her body may leave the server's world for this reason: only when unloaded, changing dimension, or sent away from here. */
     public static boolean mayLeave(Entity.RemovalReason reason) {
         return departing || reason == Entity.RemovalReason.UNLOADED_TO_CHUNK
                 || reason == Entity.RemovalReason.UNLOADED_WITH_PLAYER || reason == Entity.RemovalReason.CHANGED_DIMENSION;

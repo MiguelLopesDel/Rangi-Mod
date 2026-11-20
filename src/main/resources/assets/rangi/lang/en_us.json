@@ -1125,5 +1125,8 @@
   "rangi.mistress.mode.aggressive": "Aggressive",
   "death.attack.rangi.mistress": "%1$s was torn apart by %2$s",
   "death.attack.rangi.mistress.player": "%1$s was torn apart by %2$s",
-  "gamerule.rangiMistressServesRangi": "The Mistress of the Arms answers the Rangi when nobody else bears the arms"
+  "gamerule.rangiMistressServesRangi": "The Mistress of the Arms answers the Rangi when nobody else bears the arms",
+  "rangi.mistress.show": "Showing: %s",
+  "rangi.mistress.show.none": "No Mistress of the Arms within 32 blocks.",
+  "rangi.mistress.show.unknown": "No such animation: %s"
 }

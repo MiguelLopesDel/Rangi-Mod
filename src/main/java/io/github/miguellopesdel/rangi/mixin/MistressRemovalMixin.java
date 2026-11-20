@@ -13,6 +13,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class MistressRemovalMixin {
     @Inject(method = "setRemoved", at = @At("HEAD"), cancellable = true)
     private void rangi$keepMistress(Entity.RemovalReason reason, CallbackInfo ci) {
-        if ((Object) this instanceof ArmsMistress && !Mistress.mayLeave(reason)) ci.cancel();
+        if ((Object) this instanceof ArmsMistress her && !Mistress.mayLeave(her, reason)) ci.cancel();
     }
 }

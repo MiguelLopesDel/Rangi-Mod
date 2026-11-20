@@ -1,224 +1,99 @@
 package io.github.miguellopesdel.rangi.client;
 
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.math.Axis;
-import net.minecraft.client.renderer.MultiBufferSource;
+import io.github.miguellopesdel.rangi.mistress.ArmsMistress;
 import net.minecraft.util.Mth;
+import org.joml.Quaternionf;
 
-
-import static io.github.miguellopesdel.rangi.client.VoxelFigure.*;
+import java.util.List;
 
 /**
- * The Mistress of the Arms, built the way the best character models are: a small head of 6.65 px, long legs, eyes low
- * and wide under a lash that stands out of the face, hair of thick slabs. What only shows when she fights (wings of
- * shadow, her sceptre and its seal) shows only then. Units are pixels from her feet; one "unit" of that construction
- * is 0.95 px. Her arms of shadow are drawn apart, by {@link ClientMistress}, out of the tears behind her ({@link #rift}).
+ * How the Mistress of the Arms stands and moves: her model ({@code geo/arms_mistress.geo.json}) posed for one frame.
+ * Gliding she leans in with her legs trailing; sat on her arm's palm she floats higher, thighs forward and skirts
+ * spread; she points with her left arm at what she strikes; her head follows what she looks at; hair, coat, frills
+ * and train sway, the halo turns, she blinks. What only shows when she fights (her wings of shadow) shows
+ * only then. Units are the model's pixels from her feet. Her arms of shadow are drawn apart, by
+ * {@link ClientMistress}, out of the tears behind her ({@link #rift}).
  */
 public final class MistressFigure {
-    static final double U = .95;
     /** One pixel of her in blocks: she stands 2.25 blocks to the top of her head. */
     static final float SCALE = 2.25F / 38.5F;
-    static final int SKIN = 0xfff9e3da, SKIN_EDGE = 0xfff0d2c6, SCLERA = 0xffd5dbe6;
-    static final int HAIR = 0xff2a2030, HAIR_SHEEN = 0xff4a3b4c, HAIR_SHINE = 0xff8a7a8c, HAIR_DEEP = 0xff1a141d;
-    static final int LASH = 0xff1b1c2b;
-    static final int COAT = 0xff211f28, COAT_DARK = 0xff17161c, LINING = 0xff4a1626, SILVER = 0xffc8cad3, GOLD = 0xffd9b45a;
-    static final int STOCK = 0xff19181f, BOOT = 0xff111015, GLOVE = 0xff17151b;
-    static final int LACE = 0xffece5d8, LACE_SHADE = 0xffd8cfc0, VEIL = 0xff2e2236, VEIL_DARK = 0xff21182a;
-    static final int GEM = 0xff9a5cf0, SHARD = 0xff0d0b12, VIOLET = 0x8a4be0;
-    static final int[] AMBER = {0xff9a5410, 0xffd88a18, 0xfff6b030};
-    static final int[] RED = {0xff8a0a16, 0xffd0141f, 0xfff23040};
+    /** How far the lash comes down to close the eye: from its rest to the eye's closing line (model pixels). */
+    private static final float LASH_DROP = 1.08F;
+    /** Her blinks: one in every stretch of five seconds, at a moment of its own; now and then twice (ticks). */
+    private static final float BLINK_STRETCH = 100, DOUBLE_GAP = 8;
+    /** Her eyes rest on something for about two seconds, then dart to the next (ticks), within this far (pixels). */
+    private static final float GAZE_STRETCH = 40, GAZE_X = .22F, GAZE_Y = .1F;
+    /** A breath every four seconds (ticks): shoulders and head rise this much (pixels). */
+    private static final float BREATH = 80, BREATH_RISE = .12F;
+    /** Now and then, standing still, she tilts her head, curious: once in a stretch of twelve seconds, for 2.5 s. */
+    private static final float TILT_STRETCH = 240, TILT_HOLD = 50, TILT = 9;
 
-    /** Set for the frame being drawn (render thread only): whether she is fighting, and where her head looks. */
-    private static boolean roused;
-    private static float headYaw, headPitch;
-    /** How she moves this frame: gliding (walk phase and stride), sat on her arm's palm, pointing at what she strikes. */
-    private static float walk, stride, sit, strike;
-
-    /** What she is doing this frame. */
-    public record State(float time, float fury, float headYaw, float pitch, float walk, float stride, float sit, float strike) {
+    private MistressFigure() {
     }
 
-    public static void draw(PoseStack pose, MultiBufferSource buffers, State state) {
-        float time = state.time();
-        roused = state.fury() > .5F;
-        headYaw = state.headYaw();
-        headPitch = Mth.clamp(state.pitch(), -30, 30);
-        walk = state.walk();
-        rawStride = state.stride();
-        rawSit = state.sit();
-        stride = Math.min(1, state.stride() * 1.6F);
-        sit = (float) Mth.smoothstep(Mth.clamp(state.sit(), 0, 1));
-        strike = state.strike();
-        pose.pushPose();
-        pose.scale(SCALE, SCALE, SCALE);
-        figure(new Pass(buffers.getBuffer(FirmamentRenderTypes.BODY), false), pose, time);
-        figure(new Pass(buffers.getBuffer(FirmamentRenderTypes.GLOW), true), pose, time);
-        pose.popPose();
+    /** What she is doing this frame. */
+    public record State(float time, float fury, float headYaw, float pitch, float walk, float stride, float sit, float strike,
+                        float halo, float bow, float scorn, float scornYaw, int boredWith, float bored,
+                        float carry, float sleep, float squint, float tuck, float shelter, int snow, float snowT) {
+        /** Standing calm, nothing under way: for previews. */
+        public State(float time, float fury, float headYaw, float pitch, float walk, float stride, float sit, float strike) {
+            this(time, fury, headYaw, pitch, walk, stride, sit, strike, time * .9F, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        /** How far she is seated on a hand: sat at rest or borne along, but not asleep (raw, 0 to 1). */
+        public float seat() {
+            return Math.max(sit, carry) * (1 - sleep);
+        }
+    }
+
+    /** The bones she is posed by, found again whenever the model is (re)loaded. */
+    static final class Rig {
+        final GeoModel model;
+        final int body, head, halo;
+        final int[] legs, shins, arms, forearms, wings, eyes, lights, lashes, coat, petticoat, hair, train, locks;
+        final List<Integer> roused;
+
+        Rig(GeoModel model) {
+            this.model = model;
+            body = model.bone("body");
+            head = model.bone("head");
+            halo = model.bone("halo");
+            legs = sides(model, "_leg");
+            shins = sides(model, "_shin");
+            arms = sides(model, "_arm");
+            forearms = sides(model, "_forearm");
+            wings = sides(model, "_wing");
+            eyes = sides(model, "_eye");
+            lights = sides(model, "_light");
+            lashes = sides(model, "_lash");
+            coat = numbered(model, "coat_", 9);
+            petticoat = numbered(model, "petticoat_", 42);
+            hair = numbered(model, "hair_", 11);
+            train = numbered(model, "train_", 5);
+            locks = new int[]{model.bone("right_lock_0"), model.bone("right_lock_1"), model.bone("left_lock_0"), model.bone("left_lock_1")};
+            roused = model.bonesEndingWith("_roused");
+        }
+
+        /** Her right (-x, side -1) then her left. */
+        private static int[] sides(GeoModel model, String suffix) {
+            return new int[]{model.bone("right" + suffix), model.bone("left" + suffix)};
+        }
+
+        private static int[] numbered(GeoModel model, String prefix, int count) {
+            int[] found = new int[count];
+            for (int i = 0; i < count; i++) found[i] = model.bone(prefix + i);
+            return found;
+        }
     }
 
     /**
      * How high she floats over her feet's place, in pixels: a little while she glides; sat on her arm's palm, higher,
-     * rising and settling as the palm breathes (once every second and a half). Takes the stride and sit as given to
-     * {@link #draw}, so the arms drawn apart can follow her.
+     * rising and settling as the palm breathes (once every second and a half). Takes the stride and sit as given in
+     * the state, so the arms drawn apart can follow her.
      */
     static float lift(float time, float rawStride, float rawSit) {
         float glide = Math.min(1, rawStride * 1.6F), sat = (float) Mth.smoothstep(Mth.clamp(rawSit, 0, 1));
         return 1.2F * glide * (1 - sat) + sat * (5 + .6F * Mth.sin(time * Mth.TWO_PI / 30));
-    }
-
-    /** The stride and sit of the frame being drawn, as given. */
-    private static float rawStride, rawSit;
-
-    static void figure(Pass p, PoseStack pose, float time) {
-        pose.pushPose();
-        pose.translate(0, lift(time, rawStride, rawSit), 0);
-        pose.translate(0, 19, 0);
-        // gliding she leans into it; sat, she leans back a touch into the palm
-        pose.mulPose(Axis.XP.rotationDegrees(6 * stride * (1 - sit) - 5 * sit));
-        pose.translate(0, -19, 0);
-        figureBody(p, pose, time);
-        pose.popPose();
-    }
-
-    static void figureBody(Pass p, PoseStack pose, float time) {
-        for (int side = -1; side <= 1; side += 2) leg(p, pose, side, time);
-        petticoat(p, pose, time);
-        coat(p, pose, time);
-        train(p, pose, time);
-        torso(p, pose);
-        capelet(p, pose, time);
-        for (int side = -1; side <= 1; side += 2) arm(p, pose, side, time);
-        for (int side = -1; side <= 1; side += 2) rift(p, pose, side, time);
-        if (roused) for (int side = -1; side <= 1; side += 2) wing(p, pose, side, time);
-        chain(p, pose);
-        longHair(p, pose, time);
-        for (int side = -1; side <= 1; side += 2) sideLocks(p, pose, side, time);
-        halo(p, pose, time);
-        pose.pushPose();
-        pose.translate(0, 31.35, 0);
-        pose.mulPose(Axis.YP.rotationDegrees(headYaw));
-        pose.mulPose(Axis.XP.rotationDegrees(headPitch));
-        circlet(p, pose);
-        head(p, pose, time);
-        hair(p, pose, time);
-        ornaments(p, pose, time);
-        pose.popPose();
-    }
-
-    /** Hip and knee for one leg (degrees, forward negative): standing, gliding with the legs trailing, or sat. */
-    static float[] legAngles(int s, float time) {
-        // gliding: hardly a step at all, the legs drifting back from the knee, each its own way
-        float wave = Mth.sin(time * Mth.TWO_PI / 60 + (s < 0 ? 0 : 1.7F));
-        float glideHip = 3 + 4 * Mth.cos(walk * .6662F + (s < 0 ? 0 : Mth.PI)) * .5F, glideKnee = s < 0 ? 50 + 3 * wave : 25 - 5 * wave;
-        // sat: thighs forward, one leg drawn in more than the other
-        float sitHip = s < 0 ? -75 : -72.5F, sitKnee = s < 0 ? 107.5F : 80;
-        float hip = Mth.lerp(sit, glideHip * stride, sitHip), knee = Mth.lerp(sit, glideKnee * stride, sitKnee);
-        return new float[]{hip, knee};
-    }
-
-    static void leg(Pass p, PoseStack pose, int s, float time) {
-        float[] angles = legAngles(s, time);
-        pose.pushPose();
-        pose.translate(s * 1.75, 19, 0);
-        pose.mulPose(Axis.XP.rotationDegrees(angles[0]));
-        p.grain(pose, 0, -1.5, 0, 3.25, 3, 3.25, SKIN, .02F, ALL_FACES);
-        p.solid(pose, 0, -3.1, 0, 3.4, .5, 3.4, LINING);
-        p.solid(pose, 0, -3.1, 1.72, .7, .7, .12, GOLD);
-        p.cloth(pose, 0, -6.25, 0, 3.2, 6.3, 3.2, STOCK);
-        pose.translate(0, -9.4, 0);
-        pose.mulPose(Axis.XP.rotationDegrees(angles[1]));
-        p.cloth(pose, 0, -1.6, 0, 3.2, 3.3, 3.2, STOCK);
-        p.solid(pose, 0, -6.5, .25, 3.5, 6.2, 3.7, BOOT);
-        p.solid(pose, 0, -9.05, 1.95, 3.1, 1.1, 1.1, BOOT);
-        p.solid(pose, 0, -3.5, .25, 3.7, .45, 3.9, SILVER);
-        p.solid(pose, 0, -3.5, 1.9, .8, .8, .12, GOLD);
-        pose.popPose();
-    }
-
-    /** The coat's skirts from the waist, in layered panels open at the front, lined in wine, hemmed in silver. */
-    static void coat(Pass p, PoseStack pose, float time) {
-        for (int i = 0; i < 9; i++) {
-            float angle = 40 + i * 35;
-            double rad = Math.toRadians(angle);
-            pose.pushPose();
-            pose.translate(Math.sin(rad) * 3.3, 19.6, Math.cos(rad) * 2.2);
-            pose.mulPose(Axis.YP.rotationDegrees(angle));
-            // (sat, the skirts spread out over the palm that holds her, as a dress does)
-            pose.mulPose(Axis.XP.rotationDegrees(-14 - 24 * sit + 1.5F * Mth.sin(time * .05F + i)));
-            double length = 9.5 - Math.abs(i - 4) * .35;
-            p.cloth(pose, 0, -length / 2, 0, 3, length, .5, COAT);
-            p.cloth(pose, 0, -length / 2, -.3, 2.8, length, .12, LINING);
-            p.solid(pose, 0, -length + .2, .05, 3, .35, .6, SILVER);
-            pose.popPose();
-        }
-    }
-
-    static void torso(Pass p, PoseStack pose) {
-        p.cloth(pose, 0, 21.4, 0, 5.8, 4.8, 3.5, COAT);
-        for (int k = 0; k < 3; k++) p.solid(pose, 0, 20.2 + k * 1.3, 1.8, 1.6, .2, .12, SILVER);
-        p.cloth(pose, 0, 26.4, 0, 6.8, 5.6, 3.9, COAT);
-        // embroidery across the breast
-        for (int s = -1; s <= 1; s += 2) {
-            for (int k = 0; k < 3; k++) {
-                pose.pushPose();
-                pose.translate(s * (1.4 + k * .55), 27.2 - k * .9, 1.98);
-                pose.mulPose(Axis.ZP.rotationDegrees(s * (40 - k * 12)));
-                p.solid(pose, 0, 0, 0, 1.6 - k * .3, .18, .1, GOLD);
-                pose.popPose();
-            }
-        }
-        p.solid(pose, 0, 23.7, 1.9, 6.9, .3, .2, GOLD);
-        // the brooch: a violet stone in a gold frame, a chain hanging from it to her side
-        p.solid(pose, 0, 26.4, 2.05, 1.5, 1.5, .25, GOLD);
-        p.solid(pose, 0, 26.4, 2.22, .9, .9, .15, GEM);
-        p.light(pose, 0, 26.4, 2.32, 1.3, 1.3, .05, 0x70000000 | VIOLET);
-        for (int k = 0; k < 6; k++) p.solid(pose, .55 + k * .5, 25.7 - Math.sin(k * .55) * 1.1, 2.08, .35, .15, .12, GOLD);
-        for (int s2 = -1; s2 <= 1; s2 += 2) {
-            for (int k = 0; k < 4; k++) p.solid(pose, s2 * 2.4, 20.6 + k * .9, 1.82, .5, .12, .1, GOLD);
-        }
-        // the high collar up to the chin, with the hand sigil on it
-        p.cloth(pose, 0, 30.4, 0, 5.2, 2.4, 4.3, COAT_DARK);
-        p.solid(pose, 0, 31.55, 0, 5.3, .25, 4.4, SILVER);
-        p.solid(pose, 0, 29.9, 2.18, .9, .45, .08, GOLD);
-        for (int f = 0; f < 4; f++) p.solid(pose, -.36 + f * .24, 30.35 + (f == 1 || f == 2 ? .05 : 0), 2.18, .14, .35 + (f == 1 || f == 2 ? .1 : 0), .08, GOLD);
-    }
-
-    static void arm(Pass p, PoseStack pose, int s, float time) {
-        float point = s > 0 ? strike : 0;
-        float upper = Mth.lerp(sit, -4 + 8 * stride, -30), lower = Mth.lerp(sit, -12, -58), fold = -s * 32 * sit, flare = Mth.lerp(sit, 9, 4);
-        upper = Mth.lerp(point, upper, -84);
-        lower = Mth.lerp(point, lower, 4);
-        flare = Mth.lerp(point, flare, 3);
-        fold *= 1 - point;
-        pose.pushPose();
-        pose.translate(s * 4.35, 28.6, 0);
-        pose.mulPose(Axis.ZP.rotationDegrees(s * flare));
-        pose.mulPose(Axis.XP.rotationDegrees(upper));
-        p.cloth(pose, 0, 1, 0, 3.2, 2.2, 3.4, COAT);
-        p.cloth(pose, 0, -2.6, 0, 2.5, 5.4, 2.5, COAT);
-        pose.translate(0, -5.2, 0);
-        pose.mulPose(Axis.XP.rotationDegrees(lower));
-        pose.mulPose(Axis.ZP.rotationDegrees(fold));
-        p.cloth(pose, 0, -2.3, 0, 2.4, 4.6, 2.4, COAT);
-        // a bell sleeve opening at the wrist, wine inside, silver at the hem
-        p.cloth(pose, 0, -4.4, 0, 3.8, 2.2, 3.8, COAT);
-        p.cloth(pose, 0, -4.9, 0, 3.4, 1.3, 3.4, LINING);
-        p.solid(pose, 0, -5.55, 0, 3.9, .3, 3.9, GOLD);
-        for (int k = 0; k < 8; k++) {
-            pose.pushPose();
-            pose.mulPose(Axis.YP.rotationDegrees(k * 45));
-            p.cloth(pose, 0, -5.95 - (k % 2) * .15, 1.55, 1.25, .8, .2, k % 2 == 0 ? LACE : LACE_SHADE);
-            pose.popPose();
-        }
-        p.grain(pose, 0, -6.6, .1, 2, 2, 2.2, GLOVE, .04F, ALL_FACES);
-        if (s < 0 && roused) {
-            pose.translate(0, -6.8, .2);
-            pose.mulPose(Axis.ZP.rotationDegrees(-fold));
-            pose.mulPose(Axis.XP.rotationDegrees(-upper - lower));
-            pose.mulPose(Axis.ZP.rotationDegrees(-s * flare));
-            sceptre(p, pose, time);
-        }
-        pose.popPose();
     }
 
     /** Where a tear hangs behind her, in blocks from her feet, before her turn (side -1 or 1). */
@@ -226,425 +101,285 @@ public final class MistressFigure {
         return new net.minecraft.world.phys.Vec3(side * 4.2 * SCALE, 28 * SCALE, -7 * SCALE);
     }
 
+    /** Poses the model for this frame (from its rest pose: standing, calm, at time 0). */
+    static void pose(Rig rig, State state) {
+        GeoModel m = rig.model;
+        m.reset();
+        float time = state.time();
+        boolean roused = state.fury() > .5F;
+        float stride = Math.min(1, state.stride() * 1.6F);
+        float sit = (float) Mth.smoothstep(Mth.clamp(state.seat(), 0, 1)), sleep = (float) Mth.smoothstep(state.sleep());
+        // settling into her seat she smooths her skirts with her hands (not when borne along)
+        float smooth = state.carry() > .1F ? 0 : Mth.sin(Mth.clamp((state.sit() - .15F) / .7F, 0, 1) * Mth.PI);
+        float tuck = envelope(state.tuck(), .3F, .7F);
+        // the game of snow: hands cupped before her while she gathers and packs; the ball held ready in her right; thrown
+        int snow = state.snow();
+        float st = state.snowT();
+        float cup = snow == ArmsMistress.SNOW_GATHER ? (float) Mth.smoothstep(Math.min(1, st / 8)) : snow == ArmsMistress.SNOW_PACK ? 1
+                : snow == ArmsMistress.SNOW_HOLD || snow == ArmsMistress.SNOW_HURL ? 1 - (float) Mth.smoothstep(Math.min(1, st / 8)) : 0;
+        float pat = snow == ArmsMistress.SNOW_PACK ? Mth.sin(st * 1.1F) : 0;
+        // or stooped over the snow herself: down low, leaning far in, her hands scooping it up from the ground
+        float stoop = stooping(snow, st);
+        float[] scoopArm = scoopArm(st);
+        float[] throwing = throwPose(snow, st);
+        float strike = state.strike();
+        // her moments: a bow (in and out), scorn of a blow (turned to it, held, let go), and when long idle a yawn
+        float bow = Mth.sin(state.bow() * Mth.PI);
+        float scorn = envelope(state.scorn(), .2F, .8F);
+        float yawn = state.boredWith() == 0 ? Mth.sin(state.bored() * Mth.PI) : 0;
 
-    /** The tears in the air behind her shoulders, that her arms of shadow come out of. */
-    static void rift(Pass p, PoseStack pose, int s, float time) {
-        pose.pushPose();
-        pose.translate(s * 4.2, 28, -7);
-        pose.mulPose(Axis.ZP.rotationDegrees(s * -14));
-        for (int k = 0; k < 13; k++) {
-            double y = -6 + k, half = 1.3 * Mth.sin(Mth.PI * (k + .5F) / 13) + .15;
-            double shift = (hash(k * 7 + s * 31) - .5) * .7;
-            p.solid(pose, shift, y, 0, 2 * half, 1.02, .25, 0xff040306);
-            for (int lip = -1; lip <= 1; lip += 2) p.light(pose, shift + lip * (half + .1), y, 0, .28, 1.02, .3, 0xd0d6ccff);
+        // gliding she leans into it; sat, she leans back a touch into the palm; bowing, she leans forward
+        m.offset(rig.body, 0, lift(time, state.stride(), state.seat()) - 1.2F * bow + 7 * sleep - STOOP_DROP * stoop, 0);
+        // borne along she leans into the way; asleep she lies back on the air
+        m.turn(rig.body, x(6 * stride * (1 - sit) - 5 * sit + 6 * state.carry() + 8 * bow - 85 * sleep + throwing[4] + STOOP_LEAN * stoop));
+
+        for (int i = 0; i < 2; i++) {
+            int s = i == 0 ? -1 : 1;
+            // gliding: hardly a step at all, the legs drifting back from the knee, each its own way
+            float wave = Mth.sin(time * Mth.TWO_PI / 60 + (s < 0 ? 0 : 1.7F));
+            float glideHip = 3 + 4 * Mth.cos(state.walk() * .6662F + (s < 0 ? 0 : Mth.PI)) * .5F;
+            float glideKnee = s < 0 ? 50 + 3 * wave : 25 - 5 * wave;
+            // sat: thighs forward, one leg drawn in more than the other
+            float sitHip = s < 0 ? -75 : -72.5F, sitKnee = s < 0 ? 107.5F : 80;
+            // bowing: her right foot slides behind her and both knees bend (a curtsy)
+            float bowHip = s < 0 ? 10 : -6, bowKnee = s < 0 ? 42 : 24;
+            // sat, her right leg crosses over her left; asleep, her legs lie long, one knee a little drawn up
+            float cross = s < 0 ? 16 : -4, crossHip = s < 0 ? -10 : 0, crossKnee = s < 0 ? -32 : 0;
+            float sleepHip = s < 0 ? -12 : -2, sleepKnee = s < 0 ? 22 : 6;
+            float hip = Mth.lerp(sit, glideHip * stride, sitHip + crossHip) + bowHip * bow * (1 - sit);
+            float knee = Mth.lerp(sit, glideKnee * stride, sitKnee + crossKnee) + bowKnee * bow * (1 - sit);
+            // (stooped: a deep squat, the thighs near level, the shins back; against her lean, which they share)
+            hip = Mth.lerp(stoop, hip, (s < 0 ? -84 : -86) - STOOP_LEAN);
+            knee = Mth.lerp(stoop, knee, s < 0 ? 138 : 142);
+            m.set(rig.legs[i], new Quaternionf().rotationY(rad(cross * sit)).mul(x(Mth.lerp(sleep, hip, sleepHip))));
+            m.set(rig.shins[i], x(Mth.lerp(sleep, knee, sleepKnee)));
+
+            // arms: hanging a little open; sat, folded into the lap; the left one points at what she strikes
+            float point = s > 0 ? strike : 0;
+            float upper = Mth.lerp(sit, -4 + 8 * stride, -30), lower = Mth.lerp(sit, -12, -58);
+            float fold = -s * 32 * sit, flare = Mth.lerp(sit, 9, 4);
+            upper = Mth.lerp(point, upper, -84);
+            lower = Mth.lerp(point, lower, 4);
+            flare = Mth.lerp(point, flare, 3);
+            fold *= 1 - point;
+            // bowing, she holds her skirts out a little; settling, her hands sweep over her lap
+            upper = Mth.lerp(bow, upper, -6);
+            lower = Mth.lerp(bow, lower, -32) - 22 * smooth;
+            flare = Mth.lerp(bow, flare, 24);
+            fold += -s * 14 * smooth * Mth.sin(time * .45F);
+            // the game of snow: cupped hands, patting the snow into a ball; her right arm holds it up and throws it
+            upper = Mth.lerp(cup, upper, -28);
+            lower = Mth.lerp(cup, lower, -72) + 5 * pat * cup;
+            fold = Mth.lerp(cup, fold, -s * 36) - s * 7 * pat * (s < 0 ? 1 : -1);
+            flare = Mth.lerp(cup, flare, 3);
+            upper = Mth.lerp(stoop, upper, scoopArm[0] - STOOP_LEAN);
+            lower = Mth.lerp(stoop, lower, scoopArm[1]);
+            fold = Mth.lerp(stoop, fold, -s * 22);
+            flare = Mth.lerp(stoop, flare, 5);
+            if (s < 0 && throwing[0] > 0) {
+                upper = Mth.lerp(throwing[0], upper, throwing[1]);
+                lower = Mth.lerp(throwing[0], lower, throwing[2]);
+                flare = Mth.lerp(throwing[0], flare, throwing[3]);
+                fold *= 1 - throwing[0];
+            }
+            // asleep, her hands rest folded on her breast
+            upper = Mth.lerp(sleep, upper, -38);
+            lower = Mth.lerp(sleep, lower, -98);
+            fold = Mth.lerp(sleep, fold, -s * 52);
+            flare = Mth.lerp(sleep, flare, 6);
+            m.set(rig.arms[i], z(s * flare).mul(x(upper)));
+            m.set(rig.forearms[i], x(lower).mul(z(fold)));
+
+            float beat = 3 * Mth.sin(time * .045F + s), rest = 3 * Mth.sin(s);
+            // roused, the wings open all at once; calmed, they fold away slowly (her fury falls slowly)
+            float open = (float) Mth.smoothstep(Mth.clamp((state.fury() - .5F) * 2, 0, 1));
+            m.turn(rig.wings[i], z(-s * (beat - rest) + s * 70 * (1 - open)));
+            m.scale(rig.wings[i], .25F + .75F * open, .25F + .75F * open, 1);
+            m.show(rig.wings[i], roused);
         }
-        pose.popPose();
+        for (int bone : rig.roused) m.show(bone, roused);
+
+        // the head follows what she looks at, and now and then, idle, tilts a little to one side
+        float idle = (1 - stride) * (1 - strike);
+        // struck, she turns slowly to whoever did it, chin up; bowing she looks down; yawning, her head tips back
+        // (the head's yaw is given as the body's less the head's; the blow's, as its own less the body's)
+        float yaw = state.headYaw() - Mth.clamp(state.scornYaw(), -70, 70) * scorn;
+        // (gathering and packing she looks down at the snow, then at her hands)
+        float snowLook = snow == ArmsMistress.SNOW_GATHER ? 18 * cup : snow == ArmsMistress.SNOW_PACK ? 22 : 10 * stoop;
+        float pitch = (Mth.clamp(state.pitch(), -30, 30) + snowLook + 14 * bow - 6 * scorn - 12 * yawn - 5 * state.shelter()) * (1 - sleep) + 6 * sleep;
+        // tucking her hair back, she leans her head a touch toward that side
+        float lean = (tilt(time) * idle * (1 - scorn) + 4 * tuck) * (1 - sleep);
+        m.set(rig.head, new Quaternionf().rotationY(rad(yaw * (1 - sleep))).mul(x(pitch)).mul(z(lean)));
+        // breathing: the shoulders and the head rise and settle; a yawn lifts the shoulders
+        // (asleep, slower and deeper)
+        float breath = BREATH_RISE * (1 + .6F * sleep) * Mth.sin(time * Mth.TWO_PI / (BREATH * (1 + .5F * sleep)));
+        m.offset(rig.head, 0, breath, 0);
+        for (int arm : rig.arms) m.offset(arm, 0, breath * .8F + .4F * yawn, 0);
+        m.set(rig.halo, x(-12).mul(new Quaternionf().rotationY(rad(state.halo()))));
+
+        // her mouth: a calm smile at rest, a level line on guard or scorning, a sidelong smile roused, open in a
+        // strike or a yawn
+        int calm = m.bone("mouth"), level = m.bone("mouth_flat"), sly = m.bone("mouth_smirk"), opened = m.bone("mouth_open");
+        // (at play with the snow she smiles sidelong; hurling it, her mouth sets)
+        boolean playing = snow == ArmsMistress.SNOW_HOLD || snow == ArmsMistress.SNOW_THROW;
+        int mouth = sleep > .5F ? calm : snow == ArmsMistress.SNOW_HURL ? level : playing ? sly
+                : strike > .3F || yawn > .3F ? opened : scorn > .1F ? level : state.fury() >= .65F ? sly : state.fury() >= .15F ? level : calm;
+        if (mouth < 0) mouth = calm;
+        for (int bone : new int[]{calm, level, sly, opened}) m.show(bone, bone == mouth);
+
+        // what sways, from how it hung at rest; sat, the skirts spread over the palm and the train is drawn out behind
+        for (int i = 0; i < rig.coat.length; i++) {
+            // (bowing, the front of the coat is held out: its panels toward her front, 40 degrees apart from 40)
+            float front = Math.max(0, Mth.cos((40 + i * 35) * Mth.DEG_TO_RAD));
+            m.turn(rig.coat[i], x(-24 * sit - 70 * stoop - 14 * bow * front + 40 * sleep + 1.5F * (Mth.sin(time * .05F + i) - Mth.sin(i))));
+        }
+        for (int i = 0; i < rig.petticoat.length; i++) {
+            int k = i % 14;
+            m.turn(rig.petticoat[i], x(-20 * sit - 55 * stoop + Mth.sin(time * .06F + k) - Mth.sin(k)));
+        }
+        for (int k = 0; k < rig.hair.length; k++)
+            m.turn(rig.hair[k], x(1.2F * (Mth.sin(time * .05F - k * .4F) - Mth.sin(-k * .4F)) + 30 * sleep));
+        for (int j = 0; j < 4; j++) {
+            int s = j < 2 ? -1 : 1, n = j % 2;
+            // (her right locks are the ones a hand of shadow tucks back)
+            m.turn(rig.locks[j], x(Mth.sin(time * .05F + s + n) - Mth.sin(s + n) + 25 * sleep + (s < 0 ? 38 * tuck : 0)));
+        }
+        for (int seg = 0; seg < rig.train.length; seg++)
+            m.turn(rig.train[seg], x((seg == 0 ? 26 * sit + 60 * stoop : -6 * sit) + 2 * (Mth.sin(time * .05F - seg) - Mth.sin(-seg))));
+
+        // a blink: the eye squashes to its closing line as the lash comes down onto it; after it the eye's catchlight
+        // sways and settles, as a wet eye's light does (the second, lighter blink sways it less)
+        // sat a while, she grows drowsy: her blinks slow to half speed
+        int k = (int) Math.floor(time / BLINK_STRETCH);
+        float in = time - k * BLINK_STRETCH, at = 8 + 60 * noise(k), pace = 1 - .5F * sit;
+        float since = (in - at) * pace, sway = .5F;
+        if (noise(k * 7 + 3) < .3F && in >= at + DOUBLE_GAP) {
+            since = (in - at - DOUBLE_GAP) * pace;
+            sway = .25F;
+        }
+        // scorning, her eyes half lidded; yawning, nearly shut
+        float closed = Math.max(Math.max(closing(since), sleep), Math.max(Math.max(.4F * scorn, .85F * yawn), .35F * state.squint()));
+        if (snow == ArmsMistress.SNOW_HURL) closed = Math.max(closed, .3F);
+        float settle = (since - 5) / 20;
+        float glint = settle > 0 && settle < 1.5F ? sway * Mth.sin(settle * Mth.TWO_PI * 4) * (float) Math.exp(-5 * settle) : 0;
+        for (int i = 0; i < 2; i++) {
+            m.scale(rig.eyes[i], 1, 1 - .985F * closed, 1);
+            m.offset(rig.lashes[i], 0, -LASH_DROP * closed, 0);
+            m.offset(rig.lights[i], glint, 0, 0);
+        }
+        // the eyes are never quite still: they rest on something, then dart to the next, and lead where the head turns
+        int j = (int) Math.floor(time / GAZE_STRETCH);
+        float dart = (float) Mth.smoothstep(Math.min(1, (time - j * GAZE_STRETCH) / 2));
+        float lead = Mth.clamp(state.headYaw() / 50, -1, 1) * .12F;
+        float gx = Mth.lerp(dart, gaze(j - 1, 0), gaze(j, 0)) * GAZE_X + lead, gy = Mth.lerp(dart, gaze(j - 1, 1), gaze(j, 1)) * GAZE_Y;
+        for (int eye : rig.eyes) m.offset(eye, gx, gy, 0);
     }
 
     /**
-     * The head: a 6.65 px cube. The eyes sit low and wide (their bottoms a unit above the chin, their outer corners at
-     * the edge of the head), each a block with the eye drawn on it; over each, the lash in two steps, a unit thick,
-     * standing half a unit out of the face and running past the side of the head.
+     * Her right arm in the game of snow, ticks into a phase: how far it takes the arm over, and the upper arm, the
+     * forearm and the flare it takes it to, and how far she leans with it. Held ready: forward at her chest. Thrown:
+     * drawn back over her shoulder, then swung through. Hurled: drawn further back as she leans away, swung through
+     * hard as she leans into it.
      */
-    static void head(Pass p, PoseStack pose, float time) {
-        double h = 7 * U, half = h / 2;
-        p.grain(pose, 0, half, 0, h, h, h, SKIN, .015F, NO_FRONT);
-        // the face: plain skin, a touch darker at its edges
-        for (int row = 0; row < 14; row++) {
-            for (int col = 0; col < 14; col++) {
-                double x = -half + (col + .5) * h / 14, y = h - (row + .5) * h / 14;
-                int colour = col == 0 || col == 13 ? SKIN_EDGE : SKIN;
-                p.grain(pose, x, y, half + .02, h / 14, h / 14, .06, colour, .01F, ALL_FACES);
-            }
+    static float[] throwPose(int snow, float t) {
+        if (snow == ArmsMistress.SNOW_HOLD) return new float[]{(float) Mth.smoothstep(Math.min(1, t / 8)), -18, -88, 14, 0};
+        boolean hard = snow == ArmsMistress.SNOW_HURL;
+        if (snow != ArmsMistress.SNOW_THROW && !hard) return new float[]{0, 0, 0, 0, 0};
+        float back = hard ? 9 : 5, through = back + (hard ? 2 : 3), end = hard ? ArmsMistress.HURL : ArmsMistress.THROW;
+        if (t < back) {
+            float k = (float) Mth.smoothstep(t / back);
+            return new float[]{1, Mth.lerp(k, -18, hard ? -172 : -165), Mth.lerp(k, -88, hard ? -30 : -35), Mth.lerp(k, 14, hard ? 26 : 22), hard ? -8 * k : 0};
         }
-        float blink = time % 97 > 91 ? Mth.sin((time % 97 - 91) / 6 * Mth.PI) : 0;
-        for (int s = -1; s <= 1; s += 2) {
-            double cx = s * 2.28, cy = U + U;   // eye block: 2 units, its bottom one unit above the chin
-            eye(p, pose, cx, cy, s, s < 0 ? AMBER : RED, blink, time);
-            // the lash: a long step over the eye and a short one dropping past the outer corner
-            p.solid(pose, s * 2.16, 33.98 - 31.35 + .1, half + .2, 1.9, U, U, LASH);
-            p.solid(pose, s * 3.63, 33.5 - 31.35 + .1, half + .2, 1.05, U, U, LASH);
+        if (t < through) {
+            float k = (t - back) / (through - back);
+            return new float[]{1, Mth.lerp(k, hard ? -172 : -165, hard ? -40 : -55), Mth.lerp(k, hard ? -30 : -35, hard ? 0 : -8), Mth.lerp(k, hard ? 26 : 22, 8), hard ? Mth.lerp(k, -8, 16) : 0};
         }
-        // a small mouth, one shade
-        p.grain(pose, 0, .62, half + .05, .9, .22, .06, 0xffd9b0ac, .01F, ALL_FACES);
-    }
-
-    /** One eye: 4 by 4 cells on a block set a little out of the face (sclera at the outer edge, iris, pupil, catchlight). */
-    static void eye(Pass p, PoseStack pose, double cx, double cy, int s, int[] iris, float blink, float time) {
-        double w = 2 * U, cell = w / 4, z = 7 * U / 2 + .08;
-        int lid = Math.round(blink * 4);
-        for (int r = 0; r < 4; r++) {
-            for (int c = 0; c < 4; c++) {
-                int outer = s < 0 ? c : 3 - c;   // 0 at the outer corner
-                double x = cx - w / 2 + (c + .5) * cell, y = cy + w / 2 - (r + .5) * cell;
-                int colour;
-                if (r < lid) colour = SKIN_EDGE;
-                else if (outer == 0) colour = SCLERA;
-                else if (r == 0) colour = outer == 3 ? 0xffffffff : iris[0];
-                else if ((r == 1 || r == 2) && outer == 2) colour = shade(iris[0], .4);
-                else if (r == 1) colour = iris[1];
-                else colour = iris[2];
-                if (p.glow) {
-                    if (outer != 0 && r >= lid) box(p.out, pose, x, y, z + .03, cell, cell, .02, 0x30000000 | colour & 0xffffff);
-                } else {
-                    box(p.out, pose, x, y, z, cell, cell, .1, colour);
-                }
-            }
-        }
-    }
-
-    /** A slab of hair: one unit thick, as every lock is built. */
-    static void slab(Pass p, PoseStack pose, double width, double length, int tone) {
-        p.hair(pose, 0, -length / 2, 0, width, length, U, tone);
-        p.hair(pose, 0, -.45, .01, width, .5, U, HAIR_SHINE);
-    }
-
-    static void hair(Pass p, PoseStack pose, float time) {
-        double h = 7 * U, half = h / 2;
-        // the cap: over the top, down the back and the sides
-        p.hair(pose, 0, h + .5, -.2, h + 1, 1.2, h + 1.2, HAIR);
-        p.hair(pose, 0, h * .55, -half - .5, h + 1, h * 1.1, U, HAIR);
-        for (int s = -1; s <= 1; s += 2) p.hair(pose, s * (half + .45), h * .62, -.4, U, h * .9, h, HAIR);
-        // bangs: slabs over the forehead converging toward the middle, the centre one dipping between the eyes
-        float[][] bangs = {{-2.6F, 10, 3.9F, 2.2F}, {-1.1F, 4, 3.5F, 2}, {.4F, -3, 4.4F, 1.4F}, {1.6F, -8, 3.5F, 2}, {2.9F, -14, 4, 2.1F},
-                {-3.4F, 2, 3, 1.4F}, {3.5F, -2, 3.1F, 1.4F}};
-        for (int i = 0; i < bangs.length; i++) {
-            float[] b = bangs[i];
-            pose.pushPose();
-            pose.translate(b[0], h + .4, half + .55 + (i % 2) * .25);
-            pose.mulPose(Axis.ZP.rotationDegrees(b[1]));
-            pose.mulPose(Axis.XP.rotationDegrees(-6));
-            slab(p, pose, b[3], b[2], i % 3 == 0 ? HAIR_SHEEN : HAIR);
-            pose.popPose();
-        }
-        // locks in front of the sides of the face, past the jaw
-        for (int s = -1; s <= 1; s += 2) {
-            for (int j = 0; j < 2; j++) {
-                pose.pushPose();
-                pose.translate(s * (half + .2 - j * .3), h - .4, half - .6 - j * 1.6);
-                pose.mulPose(Axis.ZP.rotationDegrees(s * (4 + j * 6)));
-                slab(p, pose, 2 * U, 6 * U + j * 1.2, j == 0 ? HAIR_SHEEN : HAIR);
-                pose.popPose();
-            }
-        }
-        // Volume, in three rings of slabs standing off the head and falling outward, so the hair's outline is half
-        // again as wide as the head: high on the crown, at the temples, and a wide flare at the level of the ears.
-        double[][] rings = {{h + .2, 24, 12, 2.9}, {h - 1.6, 30, 14, 4.4}, {h - 3.6, 22, 14, 5.6}};
-        for (int ring = 0; ring < rings.length; ring++) {
-            double[] r = rings[ring];
-            int count = (int) r[2];
-            for (int k = 0; k < count; k++) {
-                // (round the sides and back only: the front of the face is the bangs' and the face locks')
-                double around = Math.toRadians(78 + k * 204.0 / (count - 1) + ring * 6);
-                pose.pushPose();
-                pose.translate(Math.sin(around) * (half + .1), r[0], Math.cos(around) * (half + .1) - .2);
-                pose.mulPose(Axis.YP.rotationDegrees((float) Math.toDegrees(around)));
-                pose.mulPose(Axis.XP.rotationDegrees((float) -r[1] - (k * 37 % 22) + 1.5F * Mth.sin(time * .05F + k + ring)));
-                pose.mulPose(Axis.ZP.rotationDegrees((k * 53 % 30) - 15));
-                double width = (k + ring) % 3 == 0 ? 2.8 : (k + ring) % 3 == 1 ? 1.9 : 1;
-                slab(p, pose, width, r[3] + (k * 29 % 3) * .7, (k + ring) % 3 == 0 ? HAIR_SHEEN : (k + ring) % 3 == 1 ? HAIR : HAIR_DEEP);
-                pose.popPose();
-            }
-        }
-        // a few strays standing up off the crown
-        for (int k = 0; k < 4; k++) {
-            pose.pushPose();
-            pose.translate(-1.8 + k * 1.2, h + .9, -.6 + (k % 2) * .8);
-            pose.mulPose(Axis.ZP.rotationDegrees(180 + (k - 1.5F) * 22));
-            pose.mulPose(Axis.XP.rotationDegrees(-20 + k * 9));
-            slab(p, pose, k % 2 == 0 ? 1.9 : 1, 2.4 + (k % 2) * .9, k % 2 == 0 ? HAIR : HAIR_SHEEN);
-            pose.popPose();
-        }
-    }
-
-    /** Long hair down her back to the waist: slabs side by side, uneven at the ends. */
-    static void longHair(Pass p, PoseStack pose, float time) {
-        double[] extra = {0, 1.4, -.8, 2.2, .6, 2.6, .4, 1.6, -.6, 1.2, 0};
-        for (int k = 0; k < extra.length; k++) {
-            double a = Math.toRadians(-70 + k * 14);
-            pose.pushPose();
-            pose.translate(Math.sin(a) * 4.2, 37, -Math.cos(a) * 3.6 - .4);
-            pose.mulPose(Axis.YP.rotationDegrees((float) Math.toDegrees(-a)));
-            pose.mulPose(Axis.XP.rotationDegrees(6 + 1.2F * Mth.sin(time * .05F - k * .4F)));
-            double length = 15 + extra[k];
-            p.hair(pose, 0, -length / 2, 0, 1.15, length, U, k % 3 == 0 ? HAIR_SHEEN : k % 3 == 1 ? HAIR : HAIR_DEEP);
-            p.hair(pose, 0, -1.2, .01, 1.15, .5, U, HAIR_SHINE);
-            pose.popPose();
-        }
-    }
-
-    /** Under the coat: three tiers of ivory frills, seen through its open front and below its hem. */
-    static void petticoat(Pass p, PoseStack pose, float time) {
-        for (int tier = 0; tier < 3; tier++) {
-            double y = 18.4 - tier * 2.1, r = 2.7 + tier * .45;
-            for (int k = 0; k < 14; k++) {
-                double a = Math.toRadians(k * 360.0 / 14);
-                pose.pushPose();
-                pose.translate(Math.sin(a) * r, y, Math.cos(a) * r * .8);
-                pose.mulPose(Axis.YP.rotationDegrees((float) Math.toDegrees(a)));
-                pose.mulPose(Axis.XP.rotationDegrees(-22 - tier * 4 - 20 * sit + Mth.sin(time * .06F + k)));
-                double length = 2.6 + (k % 2) * .5;
-                p.cloth(pose, 0, -length / 2, 0, 1.9, length, .25, (k + tier) % 2 == 0 ? LACE : LACE_SHADE);
-                pose.popPose();
-            }
-        }
-    }
-
-    /** A wine sash knotted in a bow at the small of her back, its two tails trailing almost to the ground. */
-    static void sash(Pass p, PoseStack pose, float time) {
-        p.cloth(pose, 0, 20.6, -1.95, 6.2, 1.1, .3, LINING);
-        pose.pushPose();
-        pose.translate(0, 20.6, -2.3);
-        p.cloth(pose, 0, 0, 0, 1.1, 1.3, .7, LINING);
-        for (int s = -1; s <= 1; s += 2) {
-            pose.pushPose();
-            pose.mulPose(Axis.ZP.rotationDegrees(s * 18));
-            p.cloth(pose, s * 1.5, .1, -.05, 2.2, 1.5, .55, LINING);
-            p.solid(pose, s * 2.55, .1, -.05, .2, 1.5, .6, GOLD);
-            pose.popPose();
-            pose.pushPose();
-            pose.translate(s * .4, -.5, 0);
-            pose.mulPose(Axis.ZP.rotationDegrees(s * 8));
-            for (int k = 0; k < 4; k++) {
-                pose.mulPose(Axis.XP.rotationDegrees(4 + 3 * Mth.sin(time * .06F - k + s)));
-                p.cloth(pose, 0, -1.9, 0, 1.4, 3.9, .25, LINING);
-                pose.translate(0, -3.8, 0);
-            }
-            p.solid(pose, 0, .1, 0, 1.4, .3, .3, GOLD);
-            pose.popPose();
-        }
-        pose.popPose();
-    }
-
-    /** A short capelet over her shoulders, open at the throat, hemmed in gold. */
-    static void capelet(Pass p, PoseStack pose, float time) {
-        for (int k = 0; k < 12; k++) {
-            double deg = 28 + k * (304.0 / 11), a = Math.toRadians(deg);
-            pose.pushPose();
-            pose.translate(Math.sin(a) * 3.6, 30.6, Math.cos(a) * 2.4);
-            pose.mulPose(Axis.YP.rotationDegrees((float) deg));
-            pose.mulPose(Axis.XP.rotationDegrees(-38 + .8F * Mth.sin(time * .05F + k)));
-            p.cloth(pose, 0, -2.1, 0, 2.3, 4.2, .35, k % 2 == 0 ? COAT : COAT_DARK);
-            p.solid(pose, 0, -4.1, .05, 2.3, .3, .45, GOLD);
-            pose.popPose();
-        }
+        float k = 1 - (float) Mth.smoothstep(Math.min(1, (t - through) / (end - through)));
+        return new float[]{k, hard ? -40 : -55, hard ? 0 : -8, 8, hard ? 16 * k : 0};
     }
 
     /**
-     * Wings of shadow: two masses rising up and out from behind her shoulders, each of two rows of shards set apart
-     * from one another (long ones on top, shorter below), their edges and tips alight.
+     * The snowball in her hands: how big (0 none, 1 whole), and whether it is between both hands (gathering and
+     * packing) or in her right. It grows as she gathers and packs; it leaves her hand when she lets it go.
      */
-    static void wing(Pass p, PoseStack pose, int s, float time) {
-        float beat = 3 * Mth.sin(time * .045F + s);
-        for (int row = 0; row < 2; row++) {
-            int count = row == 0 ? 5 : 4;
-            for (int k = 0; k < count; k++) {
-                pose.pushPose();
-                pose.translate(s * (3.8 + row * .4), 27.6 - row * 1.6, -5.4 - row * .5);
-                pose.mulPose(Axis.YP.rotationDegrees(s * -22));
-                pose.mulPose(Axis.ZP.rotationDegrees(s * -(row == 0 ? 28 + k * 13 : 62 + k * 12) - s * beat));
-                pose.translate(0, 1.4 + k * .3, 0);
-                double length = (row == 0 ? 9.5 : 6) - k * (row == 0 ? .9 : .7);
-                p.solid(pose, 0, length / 2, 0, 1.15, length, .4, SHARD);
-                p.light(pose, 0, length / 2, 0, 1.3, length + .1, .2, 0x48000000 | VIOLET);
-                p.light(pose, 0, length + .15, 0, .6, .6, .35, 0xb0000000 | VIOLET);
-                pose.popPose();
-            }
-        }
+    static float ball(int snow, float t) {
+        return switch (snow) {
+            case ArmsMistress.SNOW_GATHER, ArmsMistress.SNOW_STOOP -> .15F + .25F * Math.min(1, t / ArmsMistress.GATHER);
+            case ArmsMistress.SNOW_PACK -> .4F + .6F * Math.min(1, t / ArmsMistress.PACK);
+            case ArmsMistress.SNOW_HOLD -> 1;
+            case ArmsMistress.SNOW_THROW -> t < 6 ? 1 : 0;
+            case ArmsMistress.SNOW_HURL -> t < 9 ? 1 : 0;
+            default -> 0;
+        };
     }
 
-    /** Long locks behind each shoulder, flaring out and down to the waist. */
-    static void sideLocks(Pass p, PoseStack pose, int s, float time) {
-        for (int j = 0; j < 2; j++) {
-            pose.pushPose();
-            pose.translate(s * (3.9 + j * .8), 35.5 - j * .8, -1.5 - j * 1.2);
-            pose.mulPose(Axis.ZP.rotationDegrees(s * (9 + j * 7)));
-            pose.mulPose(Axis.XP.rotationDegrees(6 + Mth.sin(time * .05F + s + j)));
-            double length = 12 + j * 1.5;
-            p.hair(pose, 0, -length / 2, 0, 2 * U, length, U, j == 0 ? HAIR_SHEEN : HAIR);
-            p.hair(pose, 0, -1.3, .01, 2 * U, .5, U, HAIR_SHINE);
-            pose.popPose();
-        }
+    static boolean ballBetweenHands(int snow) {
+        return snow == ArmsMistress.SNOW_GATHER || snow == ArmsMistress.SNOW_STOOP || snow == ArmsMistress.SNOW_PACK;
+    }
+
+    /** How deep she drops stooping (pixels: hips from 19 to about 9 above the ground, her boots on it) and how far she leans in (degrees). */
+    private static final float STOOP_DROP = 10.3F, STOOP_LEAN = 45;
+
+    /** How far she is stooped over the snow, ticks into gathering it by hand: down in under half a second, up at the end. */
+    static float stooping(int snow, float t) {
+        if (snow != ArmsMistress.SNOW_STOOP) return 0;
+        return (float) Mth.smoothstep(Mth.clamp(Math.min(t / 8, (ArmsMistress.GATHER - t) / 8), 0, 1));
     }
 
     /**
-     * A halo of curved blades: five crescent cuts of dark edged in violet light, lying flat in a ring over her head
-     * and turning slowly, a few small sparks between them.
+     * Her arms scooping snow, against her body (upper arm, forearm): down to the ground before her, a moment there,
+     * then up to her breast with it; three times.
      */
-    static void halo(Pass p, PoseStack pose, float time) {
-        pose.pushPose();
-        pose.translate(0, 45, -.8);
-        pose.mulPose(Axis.XP.rotationDegrees(-12));
-        pose.mulPose(Axis.YP.rotationDegrees(time * .9F));
-        for (int k = 0; k < 5; k++) {
-            double start = k * Math.PI * 2 / 5;
-            for (int j = 0; j < 7; j++) {
-                double a = start + j * .14, r = 4.6 + j * .12, thick = .55 * Mth.sin((float) ((j + .5) / 7 * Math.PI));
-                pose.pushPose();
-                pose.translate(Math.cos(a) * r, 0, Math.sin(a) * r);
-                pose.mulPose(Axis.YP.rotationDegrees((float) -Math.toDegrees(a)));
-                p.solid(pose, 0, 0, 0, .25 + thick, .22, .75, SHARD);
-                p.light(pose, 0, 0, 0, .35 + thick, .12, .85, 0xc0000000 | VIOLET);
-                pose.popPose();
-            }
-            double a = start + Math.PI / 5 + .3;
-            p.light(pose, Math.cos(a) * 3.6, 0, Math.sin(a) * 3.6, .3, .3, .3, 0xd0000000 | VIOLET);
-        }
-        pose.popPose();
+    static float[] scoopArm(float t) {
+        float c = t % 20 / 20;
+        float[] ground = {-57, -8}, breast = {-85, -75};
+        float k = c < .45F ? (float) Mth.smoothstep(c / .45F) : c < .6F ? 1 : 1 - (float) Mth.smoothstep((c - .6F) / .4F);
+        return new float[]{Mth.lerp(k, breast[0], ground[0]), Mth.lerp(k, breast[1], ground[1])};
     }
 
-    /** A thin gold circlet just under the bangs' crown, a violet diamond set over her brow. */
-    static void circlet(Pass p, PoseStack pose) {
-        double h = 7 * U, half = h / 2;
-        p.solid(pose, 0, h + .55, .1, h + 1.5, .25, h + .7, GOLD);
-        pose.pushPose();
-        pose.translate(0, h + 1.05, half + .5);
-        pose.mulPose(Axis.ZP.rotationDegrees(45));
-        p.solid(pose, 0, 0, 0, 1.1, 1.1, .25, GOLD);
-        p.solid(pose, 0, 0, .12, .7, .7, .15, GEM);
-        p.light(pose, 0, 0, .2, 1, 1, .05, 0x90000000 | VIOLET);
-        pose.popPose();
+    /** 0 to 1 and back over t in [0, 1]: rising until {@code up}, held, falling after {@code down}. */
+    private static float envelope(float t, float up, float down) {
+        if (t <= 0 || t >= 1) return 0;
+        return (float) Mth.smoothstep(t < up ? t / up : t > down ? (1 - t) / (1 - down) : 1);
     }
 
-    /** A gold chain hung from the collar in two loops across her breast. */
-    static void chain(Pass p, PoseStack pose) {
-        for (int loop = 0; loop < 2; loop++) {
-            double sag = 1.6 + loop * 1.4, span = 2.6 + loop * .4;
-            for (int k = 0; k <= 10; k++) {
-                double t = k / 10.0, x = (t * 2 - 1) * span, y = 29.6 - loop * .3 - sag * Math.sin(t * Math.PI);
-                p.solid(pose, x, y, 2.12 + loop * .05, .32, .22, .14, GOLD);
-            }
-        }
-        p.solid(pose, 0, 26.4, 2.25, .5, .7, .12, GOLD);
+    /** A steady pseudo-random number in [0, 1) for each whole n. */
+    private static float noise(int n) {
+        return Mth.frac(Mth.sin(n * 12.9898F + 4.1F) * 43758.547F);
     }
 
-    /**
-     * The coat's train: a long fall of cloth from the small of her back that curves out and sweeps down to the
-     * ground behind her, lined in wine: the large shape of her outline behind her.
-     */
-    static void train(Pass p, PoseStack pose, float time) {
-        pose.pushPose();
-        pose.translate(0, 20.4, -2.1);
-        double width = 5.6;
-        for (int seg = 0; seg < 5; seg++) {
-            // (sat, the train is drawn out behind her over the arm that holds her, instead of hanging to the ground)
-            pose.mulPose(Axis.XP.rotationDegrees((seg == 0 ? 28 + 26 * sit : -9 - 6 * sit) + 2 * Mth.sin(time * .05F - seg)));
-            double length = seg == 0 ? 3.4 : 3.6;
-            p.cloth(pose, 0, -length / 2, 0, width, length + .1, .5, seg % 2 == 0 ? COAT : COAT_DARK);
-            p.cloth(pose, 0, -length / 2, .3, width - .3, length, .12, LINING);
-            for (int e = -1; e <= 1; e += 2) p.solid(pose, e * width / 2, -length / 2, 0, .25, length, .6, GOLD);
-            pose.translate(0, -length, 0);
-            width += .9;
-        }
-        p.solid(pose, 0, .1, 0, width - .9, .3, .6, GOLD);
-        pose.popPose();
-        // and the sash that ties it, knotted at the back
-        p.cloth(pose, 0, 20.6, -1.95, 6.2, 1.1, .3, LINING);
-        for (int s = -1; s <= 1; s += 2) {
-            pose.pushPose();
-            pose.translate(0, 20.7, -2.5);
-            pose.mulPose(Axis.ZP.rotationDegrees(s * 18));
-            p.cloth(pose, s * 1.5, .1, 0, 2.2, 1.5, .5, LINING);
-            pose.popPose();
-        }
+    /** Where her eyes rest in the n-th stretch, -1 to 1 on an axis; every third time straight ahead. */
+    private static float gaze(int n, int axis) {
+        if (Math.floorMod(n, 3) == 0) return 0;
+        return noise(n * 31 + axis * 17) * 2 - 1;
     }
 
-    /** A veil over the back of the head and down the back, gold at its edge, a violet stone set over the brow. */
-    static void veil(Pass p, PoseStack pose, float time) {
-        double h = 7 * U, half = h / 2;
-        p.cloth(pose, 0, h + 1.1, -.9, h + 1.8, .9, h + .6, VEIL);
-        p.solid(pose, 0, h + .7, .2, h + 1.9, .2, h + .8, GOLD);
-        // down the back: three panels that part a little as they fall, ending between the shoulder blades
-        for (int panel = -1; panel <= 1; panel++) {
-            pose.pushPose();
-            pose.translate(panel * 2.3, h + .8, -half - 1.3);
-            pose.mulPose(Axis.YP.rotationDegrees(panel * -14));
-            pose.mulPose(Axis.ZP.rotationDegrees(panel * -6));
-            for (int seg = 0; seg < 2; seg++) {
-                pose.mulPose(Axis.XP.rotationDegrees(seg == 0 ? 14 : 5 + 2 * Mth.sin(time * .05F + seg + panel)));
-                double length = seg == 0 ? 4.6 : 3.8, width = 2.4 + seg * .5;
-                p.cloth(pose, 0, -length / 2, 0, width, length, .3, (panel + seg) % 2 == 0 ? VEIL : VEIL_DARK);
-                pose.translate(0, -length, 0);
-            }
-            p.solid(pose, 0, .1, 0, 2.9, .25, .4, GOLD);
-            pose.popPose();
-        }
-        // the stone over her brow, a diamond in gold
-        pose.pushPose();
-        pose.translate(0, h + 1.15, half + .45);
-        pose.mulPose(Axis.ZP.rotationDegrees(45));
-        p.solid(pose, 0, 0, 0, 1.1, 1.1, .25, GOLD);
-        p.solid(pose, 0, 0, .12, .7, .7, .15, GEM);
-        p.light(pose, 0, 0, .2, 1, 1, .05, 0x90000000 | VIOLET);
-        pose.popPose();
+    /** Her idle head tilt, in degrees: eased in and out over half a second, to a side of its own each time. */
+    private static float tilt(float time) {
+        int k = (int) Math.floor(time / TILT_STRETCH);
+        float start = 40 + 120 * noise(k * 13 + 5), in = time - k * TILT_STRETCH - start;
+        if (in < 0 || in > TILT_HOLD) return 0;
+        float ease = (float) Mth.smoothstep(Math.min(1, Math.min(in, TILT_HOLD - in) / 10));
+        return (noise(k * 13 + 6) < .5F ? -TILT : TILT) * ease;
     }
 
-    /** Two gold ornaments rising out of the hair like slender curved fingers: hers are hands, after all. */
-    static void ornaments(Pass p, PoseStack pose, float time) {
-        double h = 7 * U;
-        for (int s = -1; s <= 1; s += 2) {
-            pose.pushPose();
-            pose.translate(s * 2.4, h + 1, -.6);
-            pose.mulPose(Axis.ZP.rotationDegrees(s * -24));
-            for (int k = 0; k < 3; k++) {
-                p.solid(pose, 0, .6, 0, .45 - k * .08, 1.25, .45 - k * .08, GOLD);
-                pose.translate(0, 1.2, 0);
-                pose.mulPose(Axis.ZP.rotationDegrees(s * 22));
-            }
-            p.light(pose, 0, .1, 0, .35, .35, .35, 0xa0000000 | VIOLET);
-            pose.popPose();
-        }
+    /** How closed the eye is, ticks into a blink: shut in a tick and a half, held, open again by the fifth. */
+    private static float closing(float ticks) {
+        if (ticks < 0 || ticks > 5) return 0;
+        if (ticks < 1.5F) return (float) Mth.smoothstep(ticks / 1.5F);
+        if (ticks < 2.5F) return 1;
+        return 1 - (float) Mth.smoothstep((ticks - 2.5F) / 2.5F);
     }
 
-    /**
-     * Her sceptre: a dark shaft taller than she is, crowned with a gold hand whose fingers cradle a violet orb, a
-     * glowing ribbon tied under it; and around her hand, a flat seal of violet light with a hand drawn in it.
-     */
-    static void sceptre(Pass p, PoseStack pose, float time) {
-        p.solid(pose, 0, 6, 0, .6, 32, .6, COAT_DARK);
-        for (int k = 0; k < 5; k++) p.solid(pose, 0, -8 + k * 6.5, 0, .85, .45, .85, GOLD);
-        p.solid(pose, 0, -10.4, 0, .9, 1, .9, GOLD);
-        pose.pushPose();
-        pose.translate(0, 22.3, 0);
-        p.solid(pose, 0, 0, 0, 1.6, .9, 1.6, GOLD);
-        p.solid(pose, 0, 1.9, 0, 1.6, 1.6, 1.6, GEM);
-        p.light(pose, 0, 1.9, 0, 2.6, 2.6, 2.6, (int) (60 + 30 * Mth.sin(time * .1F)) << 24 | VIOLET);
-        for (int f = 0; f < 4; f++) {
-            pose.pushPose();
-            pose.mulPose(Axis.YP.rotationDegrees(f * 90 + 45));
-            pose.translate(0, .4, 1);
-            pose.mulPose(Axis.XP.rotationDegrees(-20));
-            p.solid(pose, 0, 1, 0, .35, 2, .35, GOLD);
-            pose.translate(0, 2, 0);
-            pose.mulPose(Axis.XP.rotationDegrees(-55));
-            p.solid(pose, 0, .5, 0, .3, 1, .3, GOLD);
-            pose.popPose();
-        }
-        pose.popPose();
-        // the ribbon, a bow of light under the hand
-        for (int s = -1; s <= 1; s += 2) {
-            pose.pushPose();
-            pose.translate(0, 19.6, .2);
-            pose.mulPose(Axis.ZP.rotationDegrees(s * (60 + 6 * Mth.sin(time * .08F))));
-            p.light(pose, 0, .8, 0, .7, 1.6, .2, 0xc0000000 | VIOLET);
-            pose.popPose();
-            pose.pushPose();
-            pose.translate(s * .3, 19.4, .2);
-            pose.mulPose(Axis.ZP.rotationDegrees(s * (10 + 5 * Mth.sin(time * .07F + s))));
-            p.light(pose, 0, -1.3, 0, .45, 2.6, .15, 0x90000000 | VIOLET);
-            pose.popPose();
-        }
-        // the seal: a flat ring of light round her hand, a hand drawn inside it, turning
-        pose.pushPose();
-        pose.translate(0, 3, 0);
-        pose.mulPose(Axis.YP.rotationDegrees(time * .8F));
-        for (int k = 0; k < 24; k++) {
-            double a = k * Math.PI * 2 / 24;
-            p.light(pose, Math.cos(a) * 3.2, 0, Math.sin(a) * 3.2, .9, .06, .9, 0x80000000 | VIOLET);
-            if (k % 3 == 0) p.light(pose, Math.cos(a) * 2.6, 0, Math.sin(a) * 2.6, .35, .06, .35, 0x80000000 | VIOLET);
-        }
-        p.light(pose, 0, 0, -.3, 1.4, .06, 1.1, 0x70000000 | VIOLET);
-        for (int f = 0; f < 4; f++) p.light(pose, -.6 + f * .4, 0, .75 + (f == 1 || f == 2 ? .2 : 0), .2, .06, 1.1, 0x70000000 | VIOLET);
-        pose.popPose();
+    private static Quaternionf x(float degrees) {
+        return new Quaternionf().rotationX(rad(degrees));
+    }
+
+    private static Quaternionf z(float degrees) {
+        return new Quaternionf().rotationZ(rad(degrees));
+    }
+
+    private static float rad(float degrees) {
+        return degrees * Mth.DEG_TO_RAD;
     }
 }

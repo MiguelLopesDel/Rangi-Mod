@@ -1125,5 +1125,8 @@
   "rangi.mistress.mode.aggressive": "Agressiva",
   "death.attack.rangi.mistress": "%1$s foi despedaçado por %2$s",
   "death.attack.rangi.mistress.player": "%1$s foi despedaçado por %2$s",
-  "gamerule.rangiMistressServesRangi": "A Dona dos Braços atende o Rangi quando ninguém mais carrega os braços"
+  "gamerule.rangiMistressServesRangi": "A Dona dos Braços atende o Rangi quando ninguém mais carrega os braços",
+  "rangi.mistress.show": "Mostrando: %s",
+  "rangi.mistress.show.none": "Nenhuma Dona dos Braços a menos de 32 blocos.",
+  "rangi.mistress.show.unknown": "Animação desconhecida: %s"
 }

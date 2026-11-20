@@ -3,7 +3,6 @@ package io.github.miguellopesdel.rangi.arms;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
@@ -41,7 +40,7 @@ final class Screen {
     }
 
     /** How hard a creature could strike the owner, as a share of all the life they have (one or more: it could kill them). */
-    static double danger(ServerPlayer owner, LivingEntity foe) {
+    static double danger(LivingEntity owner, LivingEntity foe) {
         double blow = foe.getAttributes().hasAttribute(Attributes.ATTACK_DAMAGE) ? foe.getAttributeValue(Attributes.ATTACK_DAMAGE) : 0;
         if (foe instanceof Creeper) blow = Math.max(blow, 40);
         // (what strikes from afar, or has no blow of its own to go by: by how strong it is)
@@ -50,8 +49,9 @@ final class Screen {
     }
 
     /** Whether a creature is coming at the owner: hostile to them, and drawing nearer (or already near). */
-    static boolean coming(ServerPlayer owner, LivingEntity foe, Legion.Host host) {
-        if (!Legion.isPrey(owner, foe, Legion.huntsPlayers(host))) return false;
+    static boolean coming(ArmsWielder w, LivingEntity foe, Legion.Host host) {
+        if (!Legion.isPrey(w, foe, Legion.huntsPlayers(host))) return false;
+        LivingEntity owner = w.guarded();
         boolean hostile = foe instanceof Enemy || foe instanceof Mob m && m.getTarget() == owner || foe instanceof Player;
         if (!hostile) return false;
         Vec3 to = owner.position().subtract(foe.position());
@@ -69,9 +69,10 @@ final class Screen {
     }
 
     /** The legion's own part in it, each tick: whether to swell, and who goes for what. */
-    static void command(ServerLevel level, ServerPlayer owner, Legion.Host host, long now) {
+    static void command(ServerLevel level, ArmsWielder w, Legion.Host host, long now) {
+        LivingEntity owner = w.guarded();
         List<LivingEntity> foes = new ArrayList<>();
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, owner.getBoundingBox().inflate(WATCH), e -> coming(owner, e, host)))
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, owner.getBoundingBox().inflate(WATCH), e -> coming(w, e, host)))
             foes.add(e);
         if (host.swellAt == Long.MIN_VALUE && now >= host.swellAgain && crowded(owner, foes)) {
             host.swellAt = now;
@@ -89,7 +90,7 @@ final class Screen {
             level.playSound(null, owner.blockPosition(), SoundEvents.WARDEN_ROAR, SoundSource.PLAYERS, 2.0F, 0.6F);
         }
         if (host.swellAt != Long.MIN_VALUE) {
-            swell(level, owner, host, now);
+            swell(level, w, host, now);
             return;
         }
         // who goes for what: the most dangerous first, the nearest arms to each
@@ -126,7 +127,7 @@ final class Screen {
     }
 
     /** Too many coming at once, or something that could kill them already close. */
-    static boolean crowded(ServerPlayer owner, List<LivingEntity> foes) {
+    static boolean crowded(LivingEntity owner, List<LivingEntity> foes) {
         int near = 0;
         boolean deadly = false, deadlyClose = false;
         for (LivingEntity e : foes) {
@@ -148,7 +149,8 @@ final class Screen {
     }
 
     /** The ball: gathered close about its owner, then swelling out, throwing away whatever it meets. */
-    private static void swell(ServerLevel level, ServerPlayer owner, Legion.Host host, long now) {
+    private static void swell(ServerLevel level, ArmsWielder w, Legion.Host host, long now) {
+        LivingEntity owner = w.guarded();
         int t = (int) (now - host.swellAt);
         // it gathers about where its owner is, and swells from there
         if (t < GATHER) host.swellCentre = owner.position().add(0, owner.getBbHeight() * 0.5, 0);
@@ -160,7 +162,7 @@ final class Screen {
             double was = radius(t - 1), now2 = radius(t);
             Vec3 c = host.swellCentre;
             for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, new AABB(c, c).inflate(now2 + 2),
-                    e -> e != owner && Legion.isPrey(owner, e, Legion.huntsPlayers(host)))) {
+                    e -> e != owner && Legion.isPrey(w, e, Legion.huntsPlayers(host)))) {
                 Vec3 away = e.position().add(0, e.getBbHeight() * 0.5, 0).subtract(c);
                 double d = away.length();
                 // what the swelling shell meets this tick (and what was inside it, overtaken)
@@ -171,7 +173,7 @@ final class Screen {
                 e.hurtMarked = true;
                 if (host.struck.getOrDefault(e.getId(), Long.MIN_VALUE) < host.swellAt) {
                     e.invulnerableTime = 0;
-                    ArmLoot.hurt(owner, e, Math.max(4.0F, e.getMaxHealth() * 0.05F));
+                    ArmLoot.hurt(w, e, Math.max(4.0F, e.getMaxHealth() * 0.05F));
                     host.struck.put(e.getId(), now);
                 }
             }
@@ -199,7 +201,8 @@ final class Screen {
      * after it (as fast as an arm reaching goes), and once it has it, throws it away from its owner and
      * aside, then keeps between them a moment.
      */
-    static boolean arm(ServerLevel level, ServerPlayer owner, Legion.Host host, Legion.Arm arm, long now) {
+    static boolean arm(ServerLevel level, ArmsWielder w, Legion.Host host, Legion.Arm arm, long now) {
+        LivingEntity owner = w.guarded();
         if (arm.shell) return false;
         if (host.swellAt != Long.MIN_VALUE) {
             int t = (int) (now - host.swellAt);
@@ -225,7 +228,7 @@ final class Screen {
         // the more it matters, the faster it goes (a reaching hand goes fast; a fist, faster)
         arm.grip = danger(owner, foe) >= 1 ? Legion.Grip.FIST : Legion.Grip.REACH;
         if (arm.tip.distanceTo(c) <= 1.2 + foe.getBbWidth() * 0.6) {
-            throwAway(level, owner, host, foe, arm, now);
+            throwAway(level, w, host, foe, arm, now);
             arm.task = 1;
             arm.timer = AFTER;
         }
@@ -233,7 +236,8 @@ final class Screen {
     }
 
     /** A foe thrown away from the owner and to one side (the side the hand came from), hard, and hurt a little. */
-    static void throwAway(ServerLevel level, ServerPlayer owner, Legion.Host host, LivingEntity foe, Legion.Arm arm, long now) {
+    static void throwAway(ServerLevel level, ArmsWielder w, Legion.Host host, LivingEntity foe, Legion.Arm arm, long now) {
+        LivingEntity owner = w.guarded();
         Vec3 away = foe.position().subtract(owner.position());
         away = new Vec3(away.x, 0, away.z);
         if (away.lengthSqr() < 1e-4) away = arm.tip.subtract(arm.root).multiply(1, 0, 1);
@@ -246,7 +250,7 @@ final class Screen {
         foe.setDeltaMovement(fling.x, 0.55, fling.z);
         foe.hurtMarked = true;
         foe.invulnerableTime = 0;
-        ArmLoot.hurt(owner, foe, Math.max(2.0F, foe.getMaxHealth() * 0.02F));
+        ArmLoot.hurt(w, foe, Math.max(2.0F, foe.getMaxHealth() * 0.02F));
         host.struck.put(foe.getId(), now);
         if (foe instanceof Mob m && m.getTarget() == owner) m.setTarget(null);
         Vec3 at = foe.position().add(0, foe.getBbHeight() * 0.5, 0);

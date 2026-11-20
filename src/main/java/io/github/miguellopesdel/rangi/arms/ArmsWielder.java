@@ -1,0 +1,50 @@
+package io.github.miguellopesdel.rangi.arms;
+
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Whoever the arms of shadow belong to: where they come out of, whom they keep, whose the kills are.
+ * The arms themselves (the legion, the screen, the blows and what is won by them) are the same for
+ * every wielder; only what differs between wielders is asked of it here.
+ */
+public sealed interface ArmsWielder permits PlayerWielder {
+    /** The one the arms come out of: they stand behind it, turn with it and keep about it. */
+    LivingEntity body();
+
+    /** The one the arms keep: what comes at them is thrown off, and their back is kept. */
+    LivingEntity guarded();
+
+    /** The player a kill counts for (and the loot goes to), if any: absent, the blows are the body's own. */
+    Optional<ServerPlayer> creditor();
+
+    /** Whether the arms must never harm this one. */
+    boolean spares(LivingEntity target);
+
+    /** Something the wielder is told, if they can be told anything. */
+    void tell(Component message);
+
+    /** Whether the wielder's own hand (not one of the arms) holds this. */
+    boolean grasps(Entity e);
+
+    default ServerLevel level() {
+        return (ServerLevel) body().level();
+    }
+
+    default UUID id() {
+        return body().getUUID();
+    }
+
+    /** What an arm's blow is: the creditor's own attack when there is one, the body's otherwise. */
+    default DamageSource attack() {
+        return creditor().map(p -> p.damageSources().playerAttack(p))
+                .orElseGet(() -> body().damageSources().mobAttack(body()));
+    }
+}

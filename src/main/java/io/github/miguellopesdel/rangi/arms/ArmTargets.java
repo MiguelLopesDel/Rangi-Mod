@@ -69,9 +69,9 @@ public final class ArmTargets {
     }
 
     /** Readies a creature for such a blow from an owner: their kill if it dies of it, and set on them for it. */
-    public static void credit(ServerPlayer player, LivingEntity victim) {
-        victim.setLastHurtByPlayer(player);
-        if (victim instanceof Mob mob && mob.getTarget() == null) mob.setTarget(player);
+    public static void credit(ArmsWielder wielder, LivingEntity victim) {
+        wielder.creditor().ifPresent(victim::setLastHurtByPlayer);
+        if (victim instanceof Mob mob && mob.getTarget() == null) mob.setTarget(wielder.body());
     }
 
     /** The shielding things standing about a place (none unless what they shield is near too). */
@@ -86,6 +86,11 @@ public final class ArmTargets {
      * hand makes it one), then struck by its owner.
      */
     public static boolean strikeCrystal(ServerPlayer player, Entity crystal, float amount) {
+        return strikeCrystal(new PlayerWielder(player), crystal, amount);
+    }
+
+    /** The same, struck by a wielder's arms. */
+    public static boolean strikeCrystal(ArmsWielder wielder, Entity crystal, float amount) {
         Method loose = SHAKE_LOOSE.computeIfAbsent(crystal.getClass(), ArmTargets::looseOf);
         if (loose != NO_METHOD) {
             try {
@@ -95,7 +100,7 @@ public final class ArmTargets {
             }
         }
         crystal.invulnerableTime = 0;
-        return crystal.hurt(player.damageSources().playerAttack(player), amount);
+        return crystal.hurt(wielder.attack(), amount);
     }
 
     private static final Method NO_METHOD;

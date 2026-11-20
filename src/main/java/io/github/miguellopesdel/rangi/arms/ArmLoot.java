@@ -68,20 +68,27 @@ public final class ArmLoot {
 
     /** Mark before hurt: lethal damage creates drops synchronously inside the call. */
     public static boolean hurt(ServerPlayer player, LivingEntity victim, float damage) {
-        Claim previous = CLAIMS.put(victim, new Claim(player.getUUID(), ticks + CLAIM_TICKS));
-        UUID outer = ATTACKER.get(); ATTACKER.set(player.getUUID());
+        return hurt(new PlayerWielder(player), victim, damage);
+    }
+
+    /** The same, struck by a wielder's arms: the claim (and so the loot) is their creditor's, if they have one. */
+    public static boolean hurt(ArmsWielder wielder, LivingEntity victim, float damage) {
+        UUID owner = wielder.creditor().map(Entity::getUUID).orElse(null);
+        Claim previous = owner == null ? null : CLAIMS.put(victim, new Claim(owner, ticks + CLAIM_TICKS));
+        UUID outer = ATTACKER.get();
+        if (owner != null) ATTACKER.set(owner);
         boolean accepted = false;
         try {
             // (what turns ordinary blows aside, by its kind, is reached by the arms' blow that nothing turns aside)
-            if (ArmTargets.breaksThrough(victim) && player.level() instanceof ServerLevel level) {
-                ArmTargets.credit(player, victim);
-                accepted = victim.hurt(ArmTargets.blow(level), damage);
-            } else accepted = victim.hurt(player.damageSources().playerAttack(player), damage);
+            if (ArmTargets.breaksThrough(victim)) {
+                ArmTargets.credit(wielder, victim);
+                accepted = victim.hurt(ArmTargets.blow(wielder.level()), damage);
+            } else accepted = victim.hurt(wielder.attack(), damage);
             return accepted;
         }
         finally {
             if (outer == null) ATTACKER.remove(); else ATTACKER.set(outer);
-            if (!accepted && victim.isAlive()) {
+            if (owner != null && !accepted && victim.isAlive()) {
                 if (previous == null) CLAIMS.remove(victim); else CLAIMS.put(victim, previous);
             }
         }

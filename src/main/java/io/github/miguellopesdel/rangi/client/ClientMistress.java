@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.function.IntFunction;
 
 /**
- * The Mistress's arms of shadow: the very arms everyone else borrows, drawn by the same hand ({@link ClientArms}).
+ * Amaya's arms of shadow: the very arms everyone else borrows, drawn by the same hand ({@link ClientArms}).
  * At rest they come out of the tears in her back and hover beside her like folded wings; when she strikes, they lunge
  * out to what she kills, close on it, and sink back.
  */

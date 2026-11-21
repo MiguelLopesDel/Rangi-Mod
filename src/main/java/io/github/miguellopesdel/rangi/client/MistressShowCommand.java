@@ -16,7 +16,7 @@ import net.minecraftforge.fml.common.Mod;
 import java.util.Arrays;
 
 /**
- * {@code /mistress show <animation>}: the nearest Mistress of the Arms (within 32 blocks) plays that animation at
+ * {@code /mistress show <animation>}: Amaya, if within 32 blocks) plays that animation at
  * once, on this client only, to see it without waiting for its moment. Nothing in the world changes.
  */
 @Mod.EventBusSubscriber(modid = Rangi.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)

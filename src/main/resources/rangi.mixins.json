@@ -29,7 +29,21 @@
     "BeyondSeedMixin",
     "CombatTrackerMixin",
     "HeldStillMixin",
-    "RestoreHealthMixin"
+    "RestoreHealthMixin",
+    "EntityTickListAccessor",
+    "EntityLookupAccessor",
+    "KeepTickListMixin",
+    "KeepSectionMixin",
+    "KeepLookupMixin",
+    "KeepLevelCallbacksMixin",
+    "KeepInLevelCallbackMixin",
+    "KeepChunkMapMixin",
+    "KeepEntityMixin",
+    "TrackedEntityAccessor",
+    "KeepTransientCallbackMixin",
+    "KeepEntityDataMixin",
+    "MistressMaxHealthMixin",
+    "EntityRemovalAccessor"
   ],
   "client": [
     "FlightIntentMixin",
@@ -46,7 +60,9 @@
     "DivisionLivingRendererMixin",
     "DivisionAgeableRendererMixin",
     "SeamlessRespawnMixin",
-    "SeamlessLevelMixin"
+    "SeamlessLevelMixin",
+    "KeepServerOrdersMixin",
+    "KeepClientRemovalMixin"
   ],
   "server": [],
   "injectors": {

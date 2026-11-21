@@ -1,0 +1,46 @@
+// The keeper: a ModLauncher transformation service that stops other mods from erasing what the mod keeps
+// (writing its fields, or pulling it out of the world's own collections, behind the game's back).
+// It runs before mods load, so it ships as its own jar in the mods folder.
+plugins {
+    id 'java-library'
+}
+
+group = rootProject.group
+version = rootProject.version
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+        vendor = JvmVendorSpec.JETBRAINS
+    }
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.minecraftforge.net' }
+}
+
+dependencies {
+    compileOnly('cpw.mods:modlauncher:10.0.9') { transitive = false }
+    compileOnly('net.minecraftforge:fmlloader:1.20.1-47.4.28') { transitive = false }
+    compileOnly('net.minecraftforge:forgespi:7.0.1') { transitive = false }
+    compileOnly('cpw.mods:securejarhandler:2.1.10') { transitive = false }
+    compileOnly 'org.apache.logging.log4j:log4j-api:2.19.0'
+    // (the game brings ASM at runtime)
+    compileOnly 'org.ow2.asm:asm:9.9.1'
+    compileOnly 'org.ow2.asm:asm-tree:9.9.1'
+    testImplementation 'org.ow2.asm:asm:9.9.1'
+    testImplementation 'org.ow2.asm:asm-tree:9.9.1'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testImplementation 'it.unimi.dsi:fastutil:8.5.9'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+tasks.named('test', Test) { useJUnitPlatform() }
+
+tasks.named('jar', Jar) {
+    archiveBaseName = 'rangi-keeper'
+    manifest { attributes('Automatic-Module-Name': 'rangi.keeper') }
+}

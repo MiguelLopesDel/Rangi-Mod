@@ -57,6 +57,81 @@ public final class AbsoluteKill {
     }
 
     /**
+     * Ends a creature that will not let its life go down (its own health writes refuse, or it heals itself whole
+     * every tick): its life written as nothing where the game keeps it, or where it keeps a life of its own; its
+     * death (heard as any death is: a death another mod cancels stays cancelled); and its body taken out at once,
+     * before it heals again, or else by its own dying, which is let reach its last tick. Whether it is ended.
+     */
+    public static boolean end(LivingEntity victim, net.minecraft.world.damagesource.DamageSource source) {
+        if (!victim.isAlive() || victim.level().isClientSide()) return !victim.isAlive();
+        io.github.miguellopesdel.rangi.heart.HeartGuard.absolute(() -> {
+            lifeGone(victim);
+            if (victim.getHealth() > 0) return;
+            victim.die(source);
+            if (!victim.isDeadOrDying()) return;
+            // (at the last tick of its dying before the game lets it go: some let go of it only then, or only after)
+            victim.deathTime = Math.max(victim.deathTime, 19);
+            if (!victim.isRemoved()) victim.remove(net.minecraft.world.entity.Entity.RemovalReason.KILLED);
+            if (!victim.isRemoved()) HELD.put(victim, victim.level().getGameTime() + HOLD);
+        });
+        return victim.isDeadOrDying() || victim.isRemoved();
+    }
+
+    /** How long a death is held, at most (ticks): long enough for any dying to run its course, set back once or twice. */
+    static final long HOLD = 200;
+
+    /** Creatures ended and dying still, and until when their death is held. Server thread only. */
+    private static final java.util.Map<LivingEntity, Long> HELD = new java.util.WeakHashMap<>();
+
+    /**
+     * A death is held: some creatures, dying, keep doing what they do, and among it heal themselves whole or set
+     * their life back to the full (a phase of fury, a last stand). At the end of every tick, whatever was ended and
+     * has life again has it taken again, so its dying runs on, one tick a time, until the game lets it go its own
+     * way (its dying done); a creature of a common kind is gone at once and is never held.
+     */
+    @SubscribeEvent
+    public static void hold(net.minecraftforge.event.TickEvent.ServerTickEvent event) {
+        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END || HELD.isEmpty()) return;
+        HELD.entrySet().removeIf(held -> {
+            LivingEntity victim = held.getKey();
+            if (victim.isRemoved() || victim.level().getGameTime() > held.getValue()) return true;
+            if (victim.getHealth() > 0) io.github.miguellopesdel.rangi.heart.HeartGuard.absolute(() -> lifeGone(victim));
+            return false;
+        });
+    }
+
+    /** Its life as nothing: where the game keeps it, and where it keeps one of its own. */
+    private static void lifeGone(LivingEntity victim) {
+        victim.getEntityData().set(io.github.miguellopesdel.rangi.mixin.LivingEntityInvoker.rangi$healthData(), 0.0F);
+        if (victim.getHealth() > 0) ownLifeGone(victim);
+    }
+
+    /**
+     * A life a creature keeps in a counter of its own (its health read from a number in its own classes, never the
+     * game's): the number that is its health now is set to nothing. Each is tried in turn and put back unless it
+     * was the one, so a maximum that happens to equal it is left alone.
+     */
+    private static void ownLifeGone(LivingEntity victim) {
+        float life = victim.getHealth();
+        for (Class<?> c = victim.getClass(); c != null && !c.getName().startsWith("net.minecraft."); c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                Class<?> t = f.getType();
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || t != double.class && t != float.class) continue;
+                try {
+                    f.setAccessible(true);
+                    double was = f.getDouble(victim);
+                    if (Math.abs(was - life) > Math.max(1e-3, Math.abs(life) * 1e-6)) continue;
+                    if (t == double.class) f.setDouble(victim, 0); else f.setFloat(victim, 0);
+                    if (victim.getHealth() <= 0) return;
+                    if (t == double.class) f.setDouble(victim, was); else f.setFloat(victim, (float) was);
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    // (a number that cannot be reached is not the one)
+                }
+            }
+        }
+    }
+
+    /**
      * Kills a creature with absolute damage, whatever its health, armour or protections: the
      * hit itself, then (for bosses with immunity phases) the death directly.
      */

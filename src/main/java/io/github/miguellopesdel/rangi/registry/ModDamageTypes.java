@@ -20,6 +20,9 @@ public final class ModDamageTypes {
     public static final ResourceKey<DamageType> SUPREMACY =
             ResourceKey.create(Registries.DAMAGE_TYPE, Rangi.id("supremacy"));
     /** Launch in attack mode: a blow no invulnerability (frames, flags, immunity phases) stops. */
+    /** Metreas's perilous blow: no shield stops it. */
+    public static final ResourceKey<DamageType> METREAS_PERILOUS =
+            ResourceKey.create(Registries.DAMAGE_TYPE, Rangi.id("metreas_perilous"));
     public static final ResourceKey<DamageType> MISTRESS =
             ResourceKey.create(Registries.DAMAGE_TYPE, Rangi.id("mistress"));
     public static final ResourceKey<DamageType> ECLIPSE =

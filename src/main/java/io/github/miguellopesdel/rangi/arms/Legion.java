@@ -90,7 +90,6 @@ public final class Legion {
     }
 
     /** Keeping their owner's back: how far about them they fight, and how near before them still counts. */
-    static final double REAR = 18, REAR_NEAR = 7;
 
     /**
      * Whether a creature is one the arms keeping their owner's back go for: something hostile (or set on them)
@@ -98,20 +97,24 @@ public final class Legion {
      */
     static boolean atTheirBack(ArmsWielder w, LivingEntity e) {
         LivingEntity kept = w.guarded();
-        double d = e.distanceTo(kept), round = w.guardsAllRound();
-        if (round > 0) return d <= round && threat(w, e);
-        if (d > REAR) return false;
+        boolean relentless = w.relentless(e);
+        // (one hard to bring down is reached from wherever the wielder is, gone after it away from the one they keep)
+        double d = relentless ? Math.min(Ranges.gap(e, kept.position()), Ranges.gap(e, w.body().position())) : Ranges.gap(e, kept.position());
+        double round = w.guardsAllRound(), reach = relentless ? Ranges.PURSUIT : 1;
+        if (round > 0) return d <= round * reach && threat(w, e);
+        if (d > Ranges.REAR * reach) return false;
         boolean hostile = e instanceof net.minecraft.world.entity.monster.Enemy || e instanceof net.minecraft.world.entity.Mob m && m.getTarget() == kept;
         if (!hostile) return false;
         Vec3 look = kept.getLookAngle().multiply(1, 0, 1), to = e.position().subtract(kept.position()).multiply(1, 0, 1);
-        return d <= REAR_NEAR || look.lengthSqr() < 1e-6 || to.normalize().dot(look.normalize()) < 0.2;
+        return d <= Ranges.REAR_NEAR || look.lengthSqr() < 1e-6 || to.normalize().dot(look.normalize()) < 0.2;
     }
 
     /**
-     * Whether a creature threatens the one kept, or the wielder: set on either, or hostile by nature (a creature that
-     * is only hostile when roused, left alone until it is).
+     * Whether a creature threatens the one kept, or the wielder: set on either, hostile by nature (a creature that
+     * is only hostile when roused, left alone until it is), or marked a foe by the wielder.
      */
     public static boolean threat(ArmsWielder w, LivingEntity e) {
+        if (w.marked(e) || w.relentless(e)) return true;
         if (e instanceof net.minecraft.world.entity.Mob m && (m.getTarget() == w.guarded() || m.getTarget() == w.body())) return true;
         if (e instanceof net.minecraft.world.entity.NeutralMob n && !n.isAngry()) return false;
         return e instanceof net.minecraft.world.entity.monster.Enemy;
@@ -119,7 +122,7 @@ public final class Legion {
 
     /** How far about the one they keep the arms keeping their back go: REAR, or all round as far as the wielder keeps. */
     static double rear(ArmsWielder w) {
-        return Math.max(REAR, w.guardsAllRound());
+        return Math.max(Ranges.REAR, w.guardsAllRound());
     }
 
     /** Whether its hunting takes players too. */
@@ -184,10 +187,6 @@ public final class Legion {
     public static final int COUNT = 120;
     /** Floats per arm in a snapshot: its root, its hand, its grip, and where what it holds is drawn. */
     public static final int STRIDE = 10;
-    /** How far from their owner they hunt, and how close a hostile may come before they strike in guarding. */
-    private static final double HUNT = 64, GUARD = 16;
-    /** How far a foe fought is chased, fleeing (and how far off anything held is let go). */
-    private static final double CHASE = 300;
     /** Ticks to grow to full size; ticks between the clients being told where the arms are. */
     private static final int GROW = 40, SYNC = 2;
     /** Blocks broken by the arms' own bodies and hands in a tick, all told, and the time it may take. */
@@ -1167,7 +1166,9 @@ public final class Legion {
             boolean ours = taken(host, foe);
             // (what is fought is chased however it flees, as far as CHASE; keeping their owner's back, nothing is chased
             // off out of reach of it, but what they threw away themselves, which they go after to finish)
-            double far = host.behavior == Behavior.REARGUARD && !flung(host, foe, now) ? rear(w) + 6 : CHASE;
+            double far = host.behavior == Behavior.REARGUARD && !flung(host, foe, now) ? rear(w) + Ranges.REAR_SLACK : Ranges.CHASE;
+            // (one hard to bring down is kept after further)
+            if (foe instanceof LivingEntity hard && w.relentless(hard)) far *= Ranges.PURSUIT;
             // (one the wielder now spares, a fight that is someone else's say, or one no blow harms just now, is let
             // go of at once)
             if (foe instanceof LivingEntity l && (w.spares(l) || untouchable(host, l, now))) {
@@ -1176,10 +1177,10 @@ public final class Legion {
                 it.remove();
                 continue;
             }
-            if (foe instanceof LivingEntity l && l.isAlive() && !ours && foe.distanceTo(w.body()) > far) slip(level, host, foe, now);
+            if (foe instanceof LivingEntity l && l.isAlive() && !ours && Ranges.gap(foe, w.body().position()) > far) slip(level, host, foe, now);
             // (nor is anything held carried off further than that: it is let go there)
-            if (ours && foe.distanceTo(w.body()) > far) for (Arm a : host.arms) if (a.held == foe) a.held = null;
-            if (!(foe instanceof LivingEntity l) || !l.isAlive() || foe.distanceTo(w.body()) > far
+            if (ours && Ranges.gap(foe, w.body().position()) > far) for (Arm a : host.arms) if (a.held == foe) a.held = null;
+            if (!(foe instanceof LivingEntity l) || !l.isAlive() || Ranges.gap(foe, w.body().position()) > far
                     || ArmTargets.shielded(foe) && !host.crystals.isEmpty()) {
                 end(f);
                 it.remove();
@@ -1199,7 +1200,7 @@ public final class Legion {
         for (Fight f : host.fights.values()) {
             f.level = (int) Math.min(4, (now - f.since) / 80);
             Entity foe = level.getEntity(f.target);
-            if (foe != null && furious(host, foe)) {
+            if (foe != null && furious(host, w, foe)) {
                 // (furious: as fierce as they get, from the first)
                 f.level = 4;
                 f.grabDelay = 0;
@@ -1222,7 +1223,8 @@ public final class Legion {
         float before = foe.getHealth() + foe.getAbsorptionAmount();
         boolean harmed = ArmLoot.hurt(w, foe, damage) && (!foe.isAlive() || foe.getHealth() + foe.getAbsorptionAmount() < before);
         if (harmed) host.refused.remove(foe.getId());
-        else if (host.refused.merge(foe.getId(), 1, Integer::sum) >= REFUSALS) {
+        // (one they are relentless with is never let be: some take no harm a while between blows that do)
+        else if (!w.relentless(foe) && host.refused.merge(foe.getId(), 1, Integer::sum) >= REFUSALS) {
             host.refused.remove(foe.getId());
             host.untouchable.put(foe.getId(), foe.level().getGameTime() + LEAVE);
         }
@@ -1246,11 +1248,9 @@ public final class Legion {
 
     /** How many times something may get away before they are furious with it. */
     static final int FURY = 3;
-    /** How far from every arm fighting it a foe has got away (blocks), when nothing holds it. */
-    static final double SLIP = 12;
 
-    static boolean furious(Host host, Entity foe) {
-        return host.slips.getOrDefault(foe.getId(), 0) >= FURY;
+    static boolean furious(Host host, ArmsWielder w, Entity foe) {
+        return host.slips.getOrDefault(foe.getId(), 0) >= FURY || foe instanceof LivingEntity l && w.relentless(l);
     }
 
     /** Whether a foe has got away from the arms fighting it just now (far from them all, nothing holding it). */
@@ -1258,7 +1258,7 @@ public final class Legion {
         if (taken(host, foe) || f.crew.isEmpty()) return;
         double nearest = Double.MAX_VALUE;
         for (Arm a : f.crew) nearest = Math.min(nearest, a.tip.distanceTo(foe.getBoundingBox().getCenter()));
-        if (nearest > SLIP + foe.getBbWidth()) slip(level, host, foe, now);
+        if (nearest > Ranges.SLIP + foe.getBbWidth()) slip(level, host, foe, now);
     }
 
     /** It got away once more (once in a while at most: a long flight is one getting away, not many). */
@@ -1282,7 +1282,7 @@ public final class Legion {
      */
     private static void assign(ServerLevel level, ArmsWielder w, Host host, long now) {
         boolean rear = host.behavior == Behavior.REARGUARD;
-        assignTo(level, w, host, now, level.getEntitiesOfClass(LivingEntity.class, w.body().getBoundingBox().inflate(rear && host.flung.isEmpty() ? rear(w) : HUNT),
+        assignTo(level, w, host, now, level.getEntitiesOfClass(LivingEntity.class, w.body().getBoundingBox().inflate(rear && host.flung.isEmpty() ? rear(w) : Ranges.HUNT),
                 e -> isPrey(w, e, huntsPlayers(host)) && !untouchable(host, e, now) && (!rear || atTheirBack(w, e) || flung(host, e, now))
                         // (what stands shielded is left alone while what shields it stands: they go for that)
                         && !(ArmTargets.shielded(e) && !host.crystals.isEmpty())));
@@ -1307,7 +1307,7 @@ public final class Legion {
         int fighting = free;
         for (Fight f : fights) fighting += f.crew.size();
         // (what they are furious with gets twice as many)
-        int[] target = share(fights.stream().mapToInt(f -> Math.min(COUNT, deserves(foeOf.get(f), f.level) * (furious(host, foeOf.get(f)) ? 2 : 1))).toArray(), fighting);
+        int[] target = share(fights.stream().mapToInt(f -> Math.min(COUNT, deserves(foeOf.get(f), f.level) * (furious(host, w, foeOf.get(f)) ? 2 : 1))).toArray(), fighting);
         // crews over their share let go of whoever of them is idle just now (never the one holding it, nor one mid-blow)
         List<Arm> pool = new ArrayList<>();
         for (int k = 0; k < fights.size(); k++) {
@@ -1442,7 +1442,8 @@ public final class Legion {
         boolean held = h != null && h.held == foe;
         if (f.grabDelay > 0) f.grabDelay--;
         // no one has it: one goes and seizes it (one that would rather seize, if there is one), wherever it is, however deep
-        if (h == null && !flying && f.grabDelay <= 0) {
+        // (one too big for a hand is never seized: every arm strikes it where it stands)
+        if (h == null && !flying && f.grabDelay <= 0 && Ranges.holdable(foe)) {
             Arm best = null;
             double bestD = Double.MAX_VALUE;
             for (Arm a : f.crew) {
@@ -1493,7 +1494,7 @@ public final class Legion {
             case 1 -> { // reaching for it
                 h.goal = c;
                 h.grip = Grip.REACH;
-                if (h.tip.distanceTo(c) < 2.5 + foe.getBbWidth()) {
+                if (h.tip.distanceTo(c) < Ranges.GRAB_TOUCH + foe.getBbWidth() && Ranges.holdable(foe)) {
                     h.held = foe;
                     h.grip = Grip.HOLD;
                     h.task = 2;
@@ -1511,7 +1512,7 @@ public final class Legion {
                 h.grip = Grip.HOLD;
                 // (what keeps getting away is not let go of again: held for the others' blows to the end)
                 if (--f.timer <= 0) {
-                    if (furious(host, foe)) f.timer = 40;
+                    if (furious(host, w, foe)) f.timer = 40;
                     else next(level, w, host, f, h, foe);
                 }
             }
@@ -1651,7 +1652,7 @@ public final class Legion {
             case 2 -> { // the blow
                 a.goal = c;
                 a.grip = Grip.FIST;
-                if (a.tip.distanceTo(c) < 2.4 + foe.getBbWidth()) {
+                if (a.tip.distanceTo(c) < Ranges.PUNCH_TOUCH + foe.getBbWidth()) {
                     punch(level, w, host, f, a, foe, c, held);
                     a.task = 3;
                     a.timer = 7;
@@ -1735,7 +1736,7 @@ public final class Legion {
         level.playSound(null, at, SoundEvents.PLAYER_ATTACK_STRONG, SoundSource.PLAYERS, 2.0F, 0.5F + level.random.nextFloat() * 0.1F);
         level.playSound(null, at, SoundEvents.WARDEN_ATTACK_IMPACT, SoundSource.PLAYERS, 1.4F, 0.8F);
         level.playSound(null, at, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.6F + power * 0.5F, 1.4F - power * 0.4F);
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, new AABB(c, c).inflate(3.5), e -> e != foe && isPrey(w, e, huntsPlayers(host)))) {
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, new AABB(c, c).inflate(Ranges.SHOCK), e -> e != foe && isPrey(w, e, huntsPlayers(host)))) {
             Vec3 away = e.position().subtract(c).multiply(1, 0, 1);
             away = away.lengthSqr() < 1.0E-4 ? dir : away.normalize();
             e.setDeltaMovement(away.scale(0.8 + power * 0.5).add(0, 0.35, 0));
@@ -1839,7 +1840,7 @@ public final class Legion {
         if (arm.index == 0 && !ownHand) {
             arm.grip = Grip.HOLD;
             arm.goal = arena(w, foe);
-            if (arm.held != foe && arm.tip.distanceTo(foe.getBoundingBox().getCenter()) < 2.5 + foe.getBbWidth()) arm.held = foe;
+            if (arm.held != foe && Ranges.holdable(foe) && arm.tip.distanceTo(foe.getBoundingBox().getCenter()) < Ranges.GRAB_TOUCH + foe.getBbWidth()) arm.held = foe;
             if (arm.held != foe) {
                 arm.grip = Grip.REACH;
                 arm.goal = foe.getBoundingBox().getCenter();
@@ -2022,7 +2023,13 @@ public final class Legion {
                     return;
                 }
                 arm.goal = prey.position().add(0, prey.getBbHeight() * 0.5, 0);
-                if (arm.tip.distanceTo(arm.goal) < 2.5 + prey.getBbWidth()) {
+                if (arm.tip.distanceTo(arm.goal) < Ranges.GRAB_TOUCH + prey.getBbWidth() && !Ranges.holdable(prey)) {
+                    // (too big to seize: crushed where it stands, then the arm goes about the next)
+                    squeeze(host, w, prey);
+                    reset(arm, 10);
+                    return;
+                }
+                if (arm.tip.distanceTo(arm.goal) < Ranges.GRAB_TOUCH + prey.getBbWidth()) {
                     arm.held = prey;
                     arm.grip = Grip.HOLD;
                     arm.task = 2;
@@ -2111,7 +2118,7 @@ public final class Legion {
             int seeking = 0;
             for (Arm a : host.arms) if (a.targetId == e.getId() && a.task > 0) seeking++;
             if (seeking >= 2) continue;
-            double d = e.distanceToSqr(w.body());
+            double d = Math.pow(Ranges.gap(e, w.body().position()), 2);
             if (d < bestD) {
                 bestD = d;
                 best = e;
@@ -2165,7 +2172,7 @@ public final class Legion {
                 return;
             }
             arm.goal = e.position().add(0, e.getBbHeight() * 0.5, 0);
-            if (arm.tip.distanceTo(arm.goal) < 2.5 + e.getBbWidth()) {
+            if (arm.tip.distanceTo(arm.goal) < Ranges.GRAB_TOUCH + e.getBbWidth()) {
                 e.invulnerableTime = 0;
                 hit(host, w, e, Math.max(20.0F, e.getMaxHealth() * 0.2F));
                 Vec3 away = e.position().subtract(w.body().position()).multiply(1, 0, 1);
@@ -2183,7 +2190,7 @@ public final class Legion {
         if (seen != null) arm.sweep = seen.position().add(0, seen.getBbHeight() * 0.5, 0);
         arm.goal = arm.sweep.lengthSqr() > 0 && arm.sweep.distanceTo(stand) < 40 ? stand.lerp(arm.sweep, 0.25) : stand;
         if (arm.cooldown == 0 && (now + arm.index) % 4 == 0) {
-            LivingEntity threat = prey(level, w, host, GUARD, true);
+            LivingEntity threat = prey(level, w, host, Ranges.GUARD, true);
             if (threat != null && arm.tip.distanceTo(threat.position()) < arm.length * 1.6) {
                 setTarget(arm, threat);
                 arm.task = 1;
@@ -2229,7 +2236,7 @@ public final class Legion {
         List<LivingEntity> foes = new ArrayList<>();
         for (var it = host.blows.entrySet().iterator(); it.hasNext(); ) {
             var blow = it.next();
-            if (!(level.getEntity(blow.getKey()) instanceof LivingEntity foe) || !foe.isAlive() || foe.distanceTo(w.body()) > HUNT) {
+            if (!(level.getEntity(blow.getKey()) instanceof LivingEntity foe) || !foe.isAlive() || Ranges.gap(foe, w.body().position()) > Ranges.HUNT) {
                 it.remove();
                 continue;
             }
@@ -2625,7 +2632,7 @@ public final class Legion {
                         return;
                     }
                     arm.goal = toy.position().add(0, toy.getBbHeight() * 0.5, 0);
-                    if (arm.tip.distanceTo(arm.goal) < 2.5 + toy.getBbWidth()) {
+                    if (arm.tip.distanceTo(arm.goal) < Ranges.GRAB_TOUCH + toy.getBbWidth() && Ranges.holdable(toy)) {
                         arm.held = toy;
                         arm.targetId = -1;
                         arm.grip = Grip.HOLD;

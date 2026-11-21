@@ -32,6 +32,7 @@ public final class RangiClient {
             event.registerEntityRenderer(ModEntities.PEARL_MANTA.get(), WorldHeartCreatureRenderer::new);
             event.registerEntityRenderer(ModEntities.AURELIA_LUCIS.get(), WorldHeartCreatureRenderer::new);
             event.registerEntityRenderer(ModEntities.ARMS_MISTRESS.get(), ArmsMistressRenderer::new);
+            event.registerEntityRenderer(ModEntities.METREAS.get(), MetreasRenderer::new);
             // the carrying hands are drawn with the other arms of shadow, not as a model
             event.registerEntityRenderer(ModEntities.BORNE_HANDS.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
             event.registerBlockEntityRenderer(io.github.miguellopesdel.rangi.registry.ModShrine.BLACK_HEART_ENTITY.get(), BlackHeartRenderer::new);
@@ -50,7 +51,10 @@ public final class RangiClient {
         @SubscribeEvent
         public static void registerReloadListeners(net.minecraftforge.client.event.RegisterClientReloadListenersEvent event) {
             // models read from the resources are read again when they reload (an edited model shows without a restart)
-            event.registerReloadListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) resources -> ArmsMistressRenderer.reload());
+            event.registerReloadListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) resources -> {
+                ArmsMistressRenderer.reload();
+                MetreasRenderer.reload();
+            });
         }
 
         @SubscribeEvent

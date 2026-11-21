@@ -62,6 +62,12 @@ public final class ModEntities {
                     .sized(0.6F, 2.25F).fireImmune().noSummon().clientTrackingRange(10).updateInterval(2)
                     .build(Rangi.id("arms_mistress").toString()));
 
+    /** Metreas, the guardian with the sword Tenente: a duel in the manner of the hard sword-fighting games. */
+    public static final RegistryObject<EntityType<io.github.miguellopesdel.rangi.metreas.Metreas>> METREAS =
+            ENTITIES.register("metreas", () -> EntityType.Builder.of(io.github.miguellopesdel.rangi.metreas.Metreas::new, MobCategory.MONSTER)
+                    .sized(0.7F, 1.95F).fireImmune().clientTrackingRange(10).updateInterval(1)
+                    .build(Rangi.id("metreas").toString()));
+
     private ModEntities() {
     }
 }

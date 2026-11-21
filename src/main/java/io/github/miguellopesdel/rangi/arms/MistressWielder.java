@@ -9,7 +9,7 @@ import net.minecraft.world.entity.OwnableEntity;
 
 import java.util.Optional;
 
-/** The Mistress wielding the arms: they come out of her, keep her owner, and win for them. */
+/** Amaya wielding the arms: they come out of her, keep her owner, and win for them. */
 public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
     /** Her legion: more arms than a player's. */
     public static final int ARMS = 180;
@@ -79,13 +79,24 @@ public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
     /** She keeps her owner from every side, not only their back. */
     @Override
     public double guardsAllRound() {
-        return ROUND;
+        return Ranges.MISTRESS_GUARD;
     }
 
     /** How far round her owner she keeps guard (blocks). */
-    public static final double ROUND = 24;
 
     /** As much as she means to hurt them (one she is only teaching a lesson is never brought low). */
+    /** Whatever she has found hard to bring down (see ArmToll.danger); never a player: her lessons stay as they are. */
+    @Override
+    public boolean relentless(LivingEntity e) {
+        return !(e instanceof net.minecraft.world.entity.player.Player) && ArmToll.danger(e) > 0;
+    }
+
+    /** Whatever keeps trying to harm her (see ArmsMistress.assailant). */
+    @Override
+    public boolean marked(LivingEntity e) {
+        return mistress.assailant(e);
+    }
+
     @Override
     public float temper(LivingEntity victim, float damage) {
         return mistress.temper(victim, damage);

@@ -39,7 +39,6 @@ public final class Mistress extends SavedData {
     public static final GameRules.Key<GameRules.BooleanValue> SERVES_RANGI =
             GameRules.register("rangiMistressServesRangi", GameRules.Category.MISC, GameRules.BooleanValue.create(true));
     /** How far from her owner she may be before she simply steps back beside them. */
-    private static final double LEASH = 48;
 
     private UUID body;
     private UUID owner;
@@ -96,7 +95,7 @@ public final class Mistress extends SavedData {
         Mistress m = get(player.server);
         if (!m.called || !player.getUUID().equals(m.owner)) return false;
         ArmsMistress her = find(player.server, m.body);
-        return her != null && her.level() == player.level() && her.distanceToSqr(player) < LEASH * LEASH;
+        return her != null && her.level() == player.level() && her.distanceToSqr(player) < io.github.miguellopesdel.rangi.arms.Ranges.LEASH * io.github.miguellopesdel.rangi.arms.Ranges.LEASH;
     }
 
     /** Whether this player may call her now. */
@@ -208,7 +207,7 @@ public final class Mistress extends SavedData {
             return;
         }
         ArmsMistress her = find(server, m.body);
-        if (her != null && her.level() == owner.level() && her.distanceToSqr(owner) < LEASH * LEASH) return;
+        if (her != null && her.level() == owner.level() && her.distanceToSqr(owner) < her.leash() * her.leash()) return;
         // gone (however it was done), or left behind: she is beside her owner again
         depart(server, m);
         appear(owner, m);
@@ -217,7 +216,12 @@ public final class Mistress extends SavedData {
     /** Whatever brings her into the world must be her own one body, called: a command, an egg or a copy is turned away. */
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void admit(EntityJoinLevelEvent event) {
-        if (!(event.getEntity() instanceof ArmsMistress her) || event.getLevel().isClientSide) return;
+        if (!(event.getEntity() instanceof ArmsMistress her)) return;
+        if (event.getLevel().isClientSide) {
+            // a client's copy only mirrors the server's body
+            her.joining();
+            return;
+        }
         MinecraftServer server = event.getLevel().getServer();
         if (server == null) return;
         Mistress m = get(server);
@@ -227,6 +231,7 @@ public final class Mistress extends SavedData {
             return;
         }
         her.bind(m.owner, m.mode);
+        her.joining();
     }
 
     /**

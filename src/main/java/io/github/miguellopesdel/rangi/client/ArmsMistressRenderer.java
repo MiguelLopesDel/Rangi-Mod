@@ -19,7 +19,7 @@ import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 
 /**
- * The Mistress of the Arms: her model posed by {@link MistressFigure}, drawn with its texture and then, glowing, the
+ * Amaya, the true owner of the arms: her model posed by {@link MistressFigure}, drawn with its texture and then, glowing, the
  * faces its glow texture lights (eyes, tears, halo); her arms of shadow, drawn with every other arm by
  * {@link ClientMistress}, come out of the tears behind her shoulders ({@link #rift}).
  */

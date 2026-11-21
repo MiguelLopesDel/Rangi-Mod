@@ -28,8 +28,6 @@ import java.util.List;
  * direction.
  */
 final class Screen {
-    /** How far out foes coming at the owner are watched for; how near they must be before any arm goes for one that is only weak. */
-    static final double WATCH = 24, NEAR = 12;
     /** Ticks an arm goes after a foe before it gives up; ticks it keeps between them and the foe after throwing it. */
     static final int CHASE = 60, AFTER = 10;
     /** The swelling ball: ticks to gather, ticks to swell, how wide it swells, and ticks before it may swell again. */
@@ -58,21 +56,21 @@ final class Screen {
         double d = to.length();
         if (d < 5) return true;
         Vec3 v = foe.getDeltaMovement();
-        return v.x * to.x + v.z * to.z > 0.02 * d || foe instanceof Mob m && m.getTarget() == owner && d < NEAR;
+        return v.x * to.x + v.z * to.z > 0.02 * d || foe instanceof Mob m && m.getTarget() == owner && d < Ranges.WATCH_NEAR;
     }
 
     /** How many arms go for a foe, by how much it matters. */
     static int arms(double danger, double distance) {
         if (danger >= 1) return 4;
         if (danger >= 0.3) return 2;
-        return distance < NEAR ? 1 : 0;
+        return distance < Ranges.WATCH_NEAR ? 1 : 0;
     }
 
     /** The legion's own part in it, each tick: whether to swell, and who goes for what. */
     static void command(ServerLevel level, ArmsWielder w, Legion.Host host, long now) {
         LivingEntity owner = w.guarded();
         List<LivingEntity> foes = new ArrayList<>();
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, owner.getBoundingBox().inflate(WATCH), e -> coming(w, e, host)))
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, owner.getBoundingBox().inflate(Ranges.WATCH), e -> coming(w, e, host)))
             foes.add(e);
         if (host.swellAt == Long.MIN_VALUE && now >= host.swellAgain && crowded(owner, foes)) {
             host.swellAt = now;
@@ -96,7 +94,7 @@ final class Screen {
         // who goes for what: the most dangerous first, the nearest arms to each
         foes.sort(java.util.Comparator.comparingDouble((LivingEntity e) -> -danger(owner, e)));
         for (LivingEntity foe : foes) {
-            double d = foe.distanceTo(owner);
+            double d = Ranges.gap(foe, owner.position());
             int want = arms(danger(owner, foe), d), have = 0;
             for (Legion.Arm a : host.arms) if (a.duty == Legion.Duty.SCREEN && a.targetId == foe.getId()) have++;
             if (have >= want) continue;
@@ -131,8 +129,8 @@ final class Screen {
         int near = 0;
         boolean deadly = false, deadlyClose = false;
         for (LivingEntity e : foes) {
-            double d = e.distanceTo(owner);
-            if (d < 10) near++;
+            double d = Ranges.gap(e, owner.position());
+            if (d < Ranges.CROWD) near++;
             if (danger(owner, e) >= 1) {
                 if (d < 7) deadly = true;
                 if (d < 3.5) deadlyClose = true;
@@ -212,7 +210,7 @@ final class Screen {
         }
         if (arm.duty != Legion.Duty.SCREEN) return false;
         LivingEntity foe = Legion.target(arm);
-        if (foe == null || !foe.isAlive() || foe.distanceTo(owner) > WATCH * 1.6 || --arm.timer <= 0) {
+        if (foe == null || !foe.isAlive() || Ranges.gap(foe, owner.position()) > Ranges.WATCH_LOST || --arm.timer <= 0) {
             Legion.reset(arm, 6);
             return true;
         }
@@ -227,7 +225,7 @@ final class Screen {
         arm.goal = c;
         // the more it matters, the faster it goes (a reaching hand goes fast; a fist, faster)
         arm.grip = danger(owner, foe) >= 1 ? Legion.Grip.FIST : Legion.Grip.REACH;
-        if (arm.tip.distanceTo(c) <= 1.2 + foe.getBbWidth() * 0.6) {
+        if (arm.tip.distanceTo(c) <= Ranges.SCREEN_TOUCH + foe.getBbWidth() * Ranges.SCREEN_TOUCH_WIDTH) {
             throwAway(level, w, host, foe, arm, now);
             arm.task = 1;
             arm.timer = AFTER;
@@ -243,17 +241,21 @@ final class Screen {
         if (away.lengthSqr() < 1e-4) away = arm.tip.subtract(arm.root).multiply(1, 0, 1);
         away = away.lengthSqr() < 1e-4 ? new Vec3(1, 0, 0) : away.normalize();
         Vec3 side = new Vec3(-away.z, 0, away.x).scale(arm.index % 2 == 0 ? 1 : -1);
-        double power = danger(owner, foe) >= 1 ? 3.2 : 2.2;
-        // (the heavy are not thrown as far)
-        power /= Math.max(1, Math.sqrt(foe.getBbWidth() * foe.getBbWidth() * foe.getBbHeight() / 1.2));
-        Vec3 fling = away.scale(0.8).add(side.scale(0.5)).normalize().scale(Math.max(1.2, power));
-        foe.setDeltaMovement(fling.x, 0.55, fling.z);
-        foe.hurtMarked = true;
+        // (one too big for a hand is only struck, where it stands)
+        boolean thrown = Ranges.holdable(foe);
+        if (thrown) {
+            double power = danger(owner, foe) >= 1 ? 3.2 : 2.2;
+            // (the heavy are not thrown as far)
+            power /= Math.max(1, Math.sqrt(foe.getBbWidth() * foe.getBbWidth() * foe.getBbHeight() / 1.2));
+            Vec3 fling = away.scale(0.8).add(side.scale(0.5)).normalize().scale(Math.max(1.2, power));
+            foe.setDeltaMovement(fling.x, 0.55, fling.z);
+            foe.hurtMarked = true;
+        }
         foe.invulnerableTime = 0;
         Legion.hit(host, w, foe, Math.max(2.0F, foe.getMaxHealth() * 0.02F));
         host.struck.put(foe.getId(), now);
         // (thrown off only to keep it away: the arms go after it to finish it)
-        host.flung.put(foe.getId(), now);
+        if (thrown) host.flung.put(foe.getId(), now);
         if (foe instanceof Mob m && m.getTarget() == owner) m.setTarget(null);
         Vec3 at = foe.position().add(0, foe.getBbHeight() * 0.5, 0);
         level.sendParticles(ParticleTypes.SWEEP_ATTACK, at.x, at.y, at.z, 1, 0, 0, 0, 0);

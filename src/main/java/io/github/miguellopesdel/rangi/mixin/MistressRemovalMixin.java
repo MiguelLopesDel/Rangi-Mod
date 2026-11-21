@@ -13,6 +13,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class MistressRemovalMixin {
     @Inject(method = "setRemoved", at = @At("HEAD"), cancellable = true)
     private void rangi$keepMistress(Entity.RemovalReason reason, CallbackInfo ci) {
-        if ((Object) this instanceof ArmsMistress her && !Mistress.mayLeave(her, reason)) ci.cancel();
+        if (!((Object) this instanceof ArmsMistress her)) return;
+        // (granted: she is let go, and the world may take her out of its collections; see keep.Keep. On a client,
+        // her copy leaves only as the game itself takes it out, on the server's order: never another mod on its own)
+        boolean granted = her.level().isClientSide
+                ? io.github.miguellopesdel.rangi.keep.ServerOrders.given(her.getId())
+                : Mistress.mayLeave(her, reason);
+        if (granted) her.letGo();
+        else ci.cancel();
     }
 }

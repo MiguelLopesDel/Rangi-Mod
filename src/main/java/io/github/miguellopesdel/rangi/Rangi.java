@@ -39,6 +39,8 @@ public final class Rangi {
         io.github.miguellopesdel.rangi.registry.ModShrine.BLOCK_ENTITIES.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.STRUCTURE_TYPES.register(modBus);
         io.github.miguellopesdel.rangi.registry.ModShrine.PIECES.register(modBus);
+        io.github.miguellopesdel.rangi.metreas.DivinePlates.ITEMS.register(modBus);
+        io.github.miguellopesdel.rangi.metreas.MetreasItems.ITEMS.register(modBus);
         modBus.addListener(Rangi::creativeTabs);
         io.github.miguellopesdel.rangi.registry.ModMenus.MENUS.register(modBus);
         modBus.addListener(this::commonSetup);
@@ -52,6 +54,13 @@ public final class Rangi {
     private static void creativeTabs(net.minecraftforge.event.BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey() == net.minecraft.world.item.CreativeModeTabs.COLORED_BLOCKS) {
             event.accept(ModWorldHeart.SOLID_LIGHT_ITEM);
+        }
+        if (event.getTabKey() == net.minecraft.world.item.CreativeModeTabs.COMBAT) {
+            for (var plate : io.github.miguellopesdel.rangi.metreas.DivinePlates.ITEMS.getEntries()) event.accept(plate);
+            event.accept(io.github.miguellopesdel.rangi.metreas.MetreasItems.TENENTE);
+        }
+        if (event.getTabKey() == net.minecraft.world.item.CreativeModeTabs.SPAWN_EGGS) {
+            event.accept(io.github.miguellopesdel.rangi.metreas.MetreasItems.METREAS_SPAWN_EGG);
         }
         if (event.getTabKey() == net.minecraft.world.item.CreativeModeTabs.INGREDIENTS) {
             event.accept(io.github.miguellopesdel.rangi.registry.ModShrine.BLACK_SOUL_FRAGMENT);

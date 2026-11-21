@@ -46,7 +46,7 @@ import java.util.UUID;
  * {@code /kill} and being taken out of the world by anything but {@link Mistress} all pass her by.
  */
 @net.minecraftforge.fml.common.Mod.EventBusSubscriber(modid = Rangi.MOD_ID, bus = net.minecraftforge.fml.common.Mod.EventBusSubscriber.Bus.MOD)
-public final class ArmsMistress extends PathfinderMob {
+public final class ArmsMistress extends PathfinderMob implements io.github.miguellopesdel.rangi.keep.Keepable {
     private static final EntityDataAccessor<Byte> MODE = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BYTE);
     /** Her owner's entity number, for clients (-1 with no owner about). */
     private static final EntityDataAccessor<Integer> OWNER = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.INT);
@@ -83,10 +83,11 @@ public final class ArmsMistress extends PathfinderMob {
     public static final int GATHER = 60, PACK = 50, HOLD = 200, THROW = 14, HURL = 18;
     /** How long her owner has to stand still near her, with nothing about, before she sits (ticks). */
     private static final int SETTLE = 600;
-    private static final double REACH = 24;
     private UUID owner;
     private LivingEntity provoker;
     private int provokedAt = -1000;
+    /** The foe she is going after, away from her owner if need be (see pursue). */
+    private LivingEntity quarry;
     /** Her arms: the very legion a player's are, wielded by her. */
     private final MistressWielder wielder = new MistressWielder(this);
     /** How long nothing has called for her legion (ticks); after a while, it sinks. */
@@ -391,6 +392,7 @@ public final class ArmsMistress extends PathfinderMob {
         if (!level().isClientSide && source.getEntity() instanceof LivingEntity attacker && !attacker.getUUID().equals(owner)) {
             provoker = attacker;
             provokedAt = tickCount;
+            if (!(attacker instanceof Player)) assaulted(attacker);
             wronged(attacker, amount);
             RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> this), new io.github.miguellopesdel.rangi.network.MistressScornPacket(getId(), attacker.getId()));
         }
@@ -413,6 +415,66 @@ public final class ArmsMistress extends PathfinderMob {
 
     @Override
     public void die(DamageSource source) {
+    }
+
+    // ------------------------------------------------------------------ kept (see keep.Keep)
+
+    /**
+     * Whether she is kept (from the moment she enters the world: before that, as she is made, nothing is
+     * guarded), and whether she has been let go the right way (only then may she leave the world). On both
+     * sides: a client's copy of her is kept from other mods too (the server would never send her again).
+     */
+    private boolean watched, leaving;
+
+    @Override
+    public boolean mayLeave() {
+        return leaving || !watched;
+    }
+
+    /** She may leave the world now: her way out was granted (see Mistress.mayLeave). */
+    public void letGo() {
+        leaving = true;
+    }
+
+    /**
+     * Kept from the moment she joins a world, before anything else hears of it: other mods turn away whatever they
+     * once marked dead, and they mark by entity number, which a client's copy shares with the server's.
+     */
+    public void joining() {
+        watched = true;
+        io.github.miguellopesdel.rangi.keep.Keep.watch(this);
+    }
+
+    @Override
+    public void onAddedToWorld() {
+        super.onAddedToWorld();
+        joining();
+    }
+
+    @Override
+    public void onRemovedFromWorld() {
+        if (!io.github.miguellopesdel.rangi.keep.Keep.foreign(this, ArmsMistress.class)) super.onRemovedFromWorld();
+    }
+
+    @Override
+    public void setLevelCallback(net.minecraft.world.level.entity.EntityInLevelCallback callback) {
+        if (!io.github.miguellopesdel.rangi.keep.Keep.foreign(this, ArmsMistress.class)) super.setLevelCallback(callback);
+    }
+
+    @Override
+    public void setInvisible(boolean invisible) {
+        if (!io.github.miguellopesdel.rangi.keep.Keep.foreign(this, ArmsMistress.class)) super.setInvisible(invisible);
+    }
+
+    /** She never dies: a death told about her (by whatever) plays nothing. */
+    @Override
+    public void handleEntityEvent(byte id) {
+        if (id != net.minecraft.world.entity.EntityEvent.DEATH) super.handleEntityEvent(id);
+    }
+
+    @Override
+    public void canUpdate(boolean value) {
+        if (!io.github.miguellopesdel.rangi.keep.Keep.foreign(this, ArmsMistress.class)) super.canUpdate(value);
     }
 
     @Override
@@ -475,7 +537,7 @@ public final class ArmsMistress extends PathfinderMob {
             carry = net.minecraft.util.Mth.approach(carry, borne ? 1 : 0, borne ? .1F : .04F);
             // asleep while her owner sleeps near her; eyes narrowed in a strong light; sheltered from the rain
             net.minecraft.world.entity.Entity sleeper = level().getEntity(ownerId());
-            boolean dozing = sleeper instanceof LivingEntity l && l.isSleeping() && distanceToSqr(sleeper) < 16 * 16;
+            boolean dozing = sleeper instanceof LivingEntity l && l.isSleeping() && distanceToSqr(sleeper) < io.github.miguellopesdel.rangi.arms.Ranges.DOZE * io.github.miguellopesdel.rangi.arms.Ranges.DOZE;
             sleepO = sleep;
             sleep = net.minecraft.util.Mth.approach(sleep, dozing || holding(Showing.SLEEP) ? 1 : 0, .025F);
             net.minecraft.core.BlockPos eyes = net.minecraft.core.BlockPos.containing(getX(), getEyeY(), getZ());
@@ -485,7 +547,7 @@ public final class ArmsMistress extends PathfinderMob {
             shelter = net.minecraft.util.Mth.approach(shelter, level().isRainingAt(eyes.above(2)) || holding(Showing.UMBRELLA) ? 1 : 0, .04F);
             // she bows when she comes, and when her owner comes back to her after a while away
             net.minecraft.world.entity.Entity master = level().getEntity(ownerId());
-            boolean near = master != null && distanceToSqr(master) < 12 * 12;
+            boolean near = master != null && distanceToSqr(master) < io.github.miguellopesdel.rangi.arms.Ranges.BOW_NEAR * io.github.miguellopesdel.rangi.arms.Ranges.BOW_NEAR;
             if (tickCount == 5 || near && ownerAway > 200) bowAt = tickCount;
             ownerAway = near ? 0 : ownerAway + 1;
             idle = walkAnimation.speed() < .05F && tickCount - scornAt > 80 ? idle + 1 : 0;
@@ -524,13 +586,14 @@ public final class ArmsMistress extends PathfinderMob {
     private List<LivingEntity> targets(LivingEntity master) {
         MistressMode mode = mode();
         if (mode == MistressMode.PASSIVE) return List.of();
-        AABB around = getBoundingBox().inflate(REACH, REACH / 2, REACH);
+        AABB around = getBoundingBox().inflate(io.github.miguellopesdel.rangi.arms.Ranges.MISTRESS_REACH, io.github.miguellopesdel.rangi.arms.Ranges.MISTRESS_REACH / 2, io.github.miguellopesdel.rangi.arms.Ranges.MISTRESS_REACH);
         if (mode == MistressMode.AGGRESSIVE) {
             List<LivingEntity> all = level().getEntitiesOfClass(LivingEntity.class, around, e -> prey(e, master) && !leftToOwner(e));
             all.sort(Comparator.comparingDouble(this::distanceToSqr));
             return all;
         }
-        // Defensive: whoever struck her owner or her lately, whoever her owner is fighting, whatever has set itself on them.
+        // Defensive: whoever struck her owner or her lately, whoever her owner is fighting, whatever has set itself on
+        // them, and whatever keeps trying to harm her.
         List<LivingEntity> threats = new ArrayList<>();
         LivingEntity struck = master.getLastHurtByMob();
         if (struck != null && master.tickCount - master.getLastHurtByMobTimestamp() < 200) threats.add(struck);
@@ -543,7 +606,12 @@ public final class ArmsMistress extends PathfinderMob {
             if (!g.player && g.active(now) && ((ServerLevel) level()).getEntity(id) instanceof LivingEntity e) threats.add(e);
         });
         threats.addAll(level().getEntitiesOfClass(Mob.class, around, e -> e.getTarget() == master || e.getTarget() == this));
-        threats.removeIf(e -> !prey(e, master) || e.distanceToSqr(this) > REACH * REACH * 2 || leftToOwner(e));
+        // (and whatever she finds hard to bring down, about her wherever she is: she goes after it)
+        threats.addAll(level().getEntitiesOfClass(LivingEntity.class, around, e -> e != this && wielder.relentless(e)));
+        // (and whatever keeps trying to harm her, set on her as a target or not)
+        for (UUID id : assaults.keySet())
+            if (((ServerLevel) level()).getEntity(id) instanceof LivingEntity e && assailant(e)) threats.add(e);
+        threats.removeIf(e -> !prey(e, master) || io.github.miguellopesdel.rangi.arms.Ranges.gap(e, position()) > io.github.miguellopesdel.rangi.arms.Ranges.MISTRESS_KEEP * pursuit(e) || leftToOwner(e));
         threats.sort(Comparator.comparingDouble(this::distanceToSqr));
         return threats;
     }
@@ -563,7 +631,7 @@ public final class ArmsMistress extends PathfinderMob {
             // now and then, if there is snow about, she takes a fancy to it (not madly: a chance every few seconds)
             if (snowRest > 0) snowRest--;
             if (snowRest > 0 || tickCount % SNOW_THOUGHT != 0 || random.nextFloat() >= SNOW_FANCY || mode() == MistressMode.AGGRESSIVE
-                    || distanceToSqr(master) > 10 * 10) return false;
+                    || distanceToSqr(master) > io.github.miguellopesdel.rangi.arms.Ranges.SNOW_NEAR * io.github.miguellopesdel.rangi.arms.Ranges.SNOW_NEAR) return false;
             net.minecraft.core.BlockPos spot = snowNear(master);
             if (spot == null) return false;
             entityData.set(SNOW_SPOT, spot);
@@ -595,10 +663,10 @@ public final class ArmsMistress extends PathfinderMob {
                 net.minecraft.core.BlockPos spot = entityData.get(SNOW_SPOT);
                 Vec3 to = Vec3.atBottomCenterOf(spot);
                 double d = new Vec3(to.x - getX(), 0, to.z - getZ()).lengthSqr();
-                if (d < 1.4 * 1.4) {
+                if (d < io.github.miguellopesdel.rangi.arms.Ranges.SNOW_ARRIVE * io.github.miguellopesdel.rangi.arms.Ranges.SNOW_ARRIVE) {
                     getNavigation().stop();
                     snow(random.nextBoolean() ? SNOW_GATHER : SNOW_STOOP);
-                } else if (t > SNOW_WALK || distanceToSqr(master) > 14 * 14) {
+                } else if (t > SNOW_WALK || distanceToSqr(master) > io.github.miguellopesdel.rangi.arms.Ranges.SNOW_STRAY * io.github.miguellopesdel.rangi.arms.Ranges.SNOW_STRAY) {
                     getNavigation().stop();
                     snow(SNOW_NONE);
                     snowRest = 400;
@@ -627,7 +695,7 @@ public final class ArmsMistress extends PathfinderMob {
             }
             case SNOW_HOLD -> {
                 getLookControl().setLookAt(master, 30, 30);
-                if (distanceToSqr(master) > 12 * 12) {
+                if (distanceToSqr(master) > io.github.miguellopesdel.rangi.arms.Ranges.SNOW_HOLD * io.github.miguellopesdel.rangi.arms.Ranges.SNOW_HOLD) {
                     snow(SNOW_NONE);
                     snowRest = 300;
                 } else if (t >= 30 && hasLineOfSight(master) && (random.nextInt(40) == 0 || t >= HOLD)) {
@@ -669,7 +737,7 @@ public final class ArmsMistress extends PathfinderMob {
         net.minecraft.core.BlockPos at = blockPosition();
         List<net.minecraft.core.BlockPos> found = new ArrayList<>();
         for (net.minecraft.core.BlockPos p : net.minecraft.core.BlockPos.betweenClosed(at.offset(-SNOW_LOOK, -3, -SNOW_LOOK), at.offset(SNOW_LOOK, 2, SNOW_LOOK))) {
-            if (p.distToCenterSqr(master.position()) > 14 * 14) continue;
+            if (p.distToCenterSqr(master.position()) > io.github.miguellopesdel.rangi.arms.Ranges.SNOW_SPOT * io.github.miguellopesdel.rangi.arms.Ranges.SNOW_SPOT) continue;
             net.minecraft.world.level.block.state.BlockState state = level().getBlockState(p);
             boolean lying = state.is(net.minecraft.world.level.block.Blocks.SNOW);
             boolean snowy = lying || state.is(net.minecraft.world.level.block.Blocks.SNOW_BLOCK) || state.is(net.minecraft.world.level.block.Blocks.POWDER_SNOW)
@@ -681,7 +749,7 @@ public final class ArmsMistress extends PathfinderMob {
         // the nearest she can walk to (only the first few are tried: finding a way is not cheap)
         for (int i = 0; i < Math.min(6, found.size()); i++) {
             net.minecraft.core.BlockPos p = found.get(i);
-            if (p.distToCenterSqr(position()) < 2 * 2 || getNavigation().createPath(p.above(), 1) != null) return p;
+            if (p.distToCenterSqr(position()) < io.github.miguellopesdel.rangi.arms.Ranges.SNOW_BESIDE * io.github.miguellopesdel.rangi.arms.Ranges.SNOW_BESIDE || getNavigation().createPath(p.above(), 1) != null) return p;
         }
         return null;
     }
@@ -705,7 +773,7 @@ public final class ArmsMistress extends PathfinderMob {
         List<LivingEntity> threats = targets(master);
         if (!threats.isEmpty()) return threats.get(0);
         LivingEntity nearest = null;
-        for (Mob m : level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(16), m -> m instanceof net.minecraft.world.entity.monster.Enemy && m.isAlive() && hasLineOfSight(m))) {
+        for (Mob m : level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(io.github.miguellopesdel.rangi.arms.Ranges.MISTRESS_SPOT), m -> m instanceof net.minecraft.world.entity.monster.Enemy && m.isAlive() && hasLineOfSight(m))) {
             if (nearest == null || m.distanceToSqr(this) < nearest.distanceToSqr(this)) nearest = m;
         }
         return nearest;
@@ -756,7 +824,7 @@ public final class ArmsMistress extends PathfinderMob {
         if (server.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING)) {
             for (net.minecraft.core.BlockPos p : net.minecraft.core.BlockPos.betweenClosed(centre.offset(-3, -3, -3), centre.offset(3, 3, 3))) {
                 double d = p.distToCenterSqr(centre.getX() + .5, centre.getY() + .5, centre.getZ() + .5);
-                if (d > 2.6 * 2.6 + random.nextDouble() * 1.5) continue;
+                if (d > io.github.miguellopesdel.rangi.arms.Ranges.SNOW_HEAP * io.github.miguellopesdel.rangi.arms.Ranges.SNOW_HEAP + random.nextDouble() * io.github.miguellopesdel.rangi.arms.Ranges.SNOW_HEAP_RAGGED) continue;
                 net.minecraft.world.level.block.state.BlockState state = server.getBlockState(p);
                 if (state.isAir() || state.hasBlockEntity() || state.getDestroySpeed(server, p) < 0 || state.getDestroySpeed(server, p) >= 40) continue;
                 server.destroyBlock(p, random.nextInt(4) == 0, this);
@@ -823,6 +891,40 @@ public final class ArmsMistress extends PathfinderMob {
         return Mistress.get(getServer()).grudges;
     }
 
+    /** She tells her owner what she thinks of a creature that will not stay hurt: a test first (last: the end). */
+    public void taunt(boolean last) {
+        ServerPlayer master = owner();
+        if (master == null) return;
+        master.sendSystemMessage(net.minecraft.network.chat.Component.translatable("rangi.mistress.say", getDisplayName(),
+                net.minecraft.network.chat.Component.translatable(last ? "rangi.mistress.taunt.end" : "rangi.mistress.taunt.test")));
+    }
+
+    /** How many tries at her, on as many ticks, make a creature her foe, and how long one lasts after the last (ticks). */
+    static final int ASSAULTS = 3;
+    static final long ASSAULT_SPAN = 600;
+
+    /** Creatures that tried to harm her: how many ticks they tried on, and the last (gone a span after it). */
+    private final java.util.Map<UUID, long[]> assaults = new java.util.HashMap<>();
+
+    /**
+     * A creature tried to harm her (a player's try is a grudge instead: see wronged). Several blows count once in
+     * a tick; one that tries again and again is fought, though it never set itself on her owner or her as a target.
+     */
+    private void assaulted(LivingEntity attacker) {
+        long now = now();
+        assaults.values().removeIf(k -> now - k[1] > ASSAULT_SPAN);
+        long[] k = assaults.computeIfAbsent(attacker.getUUID(), id -> new long[]{0, Long.MIN_VALUE});
+        if (k[1] == now) return;
+        k[0]++;
+        k[1] = now;
+    }
+
+    /** Whether this creature has tried to harm her again and again lately. */
+    public boolean assailant(LivingEntity e) {
+        long[] k = assaults.get(e.getUUID());
+        return k != null && k[0] >= ASSAULTS && now() - k[1] <= ASSAULT_SPAN;
+    }
+
     private long now() {
         return level().getGameTime();
     }
@@ -878,7 +980,9 @@ public final class ArmsMistress extends PathfinderMob {
     public boolean leftToOwner(LivingEntity foe) {
         LivingEntity master = owner();
         if (master == null || master.getLastHurtMob() != foe || master.tickCount - master.getLastHurtMobTimestamp() > 100) return false;
-        if (foe.distanceToSqr(master) > 6 * 6 || foe instanceof net.minecraft.world.entity.monster.Creeper) return false;
+        // (never one hard to bring down: that one is hers too, however the fight goes)
+        if (wielder.relentless(foe)) return false;
+        if (io.github.miguellopesdel.rangi.arms.Ranges.gap(foe, master.position()) > io.github.miguellopesdel.rangi.arms.Ranges.OWNER_FIGHT || foe instanceof net.minecraft.world.entity.monster.Creeper) return false;
         return master.getHealth() > master.getMaxHealth() * .5F && foe.getMaxHealth() <= master.getMaxHealth() * 5;
     }
 
@@ -905,12 +1009,12 @@ public final class ArmsMistress extends PathfinderMob {
             // (only players are gone after one at a time: creatures that wronged her owner are fought by her legion
             // as a whole, with as many arms as all of them together call for: see targets)
             if (!held.getValue().active(now) || !(((ServerLevel) level()).getEntity(held.getKey()) instanceof Player e) || !e.isAlive()
-                    || e.distanceToSqr(master) > 32 * 32 || e.isCreative() || e.isSpectator()
+                    || io.github.miguellopesdel.rangi.arms.Ranges.gap(e, master.position()) > io.github.miguellopesdel.rangi.arms.Ranges.GRUDGE_HUNT || e.isCreative() || e.isSpectator()
                     || master.isAlliedTo(e) || leftToOwner(e)) continue;
             if (nearest == null || e.distanceToSqr(this) < nearest.distanceToSqr(this)) nearest = e;
         }
         if (nearest == null) return false;
-        int count = Muster.arms(Muster.need(nearest.getMaxHealth()), MistressWielder.ARMS);
+        int count = Muster.arms(Muster.need(io.github.miguellopesdel.rangi.arms.ArmToll.most(nearest)), MistressWielder.ARMS);
         if (Legion.focusOf(wielder) != nearest.getId()) Legion.focus(wielder, nearest, count);
         Legion.muster(wielder, count);
         if (!grudges.get(nearest.getUUID()).enemy(nearest instanceof Player)) {
@@ -931,12 +1035,12 @@ public final class ArmsMistress extends PathfinderMob {
             Grudge g = held.getValue();
             if (!g.player || g.active(now) || !g.kept(now)) continue;
             Player p = level().getPlayerByUUID(held.getKey());
-            if (p != null && p.isAlive() && !p.isSpectator() && p.distanceToSqr(master) < 24 * 24
+            if (p != null && p.isAlive() && !p.isSpectator() && io.github.miguellopesdel.rangi.arms.Ranges.gap(p, master.position()) < io.github.miguellopesdel.rangi.arms.Ranges.GRUDGE_WATCH
                     && (seen == null || p.distanceToSqr(master) < seen.distanceToSqr(master))) seen = p;
         }
         if (seen == null) return false;
         getLookControl().setLookAt(seen, 30, 30);
-        if (seen.distanceToSqr(master) < 8 * 8) {
+        if (io.github.miguellopesdel.rangi.arms.Ranges.gap(seen, master.position()) < io.github.miguellopesdel.rangi.arms.Ranges.GRUDGE_BETWEEN) {
             Vec3 between = master.position().lerp(seen.position(), .35);
             getNavigation().moveTo(between.x, between.y, between.z, 1.3);
         }
@@ -999,7 +1103,7 @@ public final class ArmsMistress extends PathfinderMob {
         }
         if (restSpot == null) return false;
         Vec3 to = Vec3.atBottomCenterOf(restSpot);
-        if (distanceToSqr(to) > .6 * .6) {
+        if (distanceToSqr(to) > io.github.miguellopesdel.rangi.arms.Ranges.SEAT * io.github.miguellopesdel.rangi.arms.Ranges.SEAT) {
             entityData.set(SITTING, false);
             entityData.set(LEANING, false);
             if (!getNavigation().moveTo(to.x, to.y, to.z, 1.0)) restSpot = null;
@@ -1061,7 +1165,7 @@ public final class ArmsMistress extends PathfinderMob {
      */
     private void fish(ServerPlayer master) {
         var hook = master.fishing;
-        if (hook == null || !hook.isAlive() || hook.distanceToSqr(this) > 16 * 16) {
+        if (hook == null || !hook.isAlive() || hook.distanceToSqr(this) > io.github.miguellopesdel.rangi.arms.Ranges.FISH * io.github.miguellopesdel.rangi.arms.Ranges.FISH) {
             if (entityData.get(CHORE) == CHORE_FISH) entityData.set(CHORE, (byte) CHORE_NONE);
             nextFish = -1;
             return;
@@ -1139,7 +1243,7 @@ public final class ArmsMistress extends PathfinderMob {
         float yaw = (float) (Math.toDegrees(Math.atan2(at.z - getZ(), at.x - getX())) - 90);
         setYRot(yaw);
         setYBodyRot(yaw);
-        if (distanceToSqr(master) < 12 * 12) getNavigation().stop();
+        if (distanceToSqr(master) < io.github.miguellopesdel.rangi.arms.Ranges.POINT_NEAR * io.github.miguellopesdel.rangi.arms.Ranges.POINT_NEAR) getNavigation().stop();
         return true;
     }
 
@@ -1152,7 +1256,7 @@ public final class ArmsMistress extends PathfinderMob {
         if (tickCount < warnAgain || tickCount % 10 != 0 || master.level() != level()) return;
         Vec3 look = master.getLookAngle().multiply(1, 0, 1);
         for (net.minecraft.world.entity.monster.Creeper c : level().getEntitiesOfClass(net.minecraft.world.entity.monster.Creeper.class,
-                master.getBoundingBox().inflate(12), net.minecraft.world.entity.LivingEntity::isAlive)) {
+                master.getBoundingBox().inflate(io.github.miguellopesdel.rangi.arms.Ranges.CREEPER_WARN), net.minecraft.world.entity.LivingEntity::isAlive)) {
             Vec3 to = c.position().subtract(master.position()).multiply(1, 0, 1);
             boolean behind = look.lengthSqr() > 1e-6 && to.lengthSqr() > 1e-6 && to.normalize().dot(look.normalize()) < .2;
             if ((behind || c.getSwellDir() > 0) && pointAt(c.getUUID(), c.getEyePosition())) {
@@ -1193,8 +1297,8 @@ public final class ArmsMistress extends PathfinderMob {
         if (tickCount % 10 != 0 || master.level() != level()) return;
         int taken = 0;
         for (net.minecraft.world.entity.item.ItemEntity item : level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
-                master.getBoundingBox().inflate(10, 4, 10), i -> i.isAlive() && i.getAge() > 30 && !io.github.miguellopesdel.rangi.arms.ArmLoot.carried(i)
-                        && i.getOwner() != master && i.distanceToSqr(master) > 1.5 * 1.5)) {
+                master.getBoundingBox().inflate(io.github.miguellopesdel.rangi.arms.Ranges.PICKUP, io.github.miguellopesdel.rangi.arms.Ranges.PICKUP_HIGH, io.github.miguellopesdel.rangi.arms.Ranges.PICKUP), i -> i.isAlive() && i.getAge() > 30 && !io.github.miguellopesdel.rangi.arms.ArmLoot.carried(i)
+                        && i.getOwner() != master && i.distanceToSqr(master) > io.github.miguellopesdel.rangi.arms.Ranges.PICKUP_LEAST * io.github.miguellopesdel.rangi.arms.Ranges.PICKUP_LEAST)) {
             io.github.miguellopesdel.rangi.arms.ArmLoot.deliver(master, item);
             if (++taken == 8) return;
         }
@@ -1206,7 +1310,7 @@ public final class ArmsMistress extends PathfinderMob {
      */
     private void shelter(ServerPlayer master) {
         if (tickCount < shelterAgain || master.getHealth() > master.getMaxHealth() / 3 || Legion.guarding(master)) return;
-        if (level().getEntitiesOfClass(Mob.class, master.getBoundingBox().inflate(10),
+        if (level().getEntitiesOfClass(Mob.class, master.getBoundingBox().inflate(io.github.miguellopesdel.rangi.arms.Ranges.SHELTER),
                 m -> m.isAlive() && (m instanceof net.minecraft.world.entity.monster.Enemy || m.getTarget() == master)).isEmpty()) return;
         Legion.guard(master, 100);
         shelterAgain = tickCount + 600;
@@ -1232,8 +1336,8 @@ public final class ArmsMistress extends PathfinderMob {
 
     /** What threatens her owner (or her) about them, as far round as she keeps guard: what her arms go for, defending. */
     private List<LivingEntity> threats(LivingEntity master) {
-        return level().getEntitiesOfClass(Mob.class, master.getBoundingBox().inflate(MistressWielder.ROUND), m -> m.isAlive()
-                && m.distanceTo(master) <= MistressWielder.ROUND && Legion.threat(wielder, m) && prey(m, master) && !wielder.spares(m))
+        return level().getEntitiesOfClass(Mob.class, master.getBoundingBox().inflate(io.github.miguellopesdel.rangi.arms.Ranges.MISTRESS_GUARD * io.github.miguellopesdel.rangi.arms.Ranges.PURSUIT), m -> m.isAlive()
+                && io.github.miguellopesdel.rangi.arms.Ranges.gap(m, master.position()) <= io.github.miguellopesdel.rangi.arms.Ranges.MISTRESS_GUARD * pursuit(m) && Legion.threat(wielder, m) && prey(m, master) && !wielder.spares(m))
                 .stream().map(m -> (LivingEntity) m).toList();
     }
 
@@ -1244,8 +1348,14 @@ public final class ArmsMistress extends PathfinderMob {
     private int called(List<LivingEntity> foes, LivingEntity master) {
         java.util.Set<LivingEntity> all = new java.util.HashSet<>(foes);
         double asked = 0;
-        for (LivingEntity e : all) asked += Muster.need(e.getMaxHealth());
+        // (by the life it truly has, and the harder it is to bring down the more arms it calls for)
+        for (LivingEntity e : all) asked += Muster.need(io.github.miguellopesdel.rangi.arms.ArmToll.most(e)) * (1 + io.github.miguellopesdel.rangi.arms.ArmToll.danger(e));
         return Muster.arms(asked, MistressWielder.ARMS);
+    }
+
+    /** How much further she keeps a foe: as far again as she finds it hard to bring down (see ArmToll.danger). */
+    private double pursuit(LivingEntity e) {
+        return wielder.relentless(e) ? io.github.miguellopesdel.rangi.arms.Ranges.PURSUIT : 1;
     }
 
     /**
@@ -1262,13 +1372,47 @@ public final class ArmsMistress extends PathfinderMob {
      * After her owner: walking, or (far off, or a while far without getting any nearer) stepping through the dark
      * to their side. She keeps out of doorways while she waits.
      */
+    /**
+     * Going after a foe hard to bring down (see ArmToll.danger), away from her owner if need be, as near its body
+     * as her arms reach; called back the moment anything threatens her owner where they are. Whether she is.
+     */
+    private boolean pursue(ServerPlayer master) {
+        if (mode() == MistressMode.PASSIVE || master.level() != level()) return let(null);
+        // (something threatening her owner where they are: she goes back to them)
+        for (LivingEntity near : level().getEntitiesOfClass(LivingEntity.class, master.getBoundingBox().inflate(io.github.miguellopesdel.rangi.arms.Ranges.MISTRESS_GUARD),
+                e -> e != quarry && e.isAlive() && io.github.miguellopesdel.rangi.arms.Ranges.gap(e, master.position()) <= io.github.miguellopesdel.rangi.arms.Ranges.MISTRESS_GUARD
+                        && io.github.miguellopesdel.rangi.arms.Legion.threat(wielder, e) && prey(e, master) && !wielder.spares(e)))
+            if (!wielder.relentless(near)) return let(null);
+        if (quarry == null || !quarry.isAlive() || quarry.level() != level() || !wielder.relentless(quarry) || wielder.spares(quarry)
+                || io.github.miguellopesdel.rangi.arms.Ranges.gap(quarry, master.position()) > io.github.miguellopesdel.rangi.arms.Ranges.PURSUIT_LEASH) {
+            quarry = null;
+            for (LivingEntity e : targets(master))
+                if (wielder.relentless(e) && (quarry == null || io.github.miguellopesdel.rangi.arms.Ranges.gap(e, position()) < io.github.miguellopesdel.rangi.arms.Ranges.gap(quarry, position()))) quarry = e;
+        }
+        if (quarry == null) return false;
+        if (io.github.miguellopesdel.rangi.arms.Ranges.gap(quarry, position()) > io.github.miguellopesdel.rangi.arms.Ranges.PURSUIT_NEAR) getNavigation().moveTo(quarry, 1.4);
+        else getNavigation().stop();
+        getLookControl().setLookAt(quarry, 30, 30);
+        return true;
+    }
+
+    private boolean let(LivingEntity foe) {
+        quarry = foe;
+        return false;
+    }
+
+    /** How far from her owner she may be before she is brought beside them again: further while she goes after a foe. */
+    public double leash() {
+        return quarry != null && quarry.isAlive() ? io.github.miguellopesdel.rangi.arms.Ranges.PURSUIT_LEASH : io.github.miguellopesdel.rangi.arms.Ranges.LEASH;
+    }
+
     private void follow(LivingEntity master) {
         double d = distanceToSqr(master), k = closeness(master), gap = Math.sqrt(d);
-        stuck = gap > 4 * k && gap > lastGap - .05 ? stuck + 1 : 0;
+        stuck = gap > io.github.miguellopesdel.rangi.arms.Ranges.FOLLOW_CLOSE * k && gap > lastGap - .05 ? stuck + 1 : 0;
         lastGap = gap;
-        if ((gap > 16 * k || stuck > 40) && stepTo(master)) return;
-        if (gap > 4 * k) getNavigation().moveTo(master, gap > 10 * k ? 1.6 : 1.1);
-        else if (gap < Math.max(1.5, 2.5 * k)) {
+        if ((gap > io.github.miguellopesdel.rangi.arms.Ranges.FOLLOW_BLINK * k || stuck > 40) && stepTo(master)) return;
+        if (gap > io.github.miguellopesdel.rangi.arms.Ranges.FOLLOW_CLOSE * k) getNavigation().moveTo(master, gap > io.github.miguellopesdel.rangi.arms.Ranges.FOLLOW_RUN * k ? 1.6 : 1.1);
+        else if (gap < Math.max(io.github.miguellopesdel.rangi.arms.Ranges.FOLLOW_STOP_LEAST, io.github.miguellopesdel.rangi.arms.Ranges.FOLLOW_STOP * k)) {
             getNavigation().stop();
             if (tickCount % 10 == 0) clearDoorway();
         }
@@ -1350,7 +1494,7 @@ public final class ArmsMistress extends PathfinderMob {
                 entityData.set(LEANING, false);
                 return;
             }
-            boolean still = ownerLast != null && master.position().distanceToSqr(ownerLast) < .04 * .04;
+            boolean still = ownerLast != null && master.position().distanceToSqr(ownerLast) < io.github.miguellopesdel.rangi.arms.Ranges.STILL * io.github.miguellopesdel.rangi.arms.Ranges.STILL;
             ownerLast = master.position();
             ownerStill = still ? ownerStill + 1 : 0;
             gather(master);
@@ -1361,6 +1505,11 @@ public final class ArmsMistress extends PathfinderMob {
             fish(master);
             flower(master);
             if (!avenge(master)) arms(master);
+            if (pursue(master)) {
+                entityData.set(SITTING, false);
+                entityData.set(LEANING, false);
+                return;
+            }
             if (snowPlay(master)) {
                 entityData.set(SITTING, false);
                 entityData.set(LEANING, false);
@@ -1372,7 +1521,7 @@ public final class ArmsMistress extends PathfinderMob {
                 entityData.set(SITTING, false);
                 entityData.set(LEANING, false);
             } else if (settle(master)) return;
-            boolean rest = !standing && mode() == MistressMode.PASSIVE && ownerStill > SETTLE && distanceToSqr(master) < 6 * 6;
+            boolean rest = !standing && mode() == MistressMode.PASSIVE && ownerStill > SETTLE && distanceToSqr(master) < io.github.miguellopesdel.rangi.arms.Ranges.REST * io.github.miguellopesdel.rangi.arms.Ranges.REST;
             entityData.set(SITTING, rest);
             if (rest) {
                 getNavigation().stop();

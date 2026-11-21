@@ -75,6 +75,16 @@ public final class ArmLoot {
     public static boolean hurt(ArmsWielder wielder, LivingEntity victim, float damage) {
         damage = wielder.temper(victim, damage);
         if (damage <= 0) return false;
+        long now = wielder.level().getGameTime();
+        ArmToll.observe(victim, victim.getHealth(), now);
+        ArmToll.Finish finish = wielder instanceof MistressWielder ? ArmToll.finish(victim, victim.getHealth(), now) : ArmToll.Finish.NONE;
+        if (finish != ArmToll.Finish.NONE) {
+            // (it will not stay hurt: she says what she thinks of that, and takes that share of its life at once)
+            if (ArmToll.taunts(victim)) ((MistressWielder) wielder).mistress().taunt(finish == ArmToll.Finish.END);
+            damage = finish.share * victim.getMaxHealth();
+        }
+        float before = victim.getHealth() + victim.getAbsorptionAmount();
+        damage = ArmToll.dealt(victim, damage, victim.getHealth());
         UUID owner = wielder.creditor().map(Entity::getUUID).orElse(null);
         Claim previous = owner == null ? null : CLAIMS.put(victim, new Claim(owner, ticks + CLAIM_TICKS));
         UUID outer = ATTACKER.get();
@@ -82,10 +92,26 @@ public final class ArmLoot {
         boolean accepted = false;
         try {
             // (what turns ordinary blows aside, by its kind, is reached by the arms' blow that nothing turns aside)
-            if (ArmTargets.breaksThrough(victim)) {
+            net.minecraft.world.damagesource.DamageSource source;
+            if (ArmTargets.breaksThrough(victim) || ArmToll.refusesCredit(victim)) {
                 ArmTargets.credit(wielder, victim);
-                accepted = victim.hurt(ArmTargets.blow(wielder.level()), damage);
-            } else accepted = victim.hurt(wielder.attack(), damage);
+                source = ArmTargets.blow(wielder.level());
+                accepted = victim.hurt(source, damage);
+            } else {
+                source = wielder.attack();
+                // (open to harm now: the game's own short window after a blow is not a refusal)
+                boolean open = victim.invulnerableTime <= 10;
+                accepted = victim.hurt(source, damage);
+                if (!accepted && open && victim.isAlive() && source.getDirectEntity() instanceof net.minecraft.world.entity.player.Player)
+                    ArmToll.refusedCredit(victim);
+            }
+            ArmToll.record(victim, ArmToll.learn(victim, damage, before, accepted), now);
+            if (wielder instanceof MistressWielder) ArmToll.struck(victim, accepted, now);
+            // (the end, and it lives on: it will not let its life go down at all, so it is ended outright)
+            if (finish == ArmToll.Finish.END && accepted && victim.isAlive()) {
+                if (io.github.miguellopesdel.rangi.entity.AbsoluteKill.end(victim, source)) accepted = true;
+                else ArmToll.unending(victim);
+            }
             return accepted;
         }
         finally {

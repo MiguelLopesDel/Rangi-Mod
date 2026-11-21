@@ -52,6 +52,19 @@ public sealed interface ArmsWielder permits PlayerWielder, MistressWielder {
     /** How much of a blow of so much their arms let land on this one (less, to spare a life they will not take). */
     float temper(LivingEntity victim, float damage);
 
+    /** Whether they have marked this one a foe of their own, though it is neither hostile nor set on them. */
+    default boolean marked(LivingEntity e) {
+        return false;
+    }
+
+    /**
+     * Whether they are relentless with this one: hard to bring down, so it is fought as fiercely as they can, never
+     * let be for taking no harm a while, and kept after further.
+     */
+    default boolean relentless(LivingEntity e) {
+        return false;
+    }
+
     default ServerLevel level() {
         return (ServerLevel) body().level();
     }

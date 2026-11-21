@@ -11,3 +11,6 @@ plugins {
 }
 
 rootProject.name = 'rangi'
+
+// The keeper transformation service (its own jar: see guard/build.gradle)
+include 'guard'

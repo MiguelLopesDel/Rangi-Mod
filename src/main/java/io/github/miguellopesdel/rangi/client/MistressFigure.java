@@ -7,7 +7,7 @@ import org.joml.Quaternionf;
 import java.util.List;
 
 /**
- * How the Mistress of the Arms stands and moves: her model ({@code geo/arms_mistress.geo.json}) posed for one frame.
+ * How Amaya stands and moves: her model ({@code geo/arms_mistress.geo.json}) posed for one frame.
  * Gliding she leans in with her legs trailing; sat on her arm's palm she floats higher, thighs forward and skirts
  * spread; she points with her left arm at what she strikes; her head follows what she looks at; hair, coat, frills
  * and train sway, the halo turns, she blinks. What only shows when she fights (her wings of shadow) shows

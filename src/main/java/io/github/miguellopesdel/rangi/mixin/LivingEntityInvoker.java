@@ -24,4 +24,10 @@ public interface LivingEntityInvoker {
     /** Vanilla's last chance: a totem of undying in hand saves it (and is used up). */
     @Invoker("checkTotemDeathProtection")
     boolean rangi$checkTotemDeathProtection(net.minecraft.world.damagesource.DamageSource source);
+
+    /** Where the game keeps a living thing's health (what its own setHealth writes, whatever overrides that). */
+    @Accessor("DATA_HEALTH_ID")
+    static net.minecraft.network.syncher.EntityDataAccessor<Float> rangi$healthData() {
+        throw new AssertionError();
+    }
 }

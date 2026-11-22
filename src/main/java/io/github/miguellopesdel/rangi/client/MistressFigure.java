@@ -379,7 +379,7 @@ public final class MistressFigure {
     }
 
     /** How closed the eye is, ticks into a blink: shut in a tick and a half, held, open again by the fifth. */
-    private static float closing(float ticks) {
+    static float closing(float ticks) {
         if (ticks < 0 || ticks > 5) return 0;
         if (ticks < 1.5F) return (float) Mth.smoothstep(ticks / 1.5F);
         if (ticks < 2.5F) return 1;

@@ -27,7 +27,7 @@ D = 1 / CELL                # texels per model pixel
 # ------------------------------------------------------------------ palette (flat)
 
 SKIN, SKIN_EDGE, BLUSH, LIP = (255, 242, 237), (249, 229, 221), (250, 206, 204), (168, 82, 96)
-HAIR_DEEP, HAIR, HAIR_MID, HAIR_LIGHT = (112, 8, 22), (172, 14, 32), (204, 24, 42), (232, 56, 70)
+HAIR_DEEP, HAIR, HAIR_MID, HAIR_LIGHT = (186, 3, 27), (249, 8, 30), (255, 38, 47), (255, 103, 98)
 COAT, COAT_EDGE = (30, 32, 48), (20, 21, 33)
 TRIM, BUTTON = (172, 180, 196), (206, 212, 222)
 FACING = (60, 22, 34)
@@ -101,7 +101,15 @@ def picture(rows, glow=None):
 def hair_lock(tone):
     """A lock: its tone, the shine along the top, the shadow along the bottom."""
     light = {HAIR: HAIR_MID, HAIR_MID: HAIR_LIGHT, HAIR_DEEP: HAIR}[tone]
-    return flat(tone, HAIR_DEEP if tone != HAIR_DEEP else (80, 6, 16), light)
+    def paint(face, w, h):
+        a, _ = flat(tone, HAIR_DEEP, light)(face, w, h)
+        if h >= 4 and face not in ("up", "down"):
+            a[h // 3, :max(1, w - 1), :3] = light
+        # A restrained red fill keeps the cel colours legible on shaded faces.
+        g = a.copy()
+        g[..., :3] *= (0.24, 0.12, 0.12)
+        return a, g
+    return paint
 
 
 # ------------------------------------------------------------------ the model
@@ -144,14 +152,14 @@ def box(owner, centre, size, paint, **kw):
 HIP, KNEE = 19.0, 10.6
 body = bone("body", None, [0, HIP, 0])
 for side, s in (("right", -1), ("left", 1)):
-    x = 1.7 * s
+    x = 1.95 * s
     thigh = bone(f"{side}_leg", "body", [x, HIP, 0])
     box(thigh, [x, (KNEE + HIP) / 2, 0], [3.2, HIP - KNEE, 3.2], flat(BREECHES, BREECHES_EDGE))
     shin = bone(f"{side}_shin", thigh, [x, KNEE, 0])
     box(shin, [x, (0.9 + KNEE) / 2, 0], [3.4, KNEE - 0.9, 3.4], flat(BOOT, BOOT))
     box(shin, [x, KNEE + 0.1, 0], [3.8, 1.9, 3.8], flat(BOOT_LIGHT, BOOT, BOOT_LIGHT))            # the turned top
     box(shin, [x, 0.8, -0.55], [3.5, 1.6, 4.5], faces(flat(BOOT, BOOT), up=flat(BOOT_LIGHT)))      # the foot
-    box(shin, [x, 0.25, 0.4], [3.5, 0.5, 2.6], flat(SOLE))                                         # the heel
+    box(shin, [x, 0.25, 0.4], [3.28, 0.64, 2.6], flat(SOLE))                                         # the heel
 
 # ---- the trunk
 
@@ -173,6 +181,13 @@ for s in (-1, 1):
 for s in (-1, 1):
     for y in (21.6, 23.4, 24.9):
         box(chest, [1.35 * s, y, -2.45 if y > 23 else -1.75], [0.55, 0.55, 0.3], flat(BUTTON))
+# Slanted pocket flaps frame the fitted waist below the double breast.
+for s in (-1, 1):
+    box(chest, [2.15 * s, 21.7, -1.78], [1.55, 0.48, 0.24],
+        trimmed(FACING, TRIM), rotation=[0, 0, 10 * s])
+# A split silver diamond clasps the cravat, echoing the blade's pale edge.
+box(chest, [0, 26.75, -2.56], [0.98, 0.98, 0.28], flat(TRIM), rotation=[0, 0, 45])
+box(chest, [0, 26.75, -2.74], [0.59, 0.59, 0.16], flat(HAIR_MID), rotation=[0, 0, 45])
 # the cravat and its fall of lace
 box(chest, [0, 27.2, -2.05], [2.0, 2.4, 0.6], flat(LINEN, LINEN_EDGE))
 box(chest, [0, 25.6, -2.55], [1.6, 1.6, 0.5], flat(LINEN, LINEN_EDGE))
@@ -295,13 +310,18 @@ for side, s in (("right", -1), ("left", 1)):
          [EYE_X * s + 1.05, EYE_BOTTOM + EYE + 2.45 * CELL, FRONT + 0.1], flat(HAIR, None, HAIR_MID))
 # the mouth: a short firm line
 mouth = bone("mouth", head, [0, HEAD_Y + 1.5 * CELL, FRONT])
-cube(mouth, [-CELL * 1.5, HEAD_Y + 1.6 * CELL, FRONT - 0.03], [CELL * 1.5, HEAD_Y + 2.1 * CELL, FRONT - 0.01],
+cube(mouth, [-CELL * 1.5, HEAD_Y + 1.6 * CELL, FRONT - 0.09], [CELL * 1.5, HEAD_Y + 2.1 * CELL, FRONT - 0.01],
      flat(LIP), texels=(3, 1))
+
+opened = bone("mouth_open", head, [0, HEAD_Y + 1.5 * CELL, FRONT])
+cube(opened, [-CELL * 1.3, HEAD_Y + 1.1 * CELL, FRONT - 0.1],
+     [CELL * 1.3, HEAD_Y + 2.15 * CELL, FRONT - 0.02],
+     picture([[LIP, (83, 34, 48), LIP], [LIP, (120, 53, 64), LIP]]), texels=(3, 2))
 
 # hair: the cap over the crown, the back and the sides; locks framing the face; bangs that stop above the lash
 BANGS_ABOVE = EYE_BOTTOM + EYE + 3.0 * CELL
-cube(head, [-3.75, TOP - 3.6, -3.6], [3.75, TOP + 0.55, 3.75], hair_lock(HAIR), skip=("north", "down"))
-cube(head, [-3.75, HEAD_Y + 0.4, 3.2], [3.75, TOP - 3.4, 3.8], hair_lock(HAIR))
+cube(head, [-3.75, TOP - 3.6, -3.6], [3.75, TOP + 0.55, 3.75], hair_lock(HAIR), skip=("down",))
+cube(head, [-3.69, HEAD_Y + 0.4, 3.2], [3.69, TOP - 3.4, 3.8], hair_lock(HAIR))
 for s in (-1, 1):
     cube(head, [3.3 * s, HEAD_Y + 0.6, -3.2], [3.85 * s, TOP - 3.4, 3.3], hair_lock(HAIR_MID))
     # the locks framing the face, down past the jaw
@@ -312,7 +332,11 @@ for s in (-1, 1):
 # the bangs, lock by lock across the brow, of different lengths and leans
 for x0, x1, bottom, lean, tone in ((-2.6, -1.1, BANGS_ABOVE + 0.1, -6, HAIR_MID), (-1.3, 0.2, BANGS_ABOVE - 0.35, 4, HAIR),
                                    (0.0, 1.5, BANGS_ABOVE + 0.25, -5, HAIR_MID), (1.3, 2.7, BANGS_ABOVE, 7, HAIR)):
-    cube(head, [x0, bottom, -3.95], [x1, TOP + 0.2, -3.3], hair_lock(tone), rotation=[0, 0, lean], pivot=[(x0 + x1) / 2, TOP, -3.6])
+    cube(head, [x0, bottom, -3.95 - 0.055 * x0], [x1, TOP + 0.2, -3.3], hair_lock(tone), rotation=[0, 0, lean], pivot=[(x0 + x1) / 2, TOP, -3.6])
+# A tapered forelock breaks the straight fringe and leaves the silver eyes clear.
+forelock = bone("forelock", head, [-0.6, TOP + 0.25, -4.04], [0, 0, -14])
+cube(forelock, [-1.2, BANGS_ABOVE - 0.5, -4.24], [0.12, TOP + 0.3, -3.82], hair_lock(HAIR_MID))
+cube(forelock, [-1.0, BANGS_ABOVE - 1.08, -4.18], [-0.25, BANGS_ABOVE - 0.45, -3.87], hair_lock(HAIR))
 # a few locks on the crown, for volume
 for x, z, lean, tone in ((-2.0, -1.5, (8, 0, 14), HAIR_MID), (1.8, -1.0, (6, 0, -12), HAIR), (0.0, 1.2, (-10, 0, 4), HAIR_MID)):
     box(head, [x, TOP + 0.6, z], [3.0, 1.0, 3.2], hair_lock(tone), rotation=list(lean))

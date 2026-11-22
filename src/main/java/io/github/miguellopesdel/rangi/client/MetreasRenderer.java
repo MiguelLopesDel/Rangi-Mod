@@ -63,9 +63,9 @@ public final class MetreasRenderer extends EntityRenderer<Metreas> {
         if (rig != null) {
             float head = Mth.rotLerp(partial, m.yHeadRotO, m.yHeadRot);
             float body = Mth.rotLerp(partial, m.yBodyRotO, m.yBodyRot);
-            MetreasFigure.apply(rig, MetreasFigure.angles(new MetreasFigure.State(m.move(), m.part(), m.progress(partial), m.cut(),
+            MetreasFigure.apply(rig, new MetreasFigure.State(m.move(), m.part(), m.progress(partial), m.cut(),
                     m.walkAnimation.position(partial), m.walkAnimation.speed(partial), m.tickCount + partial,
-                    Mth.clamp(Mth.wrapDegrees(head - body), -60, 60), Mth.lerp(partial, m.xRotO, m.getXRot()))));
+                    Mth.clamp(Mth.wrapDegrees(head - body), -60, 60), Mth.lerp(partial, m.xRotO, m.getXRot())), m.isAggressive());
             pose.pushPose();
             pose.mulPose(Axis.YP.rotationDegrees(180 - body));
             if (m.deathTime > 0) {

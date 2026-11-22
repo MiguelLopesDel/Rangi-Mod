@@ -27,12 +27,16 @@ public final class MetreasFigure {
 
     /** Every turned bone, by name: [x, y, z] degrees on top of its rest. */
     public static Map<String, float[]> angles(State s) {
+        return angles(s, s.part() != Part.NONE);
+    }
+
+    private static Map<String, float[]> angles(State s, boolean engaged) {
         Map<String, float[]> a = new LinkedHashMap<>();
         float side = s.cut() % 2 == 0 ? 1 : -1;
         float p = s.progress();
         // the guard every move starts from and comes back to: Tenente held low and forward, the left hand loose
         Pose guard = new Pose().arm("right", -38, 8, 0).forearm("right", -22).arm("left", -8, 0, -10).forearm("left", -18)
-                .chest(4, -8, 0);
+                .chest(1, -13, -2).head(-3, 10, 1).leg("left", 5).leg("right", -5);
         Pose from, to;
         switch (s.part()) {
             case STAGGER -> {
@@ -44,7 +48,7 @@ public final class MetreasFigure {
                 p = Math.min(1, p * 5);
             }
             case WINDUP -> {
-                from = s.cut() > 0 ? end(s.move(), -side) : guard;
+                from = s.move() == Move.COMBO && s.cut() > 0 ? end(s.move(), -side) : guard;
                 to = raised(s.move(), side);
                 p = ease(p);
             }
@@ -59,8 +63,10 @@ public final class MetreasFigure {
                 p = ease(p);
             }
             default -> {
-                from = guard;
-                to = guard;
+                Pose rest = engaged ? guard : new Pose().arm("right", 4, -8, 5).forearm("right", -6)
+                        .hand("right", 39).arm("left", 2, 0, -4).forearm("left", -5);
+                from = rest;
+                to = rest;
             }
         }
         Pose pose = Pose.lerp(from, to, p);
@@ -74,6 +80,14 @@ public final class MetreasFigure {
             add(a, "left_shin", Math.max(0, swing) * .6F, 0, 0);
             add(a, "left_arm", -swing * .5F, 0, 0);
         }
+        if (s.part() == Part.NONE) {
+            float pace = Math.min(1, s.walkSpeed());
+            float settle = (float) Math.sin(s.age() * .043F) * (1 - pace);
+            add(a, "chest", 0, 2.8F * settle, swing * .055F + settle);
+            add(a, "head", -settle, -1.6F * settle, -swing * .035F);
+            add(a, "left_forearm", -2 * settle, 0, 0);
+            add(a, "right_arm", swing * .15F, 0, 0);
+        }
         float flare = Math.min(1, s.walkSpeed()) * 14 + (s.part() == Part.ACTIVE ? 10 : 0);
         add(a, "coat_back_right", -flare + swing * .2F, 0, 0);
         add(a, "coat_back_left", -flare - swing * .2F, 0, 0);
@@ -81,11 +95,15 @@ public final class MetreasFigure {
         add(a, "coat_side_left", 0, 0, -flare * .4F);
         add(a, "coat_front_right", swing * .3F, 0, 0);
         add(a, "coat_front_left", -swing * .3F, 0, 0);
-        // the tail of hair trails her motion and breathes a little at rest
-        float sway = (float) Math.sin(s.age() * 0.09F) * 3 + flare * .6F;
-        add(a, "hair_tail_0", sway, (float) Math.sin(s.age() * 0.05F) * 4, 0);
-        add(a, "hair_tail_1", sway * .7F, 0, 0);
-        add(a, "hair_tail_2", sway * .5F, 0, 0);
+        // A steady crosswind catches the loose hem and travels down the ponytail.
+        float wind = (float) Math.sin(s.age() * .075F);
+        add(a, "coat_back_left", -3 - 2 * wind, 0, -2);
+        add(a, "coat_back_right", -2 - wind, 0, 1);
+        add(a, "forelock", -1.5F + wind, 0, 2 * wind);
+        for (int link = 0; link < 3; link++) {
+            float ripple = (float) Math.sin(s.age() * .075F - link * .65F);
+            add(a, "hair_tail_" + link, flare * (.4F - link * .08F), 2 * ripple, 3 + 3 * ripple);
+        }
         // the head looks where she looks (not while broken)
         if (s.part() != Part.STAGGER) add(a, "head", s.headPitch(), s.headYaw(), 0);
         // breathing
@@ -108,6 +126,10 @@ public final class MetreasFigure {
             // braced to spring back
             case BACKSTEP -> new Pose().arm("right", -60, 0, 20).forearm("right", -40).arm("left", -30, 0, -30).forearm("left", -20)
                     .chest(16, 0, 0).leg("right", -30).shin("right", 50).leg("left", -30).shin("left", 50);
+            case FLANK -> new Pose().chest(18, -28, 19 * side).head(-10, 16, -12 * side)
+                    .arm("right", -42, 35, 28).forearm("right", -68).leg("left", -38).shin("left", 52);
+            case VAULT -> new Pose().chest(24, -15, 0).arm("right", -142, 5, 18).forearm("right", -54)
+                    .arm("left", -64, 2, -30).leg("right", -40).shin("right", 62).leg("left", -28).shin("left", 48);
             case NONE -> new Pose();
         };
     }
@@ -123,6 +145,10 @@ public final class MetreasFigure {
                     .chest(28, -30, 0).head(-24, 20, 0).leg("right", -30).shin("right", 26).leg("left", 22);
             case BACKSTEP -> new Pose().arm("right", -70, -30, 0).forearm("right", -4).hand("right", 70).arm("left", -10, 0, -30).forearm("left", -10)
                     .chest(6, -20, 0).leg("right", 18).leg("left", -12);
+            case FLANK -> new Pose().chest(9, 48, -8 * side).arm("right", -76, -50, -18).hand("right", 64)
+                    .arm("left", 22, 0, -27).leg("right", -24).shin("left", 24);
+            case VAULT -> new Pose().chest(31, 12, -4).head(-19, 0, 0).arm("right", -39, -10, 0)
+                    .hand("right", 48).arm("left", 28, 0, -38).leg("right", -51).shin("right", 54).leg("left", 26);
             case NONE -> new Pose();
         };
     }
@@ -153,6 +179,22 @@ public final class MetreasFigure {
     static void apply(GeoModel model, Map<String, float[]> angles) {
         model.reset();
         for (Map.Entry<String, float[]> e : angles.entrySet()) model.turn(model.bone(e.getKey()), rotation(e.getValue()));
+    }
+
+    static void apply(GeoModel model, State state, boolean engaged) {
+        apply(model, angles(state, engaged));
+        float time = state.age();
+        float blink = MistressFigure.closing((time + 37) % 107);
+        float gaze = .16F * (float) Math.tanh(4 * Math.sin(time * .054F));
+        for (String side : new String[]{"right", "left"}) {
+            int eye = model.bone(side + "_eye");
+            model.scale(eye, 1, 1 - .985F * blink, 1);
+            model.offset(eye, gaze * (1 - blink), 0, 0);
+            model.offset(model.bone(side + "_lash"), 0, -.95F * blink, 0);
+        }
+        boolean open = state.part() == Part.ACTIVE || state.part() == Part.STAGGER;
+        model.show(model.bone("mouth"), !open);
+        model.show(model.bone("mouth_open"), open);
     }
 
     /** A set of bone angles that can be blended with another. */

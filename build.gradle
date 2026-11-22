@@ -81,7 +81,7 @@ legacyForge {
             type = 'gameTestServer'
             gameDirectory = project.file('run-gametest')
             sourceSet = sourceSets.gametest
-            systemProperty 'forge.enabledGameTestNamespaces', mod_id
+            systemProperty 'forge.enabledGameTestNamespaces', mod_id + ',metreasduel'
         }
         data {
             data()

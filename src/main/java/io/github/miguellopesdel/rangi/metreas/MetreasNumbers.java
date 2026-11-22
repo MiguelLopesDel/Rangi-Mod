@@ -13,6 +13,25 @@ public final class MetreasNumbers {
 
     public static final double LIFE = 600, SPEED = 0.32, KNOCKBACK_RESISTANCE = 0.9, FOLLOW = 40;
 
+    public static final int PATH_INTERVAL = 8, STUCK_WINDOW = 24, THREAT_INTERVAL = 5, TARGET_INTERVAL = 10;
+    public static final double STEP_HEIGHT = 1.1, STUCK_PROGRESS = .55, SAFE_DROP = 2.5, DASH_LOOKAHEAD = 2;
+    public static final int HORDE_SIZE = 3, REPEAT_LIMIT = 2, ECHO_DELAY = 12, MEASURE_ECHO_PERIOD = 3;
+    public static final int RETREAT_WINDOW = 45, MOB_PERILOUS_COOLDOWN = 38;
+    public static final double ORBIT_SPEED = .72, MOB_WINDUP = .65, HOSTILE_RANGE = 12;
+    public static final float PRESSURE_DAMAGE = 6;
+    public static final int DETOUR_RADIUS = 7, DETOUR_HEIGHT = 3;
+    public static final int FLANK_ACTIVE = 5, FLANK_RECOVER = 12, VAULT_ACTIVE = 9, VAULT_RECOVER = 20;
+    public static final double FLANK_LIFT = .18, VAULT_LIFT = .45, BACKSTEP_LIFT = .35, AIR_TARGET_HEIGHT = 1;
+    public static final double PROJECTILE_MISS_SQR = 2, MELEE_FACING = .4, BLADE_PADDING = .25;
+    public static final int FORMATION_SCAN = 3, COUNTERSTEP_COOLDOWN = 5, COUNTERSTEP_COMMIT = 3, MOB_WAVE_COOLDOWN = 16;
+    public static final double COUNTERSTEP_SPEED = 1.35, FORMATION_RADIUS = 9, BLAST_CLEARANCE = 4;
+    public static final double MOB_RECOVERY = .32;
+    public static final int ORBIT_PERIOD = 32, HONOR_RETREAT = 2, HONOR_MASTERY = 3;
+
+    public static final float REJECTED_CUT_STEP = 4, RESISTANCE_THRESHOLD = .2F, MAX_COMMITTED_FORCE = 1024, HEAVY_IMPACT = 16, HEAVY_GUARD = .9F;
+    public static final double NPC_PURSUIT_RANGE = 192;
+    public static final double ARMOR = 20, ARMOR_TOUGHNESS = 8;
+
     // ------------------------------------------------------------------ choosing what to do
 
     /** Near enough for her sword (to the body of what she fights). */
@@ -22,11 +41,12 @@ public final class MetreasNumbers {
     /** Between these she closes the distance with a thrust. */
     public static final double THRUST_FROM = 4.5, THRUST_TO = 12;
     /** How long she waits between one move and the next, at least and at most. */
-    public static final int REST_MIN = 10, REST_MAX = 28;
+    public static final int REST_MIN = 5, REST_MAX = 14;
 
     // ------------------------------------------------------------------ the combo: two to four cuts, the last one held back
 
     public static final int COMBO_HITS_MIN = 2, COMBO_HITS_MAX = 4;
+    public static final int FLANK_WINDUP = 7, VAULT_WINDUP = 12;
     public static final int COMBO_WINDUP = 12, COMBO_ACTIVE = 5, COMBO_BETWEEN = 6, COMBO_RECOVER = 22;
     /** How much longer the last cut may be held back, at most (the delayed blow that catches an early dodge). */
     public static final int COMBO_DELAY_MAX = 14;
@@ -41,7 +61,11 @@ public final class MetreasNumbers {
     /** How fast she rushes while stabbing (blocks a tick). */
     public static final double THRUST_RUSH = 1.25;
     public static final double THRUST_REACH = 2.6;
-    public static final float THRUST_DAMAGE = 14;
+    public static final double MAX_LEAD_TICKS = 5, WAVE_RANGE = 36, WAVE_STEP = WAVE_RANGE / THRUST_ACTIVE;
+    public static final int WAVE_LOCK_TICKS = 4, WAVE_COOLDOWN = 68, EVADE_COOLDOWN = 28;
+    public static final double VAULT_DISTANCE = 6.5, VAULT_SPEED = 1.15, PURSUIT_SPEED = 1.55, CUT_STEP = .42;
+    public static final float THRUST_DAMAGE = 14, RISING_DAMAGE = 23;
+    public static final double EVADE_SCAN = 7, EVADE_LOOKAHEAD = 7, EVADE_STEP = .95;
 
     // ------------------------------------------------------------------ the backstep: a leap back, then a cut
 
@@ -55,7 +79,6 @@ public final class MetreasNumbers {
     public static final double PERILOUS_REACH = 4.2, PERILOUS_ARC = 220;
     public static final float PERILOUS_DAMAGE = 20;
     /** How often she chooses it when near, and how long before she may again. */
-    public static final double PERILOUS_CHANCE = 0.15;
     public static final int PERILOUS_COOLDOWN = 200;
 
     // ------------------------------------------------------------------ posture

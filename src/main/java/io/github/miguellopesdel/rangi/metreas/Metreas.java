@@ -21,7 +21,12 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.BossEvent;
 import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.TraceableEntity;
+import net.minecraft.world.entity.NeutralMob;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.PathfinderMob;
@@ -31,10 +36,12 @@ import net.minecraft.world.entity.ai.goal.FloatGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
-import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TridentItem;
+import net.minecraft.world.item.ProjectileWeaponItem;
+import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.item.PotionItem;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ClipContext;
@@ -84,10 +91,15 @@ public final class Metreas extends PathfinderMob {
     private long partEnds, restUntil, perilousAt, postureAt;
     private int cutsLeft;
     private float posture;
+    /** The tick posture last grew in, and the heaviest gain counted in it. */
+    private long postureTick = -1;
+    private float postureThisTick;
+    /** Whether a blow is being taken right now (so a nested one is that blow sent again). */
+    private boolean insideHurt;
     private boolean secondPhase;
     /** The way she faced when the blade began to move (degrees), and what it has already struck this swing. */
     private float swingYaw, swingPitch;
-    private Monster focus;
+    private Mob focus;
     private int assailants;
     private long counterstepAt, holdFootworkUntil;
     private long evadeAt, waveAt, nextPathAt;
@@ -100,6 +112,15 @@ public final class Metreas extends PathfinderMob {
     private boolean echoFirst;
     private Move lastOpening;
     private Vec3 pathSample;
+    /** Her way out of a ring of foes: the step pushed each tick, until when, and when she may look for one again. */
+    private Vec3 escapeStep;
+    private long escapeUntil, escapeAt, escapeFrom;
+    private boolean leaping;
+    /** What the crowd in reach is made of: how many her combo would end, her perilous blow would end, it would only wound. */
+    private int sweepKills, wideKills, tanks;
+    /** Where she goes to see a foe hidden behind something, and until when she keeps to it. */
+    private Vec3 window;
+    private long windowUntil;
     private long sampledAt;
     private boolean unreachable;
     private double takeoffY;
@@ -119,6 +140,8 @@ public final class Metreas extends PathfinderMob {
     public Metreas(EntityType<? extends Metreas> type, Level level) {
         super(type, level);
         setMaxUpStep((float) STEP_HEIGHT);
+        // (room to search the way round a long wall, not only the straight line into it)
+        getNavigation().setMaxVisitedNodesMultiplier(PATH_SEARCH);
         setPersistenceRequired();
         xpReward = 500;
     }
@@ -126,7 +149,6 @@ public final class Metreas extends PathfinderMob {
     public static AttributeSupplier.Builder attributes() {
         return createMobAttributes().add(Attributes.MAX_HEALTH, LIFE).add(Attributes.MOVEMENT_SPEED, SPEED)
                 .add(Attributes.KNOCKBACK_RESISTANCE, KNOCKBACK_RESISTANCE).add(Attributes.FOLLOW_RANGE, FOLLOW)
-                .add(Attributes.ARMOR, ARMOR).add(Attributes.ARMOR_TOUGHNESS, ARMOR_TOUGHNESS)
                 .add(Attributes.ATTACK_DAMAGE, COMBO_DAMAGE);
     }
 
@@ -237,6 +259,18 @@ public final class Metreas extends PathfinderMob {
             return;
         }
         boolean packCombat = npcOpponent(foe) && duelist == null;
+        // (on her way out of a ring of foes: keep going while the way stays clear)
+        if (now < escapeUntil && escapeStep != null) {
+            // (a lane is run to its end; a leap ends where she lands)
+            boolean landed = leaping && onGround() && now - escapeFrom > 2;
+            if (landed || onGround() && !leaping && !safeStep(escapeStep.scale(DASH_LOOKAHEAD))) escapeUntil = 0;
+            else {
+                setDeltaMovement(escapeStep.x, getDeltaMovement().y, escapeStep.z);
+                return;
+            }
+        }
+        if (packCombat && now >= escapeAt && now % FORMATION_SCAN == 0 && (move == Move.NONE || part == Part.RECOVER)
+                && onGround() && escape(foe, now)) return;
         if (packCombat && now >= counterstepAt && now % FORMATION_SCAN == 0 && formationStep(foe, now)) {
             counterstepAt = now + COUNTERSTEP_COOLDOWN;
             holdFootworkUntil = now + COUNTERSTEP_COMMIT;
@@ -252,7 +286,7 @@ public final class Metreas extends PathfinderMob {
         }
         if (part == Part.WINDUP) {
             getNavigation().stop();
-            face(foe);
+            track(foe, partEnds - now);
             if (wave && waveAim == null && partEnds - now <= WAVE_LOCK_TICKS) {
                 Vec3 origin = position().add(0, getBbHeight() * .6, 0);
                 waveAim = intercept(foe, origin, WAVE_STEP).normalize();
@@ -287,79 +321,71 @@ public final class Metreas extends PathfinderMob {
         }
     }
 
-    /** What next: closing in, or one of her moves, by how far her foe is and what it is doing. */
+    /** What next: closing in, or one of her moves, by what she reads of the fight (see {@link MetreasTactics}). */
     private void choose(LivingEntity foe, long now) {
         double gap = Ranges.gap(foe, position());
         face(foe);
-        // (one eating or drinking within her reach is punished at once)
-        boolean healing = foe.isUsingItem() && (foe.getUseItem().isEdible() || foe.getUseItem().getItem() instanceof PotionItem);
-        if (!hasLineOfSight(foe)) {
-            pursue(foe, now);
-            return;
-        }
-        boolean marked = foe instanceof Player player && oath(player) >= OATH_MARKS;
-        long sinceBlow = now - lastBlows.getOrDefault(foe.getUUID(), Long.MIN_VALUE / 2);
-        boolean retreating = foe.getDeltaMovement().dot(foe.position().subtract(position())) > 0;
-        if (foe instanceof Player && Integer.bitCount(honors) >= HONOR_RETREAT && !marked
-                && sinceBlow >= BLESSING_RESET - RETREAT_WINDOW && sinceBlow < BLESSING_RESET && gap <= CLOSE) {
-            orbit(foe, true);
-            return;
-        }
-        if (now < restUntil && !healing && !marked) {
-            if (gap > CLOSE || retreating) pursue(foe, now);
-            else {
+        MetreasTactics.Read read = read(foe, gap, now);
+        MetreasTactics.Choice choice = MetreasTactics.choose(read, random::nextDouble);
+        risingThrust = false;
+        wave = false;
+        waveAim = null;
+        switch (choice) {
+            case PURSUE -> pursue(foe, now);
+            case RETREAT -> orbit(foe, true);
+            case ORBIT -> {
                 getNavigation().stop();
                 orbit(foe, gap < CROWDED);
             }
-            return;
-        }
-        boolean above = foe.getY() > getEyeY() + AIR_TARGET_HEIGHT;
-        risingThrust = above && gap <= THRUST_TO && onGround();
-        wave = false;
-        waveAim = null;
-        if (above && assailants >= HORDE_SIZE - 1 && gap <= WAVE_RANGE && now >= waveAt) {
-            risingThrust = false;
-            wave = true;
-            waveAt = now + MOB_WAVE_COOLDOWN;
-            open(available(Move.THRUST) ? Move.THRUST : Move.VAULT, THRUST_WINDUP);
-            return;
-        }
-        if (risingThrust && available(Move.THRUST)) {
-            takeoffY = getY();
-            open(Move.THRUST, THRUST_WINDUP);
-            return;
-        }
-        if (gap <= CROWDED && !marked && crowd < HORDE_SIZE && !blessedAgainst(foe, now) && available(Move.BACKSTEP) && now >= evadeAt && !horizontalCollision) {
-            evadeAt = now + EVADE_COOLDOWN;
-            open(Move.BACKSTEP, BACKSTEP_WINDUP);
-            Vec3 away = position().subtract(foe.position()).multiply(1, 0, 1);
-            away = away.lengthSqr() < 1e-4 ? Vec3.directionFromRotation(0, getYRot()).scale(-1) : away.normalize();
-            if (now >= holdFootworkUntil && safeStep(away.scale(BACKSTEP_LEAP * DASH_LOOKAHEAD))) setDeltaMovement(away.x * BACKSTEP_LEAP, BACKSTEP_LIFT, away.z * BACKSTEP_LEAP);
-        } else if (gap <= CLOSE || crowd >= HORDE_SIZE && gap <= PERILOUS_REACH) {
-            if (available(Move.PERILOUS) && now >= perilousAt && (crowd >= HORDE_SIZE || foe instanceof Player p && (p.isBlocking() || marked || honors != 0) && lastOpening == Move.COMBO)) {
+            case WAVE -> {
+                wave = true;
+                waveAt = now + (read.pack() ? MOB_WAVE_COOLDOWN : WAVE_COOLDOWN);
+                open(available(Move.THRUST) ? Move.THRUST : Move.VAULT, read.above() && read.crowd() >= HORDE_SIZE ? THRUST_WINDUP : PERILOUS_WINDUP);
+            }
+            case RISING_THRUST -> {
+                risingThrust = true;
+                takeoffY = getY();
+                open(Move.THRUST, THRUST_WINDUP);
+            }
+            case THRUST -> open(Move.THRUST, THRUST_WINDUP);
+            case VAULT -> open(Move.VAULT, VAULT_WINDUP);
+            case PERILOUS -> {
                 perilousAt = now + (challenger(foe) ? PERILOUS_COOLDOWN : MOB_PERILOUS_COOLDOWN);
                 open(Move.PERILOUS, PERILOUS_WINDUP);
-            } else if (!available(Move.COMBO) || !marked && (lastOpening == Move.COMBO || lastOpening != Move.VAULT && retreating)) {
-                open(Move.VAULT, VAULT_WINDUP);
-            } else {
+            }
+            case COMBO -> {
                 cutsLeft = COMBO_HITS_MIN + random.nextInt(COMBO_HITS_MAX - COMBO_HITS_MIN + 1) + (secondPhase ? 1 : 0);
                 entityData.set(CUT, 0);
                 open(Move.COMBO, COMBO_WINDUP);
             }
-        } else if (gap <= WAVE_RANGE && now >= waveAt && (gap > THRUST_TO || above || unreachable)) {
-            wave = true;
-            waveAt = now + (npcOpponent(foe) && duelist == null ? MOB_WAVE_COOLDOWN : WAVE_COOLDOWN);
-            open(available(Move.THRUST) ? Move.THRUST : Move.VAULT, PERILOUS_WINDUP);
-        } else if (!above && gap < VAULT_DISTANCE && onGround() && lastOpening != Move.VAULT) {
-            open(Move.VAULT, VAULT_WINDUP);
-        } else if (!above && available(Move.THRUST) && gap <= THRUST_TO && (gap >= THRUST_FROM || healing || marked)) {
-            open(Move.THRUST, THRUST_WINDUP);
-        } else if (!available(Move.THRUST) && gap > THRUST_TO && gap <= WAVE_RANGE) {
-            // Reposition for a fresh firing angle before another ranged sequence.
-            orbit(foe, false);
-        } else {
-            pursue(foe, now);
+            case BACKSTEP -> {
+                evadeAt = now + EVADE_COOLDOWN;
+                open(Move.BACKSTEP, BACKSTEP_WINDUP);
+                Vec3 away = position().subtract(foe.position()).multiply(1, 0, 1);
+                away = away.lengthSqr() < 1e-4 ? Vec3.directionFromRotation(0, getYRot()).scale(-1) : away.normalize();
+                if (now >= holdFootworkUntil && safeStep(away.scale(BACKSTEP_LEAP * DASH_LOOKAHEAD)))
+                    setDeltaMovement(away.x * BACKSTEP_LEAP, BACKSTEP_LIFT, away.z * BACKSTEP_LEAP);
+            }
         }
+    }
+
+    /** What she reads of the fight with this foe, for her choice. */
+    private MetreasTactics.Read read(LivingEntity foe, double gap, long now) {
+        boolean marked = foe instanceof Player player && oath(player) >= OATH_MARKS;
+        ItemStack held = foe.getUseItem().isEmpty() ? foe.getMainHandItem() : foe.getUseItem();
+        // (one eating or drinking within her reach is punished at once)
+        boolean healing = foe.isUsingItem() && (foe.getUseItem().isEdible() || foe.getUseItem().getItem() instanceof PotionItem);
+        boolean ranged = foe instanceof RangedAttackMob || held.getItem() instanceof ProjectileWeaponItem || held.getItem() instanceof TridentItem;
+        boolean pack = npcOpponent(foe) && duelist == null;
+        int honor = Integer.bitCount(honors);
+        boolean perilousCall = crowd >= HORDE_SIZE || pack && foe.isBlocking()
+                || foe instanceof Player p && (p.isBlocking() || marked || honors != 0) && lastOpening == Move.COMBO;
+        return new MetreasTactics.Read(gap, hasLineOfSight(foe), foe.getY() > getEyeY() + AIR_TARGET_HEIGHT, unreachable,
+                onGround(), horizontalCollision, foe instanceof Player, pack, honor, crowd, secondPhase, posture / POSTURE_MAX,
+                blessedAgainst(foe, now), now - lastBlows.getOrDefault(foe.getUUID(), Long.MIN_VALUE / 2), now < restUntil,
+                healing, marked, foe.getDeltaMovement().dot(foe.position().subtract(position())) > 0, foe.isBlocking(), ranged,
+                now >= perilousAt && perilousCall, now >= waveAt, now >= evadeAt, lastOpening, repeats,
+                pack ? sweepKills : 0, pack ? wideKills : 0, pack ? tanks : 0);
     }
 
     private boolean blessedAgainst(LivingEntity foe, long now) {
@@ -386,8 +412,19 @@ public final class Metreas extends PathfinderMob {
                 && player.server.getPlayerList().getPlayer(player.getUUID()) == player;
     }
 
+    /** Whatever she fights by its own nature, not as a duel: hostile creatures (of any kind) and players that are not one. */
     private boolean npcOpponent(LivingEntity entity) {
-        return entity instanceof Monster || entity instanceof Player && !challenger(entity);
+        return entity instanceof Player ? !challenger(entity) : hostile(entity);
+    }
+
+    /**
+     * A creature that is a danger to her: hostile by nature, or one set on her (a golem she struck, an angered wolf, a
+     * creature of another mod that is no "monster" by type). Peaceful creatures minding their own business are not.
+     */
+    private boolean hostile(LivingEntity entity) {
+        if (entity == this || !entity.isAlive() || entity instanceof Player) return false;
+        return entity instanceof Enemy || entity instanceof Mob mob && mob.getTarget() == this
+                || entity instanceof NeutralMob neutral && neutral.isAngryAt(this);
     }
 
     /** Compare escape lanes against the whole incoming volley while the blade finishes its own motion. */
@@ -395,7 +432,7 @@ public final class Metreas extends PathfinderMob {
         Vec3 center = getBoundingBox().getCenter();
         var hazards = new java.util.ArrayList<Vec3>();
         for (Projectile shot : level().getEntitiesOfClass(Projectile.class, getBoundingBox().inflate(FORMATION_RADIUS),
-                shot -> shot.getOwner() instanceof Monster owner && !blessedAgainst(owner, now))) {
+                shot -> shot.getOwner() instanceof LivingEntity owner && hostile(owner) && !blessedAgainst(owner, now))) {
             Vec3 velocity = shot.getDeltaMovement();
             if (velocity.lengthSqr() < .01) continue;
             double time = center.subtract(shot.position()).dot(velocity) / velocity.lengthSqr();
@@ -403,8 +440,8 @@ public final class Metreas extends PathfinderMob {
             Vec3 impact = shot.position().add(velocity.scale(time));
             if (impact.distanceToSqr(center) < BLAST_CLEARANCE * BLAST_CLEARANCE) hazards.add(impact);
         }
-        for (Monster mob : level().getEntitiesOfClass(Monster.class, getBoundingBox().inflate(CLOSE),
-                mob -> mob.getTarget() == this && (!blessedAgainst(mob, now) || crowd >= HORDE_SIZE))) {
+        for (Mob mob : level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(CLOSE),
+                mob -> mob.getTarget() == this && hostile(mob) && (!blessedAgainst(mob, now) || crowd >= HORDE_SIZE))) {
             hazards.add(mob.position().add(mob.getDeltaMovement().scale(FORMATION_SCAN)).add(0, getBbHeight() / 2, 0));
         }
         if (foe instanceof Player && !challenger(foe)) {
@@ -505,11 +542,27 @@ public final class Metreas extends PathfinderMob {
                 return;
             }
         }
-        if (!stalled && getNavigation().moveTo(foe, PURSUIT_SPEED) && !horizontalCollision && !getNavigation().isStuck()) {
+        // (a path that reaches is followed even when a corner brushes her: only no headway means she is held)
+        boolean partial = false;
+        if (!stalled && getNavigation().moveTo(foe, PURSUIT_SPEED) && !getNavigation().isStuck()) {
             unreachable = getNavigation().getPath() == null || !getNavigation().getPath().canReach();
-            return;
+            if (!unreachable) {
+                window = null;
+                return;
+            }
+            partial = true;
         }
         unreachable = true;
+        // (no way reaches the foe behind something: go where it can be seen, round the end of the wall, and fight
+        // from there; a partial path would only lead into the wall)
+        if (!hasLineOfSight(foe)) {
+            Vec3 view = sightWindow(foe, now);
+            if (view != null) {
+                getNavigation().moveTo(view.x, view.y, view.z, PURSUIT_SPEED);
+                return;
+            }
+        }
+        if (partial && !horizontalCollision) return;
         if (stalled || horizontalCollision) {
             getNavigation().stop();
             if (onGround() || isInWater()) getJumpControl().jump();
@@ -519,6 +572,187 @@ public final class Metreas extends PathfinderMob {
         }
         Vec3 detour = DefaultRandomPos.getPosTowards(this, DETOUR_RADIUS, DETOUR_HEIGHT, foe.position(), Math.PI / 2);
         if (detour != null) getNavigation().moveTo(detour.x, detour.y, detour.z, PURSUIT_SPEED);
+    }
+
+    /**
+     * The nearest place round her from which the foe can be seen, standing on firm ground with room for her: where to
+     * go when the foe is behind a wall no path gets past. Kept a while, so she commits to the way round.
+     */
+    private Vec3 sightWindow(LivingEntity foe, long now) {
+        if (window != null && now < windowUntil && window.distanceToSqr(position()) > 1) return window;
+        window = null;
+        // (first an opening close by, ring by ring)
+        for (int ring = 1; ring <= WINDOW_RINGS && window == null; ring++) {
+            double radius = ring * WINDOW_STEP, score = Double.POSITIVE_INFINITY;
+            for (int i = 0; i < WINDOW_DIRECTIONS; i++) {
+                double angle = i * Math.PI * 2 / WINDOW_DIRECTIONS;
+                Vec3 stand = viewFrom(position().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius), foe);
+                if (stand != null && stand.distanceTo(foe.position()) < score) {
+                    score = stand.distanceTo(foe.position());
+                    window = stand;
+                }
+            }
+        }
+        // (then along the wall, both ways, for where it ends; a step back from it too, as the line of sight bends round)
+        if (window == null) {
+            Vec3 toward = foe.position().subtract(position()).multiply(1, 0, 1).normalize();
+            Vec3 along = new Vec3(-toward.z, 0, toward.x);
+            for (double d = WINDOW_STEP; d <= WINDOW_REACH && window == null; d += WINDOW_STEP)
+                for (double back : new double[]{0, WINDOW_STEP})
+                    for (int sign : new int[]{1, -1}) {
+                        if (window != null) break;
+                        window = viewFrom(position().add(along.scale(d * sign)).subtract(toward.scale(back)), foe);
+                    }
+        }
+        windowUntil = now + WINDOW_HOLD;
+        return window;
+    }
+
+    /** Firm ground at this spot (sought up and down), with room for her, in her sight, with the foe in sight from it. */
+    private Vec3 viewFrom(Vec3 at, LivingEntity foe) {
+        Vec3 stand = groundAt(at);
+        if (stand == null) return null;
+        Vec3 from = stand.add(0, getEyeHeight(), 0);
+        // (on her own side of the wall: in her sight as well as in the foe's)
+        return clear(getEyePosition(), from) && clear(from, foe.getEyePosition()) ? stand : null;
+    }
+
+    /** Firm ground at this spot (sought up and down), not lava, with room for her body on it; or nothing. */
+    private Vec3 groundAt(Vec3 at) {
+        HitResult floor = level().clip(new ClipContext(at.add(0, WINDOW_HEIGHT, 0), at.subtract(0, WINDOW_HEIGHT, 0),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, this));
+        if (floor.getType() == HitResult.Type.MISS) return null;
+        Vec3 stand = floor.getLocation();
+        if (level().getFluidState(net.minecraft.core.BlockPos.containing(stand.subtract(0, .05, 0))).is(net.minecraft.tags.FluidTags.LAVA)
+                || !level().noCollision(this, getBoundingBox().move(stand.subtract(position())))) return null;
+        return stand;
+    }
+
+    private boolean clear(Vec3 from, Vec3 to) {
+        return level().clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)).getType() == HitResult.Type.MISS;
+    }
+
+    // ------------------------------------------------------------------ reading a crowd
+
+    /** What a blow of hers of this damage leaves after the foe's armour and resistance. */
+    private static float effective(float damage, LivingEntity e) {
+        float after = net.minecraft.world.damagesource.CombatRules.getDamageAfterAbsorb(damage, e.getArmorValue(),
+                (float) e.getAttributeValue(Attributes.ARMOR_TOUGHNESS));
+        var resistance = e.getEffect(net.minecraft.world.effect.MobEffects.DAMAGE_RESISTANCE);
+        if (resistance != null) after *= Math.max(0, 1 - .2F * (resistance.getAmplifier() + 1));
+        return after;
+    }
+
+    /** What one of her moves of this damage takes off this foe, echo included (creatures meet the echo too). */
+    private float dealtBy(float damage, int cuts, LivingEntity e) {
+        return effective(damage, e) * cuts * (challenger(e) ? 1 : ECHO_FACTOR);
+    }
+
+    /** How many of her cuts this foe needs before it falls. */
+    private double cutsToFell(LivingEntity e) {
+        return Math.max(1, Math.ceil((e.getHealth() + e.getAbsorptionAmount()) / Math.max(.01F, dealtBy(COMBO_DAMAGE, 1, e))));
+    }
+
+    /** Counts, among the foes about her, those her wide moves would end and those they would only wound. */
+    private void readCrowd(java.util.List<Mob> foes) {
+        sweepKills = wideKills = tanks = 0;
+        int cuts = (COMBO_HITS_MIN + COMBO_HITS_MAX) / 2 + (secondPhase ? 1 : 0);
+        for (Mob mob : foes) {
+            double gap = Ranges.gap(mob, position());
+            float life = mob.getHealth() + mob.getAbsorptionAmount();
+            if (gap <= COMBO_REACH) {
+                if (dealtBy(COMBO_DAMAGE, cuts, mob) >= life) sweepKills++;
+                else tanks++;
+            }
+            if (gap <= PERILOUS_REACH && dealtBy(PERILOUS_DAMAGE, 1, mob) >= life) wideKills++;
+        }
+    }
+
+    // ------------------------------------------------------------------ out of a ring of foes
+
+    /**
+     * Ringed by creatures (they hold nearly every side of her), backed into a wall with foes before her, or her posture
+     * near breaking with foes on her: she gets out. A lane between them wide enough for her body is run, the one to the
+     * most open ground; with none, she leaps over them all to firm, empty ground beyond.
+     */
+    private boolean escape(LivingEntity foe, long now) {
+        java.util.List<Mob> near = level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(ENCIRCLE_RADIUS),
+                mob -> hostile(mob) && Ranges.gap(mob, position()) <= ENCIRCLE_RADIUS);
+        if (near.size() < 2) return false;
+        double[] bearings = near.stream().mapToDouble(m -> Math.atan2(m.getZ() - getZ(), m.getX() - getX())).sorted().toArray();
+        double widest = Math.PI * 2 - (bearings[bearings.length - 1] - bearings[0]);
+        for (int i = 1; i < bearings.length; i++) widest = Math.max(widest, bearings[i] - bearings[i - 1]);
+        boolean ringed = near.size() >= ENCIRCLE_MIN && Math.toDegrees(widest) < ENCIRCLE_GAP;
+        int walls = 0;
+        for (int i = 0; i < 8; i++) if (!safeStep(Vec3.directionFromRotation(0, i * 45).scale(CORNER_REACH))) walls++;
+        boolean cornered = walls >= CORNER_WALLS;
+        boolean pressed = posture / POSTURE_MAX >= POSTURE_WARY;
+        if (!ringed && !cornered && !pressed) return false;
+        escapeAt = now + ESCAPE_COOLDOWN;
+        java.util.List<Mob> around = level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(ESCAPE_LANE + ENCIRCLE_RADIUS), this::hostile);
+        Vec3 here = position().multiply(1, 0, 1);
+        Vec3 bestLane = null, bestLeap = null;
+        double laneScore = Double.NEGATIVE_INFINITY, leapScore = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < ESCAPE_DIRECTIONS; i++) {
+            Vec3 way = Vec3.directionFromRotation(0, i * 360F / ESCAPE_DIRECTIONS);
+            // (a lane on the ground between them)
+            Vec3 run = way.scale(ESCAPE_LANE);
+            if (safeStep(run)) {
+                double clearance = Double.POSITIVE_INFINITY;
+                for (Mob mob : around) {
+                    Vec3 at = mob.position().multiply(1, 0, 1);
+                    double along = Mth.clamp(at.subtract(here).dot(way), 0, ESCAPE_LANE);
+                    clearance = Math.min(clearance, at.distanceTo(here.add(way.scale(along))) - mob.getBbWidth() / 2);
+                }
+                double score = clearance - ESCAPE_CROWD_WEIGHT * crowdAt(here.add(run), around);
+                if (clearance >= getBbWidth() / 2 + ESCAPE_MARGIN && score > laneScore) {
+                    laneScore = score;
+                    bestLane = way;
+                }
+            }
+            // (or over them, to firm ground beyond with no foe on it and the air above clear)
+            Vec3 landing = groundAt(position().add(way.scale(ESCAPE_LEAP)));
+            if (landing != null && crowdAt(landing, around, ESCAPE_LANDING) == 0
+                    && clear(position().add(0, getBbHeight() + ESCAPE_HEADROOM, 0), landing.add(0, getBbHeight() + 1, 0))
+                    && clear(getEyePosition(), position().add(0, getBbHeight() + ESCAPE_HEADROOM, 0))) {
+                double score = -crowdAt(landing, around);
+                if (score > leapScore) {
+                    leapScore = score;
+                    bestLeap = landing;
+                }
+            }
+        }
+        getNavigation().stop();
+        if (bestLane != null) {
+            escapeStep = bestLane.scale(ESCAPE_SPEED);
+            escapeUntil = now + ESCAPE_TICKS;
+            escapeFrom = now;
+            leaping = false;
+            setDeltaMovement(escapeStep.x, ESCAPE_HOP, escapeStep.z);
+            return true;
+        }
+        if (bestLeap != null) {
+            Vec3 over = bestLeap.subtract(position()).multiply(1, 0, 1).scale(1 / ESCAPE_AIR);
+            escapeStep = over;
+            escapeUntil = now + (long) ESCAPE_AIR + ESCAPE_TICKS;
+            escapeFrom = now;
+            leaping = true;
+            setDeltaMovement(over.x, ESCAPE_LIFT, over.z);
+            playSound(SoundEvents.PLAYER_ATTACK_SWEEP, 1, 1.4F);
+            return true;
+        }
+        return false;
+    }
+
+    /** How many foes stand within reach of this place. */
+    private static int crowdAt(Vec3 at, java.util.List<Mob> foes) {
+        return crowdAt(at, foes, ENCIRCLE_RADIUS);
+    }
+
+    private static int crowdAt(Vec3 at, java.util.List<Mob> foes, double radius) {
+        int n = 0;
+        for (Mob mob : foes) if (mob.position().multiply(1, 0, 1).distanceToSqr(at.multiply(1, 0, 1)) <= radius * radius) n++;
+        return n;
     }
 
     /** A move begins with its tell: a pose held, a sound, a glint on the blade (red for the perilous blow). */
@@ -553,6 +787,9 @@ public final class Metreas extends PathfinderMob {
         if (wave && waveAim != null) aim = waveAim;
         else if (risingThrust) aim = intercept(foe, origin, THRUST_RUSH);
         swingYaw = (float) Math.toDegrees(Math.atan2(-aim.x, aim.z));
+        // (against a challenger the straight blows go where she faces, not where the foe stands: one who stepped
+        // aside as she committed is missed)
+        if (challenger(foe) && !wave && !risingThrust && (move == Move.THRUST || move == Move.VAULT)) swingYaw = getYRot();
         swingPitch = (float) -Math.toDegrees(Math.atan2(aim.y, aim.horizontalDistance()));
         if (wave) waveFront = origin;
         if (!wave && (move == Move.VAULT || move == Move.FLANK)) {
@@ -776,6 +1013,24 @@ public final class Metreas extends PathfinderMob {
         }
     }
 
+    /**
+     * Turns toward the foe while she winds up: at once against creatures; against a challenger at a limited pace, and
+     * not at all in the last moments of the tell, when she has committed (a step aside then is not followed).
+     */
+    private void track(LivingEntity foe, long ticksLeft) {
+        if (!challenger(foe)) {
+            face(foe);
+            return;
+        }
+        getLookControl().setLookAt(foe, 30, 30);
+        if (ticksLeft <= TRACK_COMMIT) return;
+        Vec3 to = foe.position().subtract(position());
+        float yaw = Mth.approachDegrees(getYRot(), (float) (Mth.atan2(to.z, to.x) * Mth.RAD_TO_DEG) - 90, TRACK_TURN);
+        setYRot(yaw);
+        yBodyRot = yaw;
+        yHeadRot = yaw;
+    }
+
     private void face(LivingEntity foe) {
         getLookControl().setLookAt(foe, 30, 30);
         Vec3 to = foe.position().subtract(position());
@@ -789,8 +1044,17 @@ public final class Metreas extends PathfinderMob {
 
     private void gainPosture(float amount, net.minecraft.world.entity.Entity attacker) {
         if (open()) return;
-        posture += amount;
-        postureAt = level().getGameTime();
+        // A volley landing in one tick (a hundred cuts of one technique) weighs on her posture as its heaviest blow.
+        long now = level().getGameTime();
+        if (now != postureTick) {
+            postureTick = now;
+            postureThisTick = 0;
+        }
+        float gain = Math.max(0, amount - postureThisTick);
+        postureThisTick = Math.max(postureThisTick, amount);
+        if (gain <= 0) return;
+        posture += gain;
+        postureAt = now;
         if (posture >= POSTURE_MAX) {
             if (attacker instanceof Player player) recognize(player, 2);
             breakPosture();
@@ -818,17 +1082,18 @@ public final class Metreas extends PathfinderMob {
     public boolean hurt(DamageSource source, float amount) {
         if (level().isClientSide || amount <= 0) return super.hurt(source, amount);
         boolean wasOpen = open();
+        Entity by = blamed(source);
         // (the first blow of a sequence is turned aside by her blessing; a broken body has none)
-        if (source.getEntity() != null && source.getEntity() != this) {
+        if (by != null && by != this) {
             long now = level().getGameTime();
-            boolean first = source.getEntity() instanceof LivingEntity attacker && blessedAgainst(attacker, now);
-            lastBlows.put(source.getEntity().getUUID(), now);
+            boolean first = by instanceof LivingEntity attacker && blessedAgainst(attacker, now);
+            lastBlows.put(by.getUUID(), now);
 
-            if (source.getEntity() instanceof Player p && !challenger(p) && duelist == null
+            if (by instanceof Player p && !challenger(p) && duelist == null
                     && (npcRival == null || !npcRival.isAlive())) npcRival = p;
             if (first && !wasOpen) {
                 blessed();
-                if (source.getEntity() instanceof LivingEntity attacker && canAttack(attacker)) {
+                if (by instanceof LivingEntity attacker && canAttack(attacker)) {
                     if (getTarget() == null || !getTarget().isAlive() || challenger(attacker)) setTarget(attacker);
                     if (attacker == getTarget() && move() == Move.NONE && Ranges.gap(attacker, position()) <= CLOSE) {
                         cutsLeft = COMBO_HITS_MIN;
@@ -853,17 +1118,27 @@ public final class Metreas extends PathfinderMob {
                 land(Move.FLANK, striker, from, Math.max(COMBO_DAMAGE, amount));
         }
         // (any blow fills her posture, even one her armour turns aside; the one that finds her open strikes harder)
-        if (!wasOpen && source.getEntity() instanceof LivingEntity attacker && npcOpponent(attacker)
-                && amount >= HEAVY_IMPACT && hasLineOfSight(attacker)) {
+        if (!wasOpen && amount >= HEAVY_IMPACT && by != null && by != this && hasLineOfSight(by)
+                && (by instanceof LivingEntity attacker ? npcOpponent(attacker) : !(by instanceof TraceableEntity thing && thing.getOwner() instanceof Player owner && challenger(owner)))) {
             // Catch heavy blows on the blade. A broken guard takes the full follow-up.
             float absorbed = amount * HEAVY_GUARD;
             amount -= absorbed;
-            gainPosture(Math.min(amount * HIT_POSTURE, DEFLECT_POSTURE), attacker);
+            gainPosture(Math.min(amount * HIT_POSTURE, DEFLECT_POSTURE), by);
             braceUntil = level().getGameTime() + DEFLECT_WINDOW;
             playSound(SoundEvents.SHIELD_BLOCK, .8F, 1.25F);
-        } else if (!wasOpen && source.getEntity() != null) gainPosture(amount * HIT_POSTURE, source.getEntity());
-        boolean landed = super.hurt(source, wasOpen ? amount * CRITICAL : amount);
-        if (wasOpen && landed) {
+        } else if (!wasOpen && by != null) gainPosture(amount * HIT_POSTURE, by);
+        // A blow another handler cancels and sends again from inside this one is the same blow: it already carries the
+        // critical if one was due, and the break that blow itself just caused gives it none.
+        boolean critical = wasOpen && !insideHurt;
+        boolean outerInside = insideHurt;
+        insideHurt = true;
+        boolean landed;
+        try {
+            landed = super.hurt(source, critical ? amount * CRITICAL : amount);
+        } finally {
+            insideHurt = outerInside;
+        }
+        if (critical && landed) {
             playSound(SoundEvents.PLAYER_ATTACK_CRIT, 1.4F, .6F);
             recover();
         }
@@ -876,6 +1151,33 @@ public final class Metreas extends PathfinderMob {
         return landed;
     }
 
+    /**
+     * Who a blow is from: its attacker, or, when the attacker named is a thrown or shot thing (some techniques name
+     * their own projectile), the one who threw it.
+     */
+    private static Entity blamed(DamageSource source) {
+        Entity by = source.getEntity();
+        for (int hops = 0; hops < 4 && by instanceof TraceableEntity thing && thing.getOwner() != null && thing.getOwner() != by; hops++)
+            by = thing.getOwner();
+        return by;
+    }
+
+    /** Whom to cut first: the most danger ended per cut it takes (the deadly and frail first, the nearly dead next). */
+    private double priority(Mob mob) {
+        return threat(mob) / cutsToFell(mob);
+    }
+
+    /**
+     * Her ward stands where armour would (she wears none): every blow from someone passes through it, even those that
+     * pass through armour; a fall, the void and what may harm the invulnerable are left as they are.
+     */
+    @Override
+    protected float getDamageAfterArmorAbsorb(DamageSource source, float amount) {
+        if (source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY) || source.is(net.minecraft.tags.DamageTypeTags.IS_FALL)
+                || source.getEntity() == null && source.getDirectEntity() == null) return super.getDamageAfterArmorAbsorb(source, amount);
+        return MetreasWard.after(amount);
+    }
+
     private void recognize(Player player, int feat) {
         if (player != getTarget() || (honors & feat) != 0) return;
         honors |= feat;
@@ -883,9 +1185,20 @@ public final class Metreas extends PathfinderMob {
         ((ServerLevel) level()).sendParticles(ParticleTypes.ENCHANT, getX(), getEyeY(), getZ(), 16, .4, .4, .4, .1);
     }
 
-    private double threat(Monster mob) {
-        if (mob == getLastHurtByMob()) return Double.POSITIVE_INFINITY;
-        return mob.getAttributes().hasAttribute(Attributes.ATTACK_DAMAGE) ? mob.getAttributeValue(Attributes.ATTACK_DAMAGE) : 0;
+    /**
+     * How dangerous a creature is to her now: what its blows (or shots, or blast) are worth, more when it is set on her
+     * and more again when it just struck her, more the nearer its end (ending it ends its blows soonest) and less the
+     * farther it stands.
+     */
+    private double threat(Mob mob) {
+        double blow = mob.getAttributes().hasAttribute(Attributes.ATTACK_DAMAGE) ? mob.getAttributeValue(Attributes.ATTACK_DAMAGE) : 0;
+        blow = Math.max(blow, THREAT_FLOOR);
+        if (mob instanceof RangedAttackMob) blow = Math.max(blow, THREAT_RANGED);
+        if (mob instanceof net.minecraft.world.entity.monster.Creeper creeper && creeper.getSwelling(1) > 0) blow = Math.max(blow, THREAT_FUSE);
+        double threat = blow * (mob.getTarget() == this ? THREAT_ON_HER : 1);
+        if (mob == getLastHurtByMob() && tickCount - getLastHurtByMobTimestamp() < BLESSING_RESET) threat *= THREAT_STRUCK_HER;
+        threat *= 1 + THREAT_FINISH * (1 - mob.getHealth() / Math.max(1, mob.getMaxHealth()));
+        return threat / (1 + Ranges.gap(mob, position()) / THREAT_DISTANCE);
     }
 
     @Override
@@ -925,24 +1238,30 @@ public final class Metreas extends PathfinderMob {
         if ((tickCount + getId()) % TARGET_INTERVAL == 0) {
             crowd = 0;
             assailants = 0;
-            Monster best = null;
-            for (Monster mob : level().getEntitiesOfClass(Monster.class, getBoundingBox().inflate(FOLLOW),
-                    mob -> mob.isAlive() && mob.canAttack(this) && (mob.getTarget() == this || mob.distanceToSqr(this) <= HOSTILE_RANGE * HOSTILE_RANGE))) {
-                if (mob.getTarget() == null && mob.hasLineOfSight(this)) mob.setTarget(this);
+            Mob best = null;
+            java.util.List<Mob> foes = new java.util.ArrayList<>();
+            for (Mob mob : level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(FOLLOW),
+                    mob -> mob != this && mob.isAlive() && mob.canAttack(this) && (mob.getTarget() == this
+                            || mob instanceof Enemy && mob.distanceToSqr(this) <= HOSTILE_RANGE * HOSTILE_RANGE))) {
+                // (a hostile creature near that has not noticed her yet is drawn to her; peaceful ones are left alone)
+                if (mob.getTarget() == null && mob instanceof Enemy && mob.hasLineOfSight(this)) mob.setTarget(this);
                 if (mob.getTarget() != this || !canAttack(mob)) continue;
                 assailants++;
                 if (Ranges.gap(mob, position()) <= PERILOUS_REACH) crowd++;
-                if (best == null || threat(mob) > threat(best)
-                        || threat(mob) == threat(best) && distanceToSqr(mob) < distanceToSqr(best)) best = mob;
+                foes.add(mob);
+                if (best == null || priority(mob) > priority(best)) best = mob;
             }
             if (duelist == null && npcRival == null && assailants >= HORDE_SIZE - 1 && best != null) {
-                if (focus == null || !focus.isAlive() || !canAttack(focus) || distanceTo(focus) > FOLLOW) focus = best;
+                // (she keeps to the one she fights unless another is clearly worse: no turning at every blow taken)
+                if (focus == null || !focus.isAlive() || !canAttack(focus) || distanceTo(focus) > FOLLOW
+                        || priority(best) > priority(focus) * TARGET_STICKINESS) focus = best;
                 if (getTarget() != focus) setTarget(focus);
             } else {
                 focus = null;
                 if (duelist == null && npcRival == null && best != null && (getTarget() == null || !getTarget().isAlive()
-                        || getTarget() instanceof Monster current && threat(best) > threat(current))) setTarget(best);
+                        || getTarget() instanceof Mob current && priority(best) > priority(current) * TARGET_STICKINESS)) setTarget(best);
             }
+            readCrowd(foes);
             long now = level().getGameTime();
             resistance.values().removeIf(read -> now - read.lastContact() > BLESSING_RESET);
             lastBlows.values().removeIf(time -> now - time >= BLESSING_RESET);

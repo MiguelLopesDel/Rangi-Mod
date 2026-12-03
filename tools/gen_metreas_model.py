@@ -149,17 +149,19 @@ def box(owner, centre, size, paint, **kw):
 
 # ---- legs: pale breeches, tall black boots with a turned-down top
 
-HIP, KNEE = 19.0, 10.6
+HIP, KNEE = 19.0, 9.6
 body = bone("body", None, [0, HIP, 0])
 for side, s in (("right", -1), ("left", 1)):
-    x = 1.95 * s
+    x = 1.75 * s
     thigh = bone(f"{side}_leg", "body", [x, HIP, 0])
-    box(thigh, [x, (KNEE + HIP) / 2, 0], [3.2, HIP - KNEE, 3.2], flat(BREECHES, BREECHES_EDGE))
+    box(thigh, [x, (HIP + 14.6) / 2, 0], [3.35, HIP - 14.6, 3.35], flat(BREECHES, BREECHES_EDGE))
+    box(thigh, [x, (14.7 + KNEE) / 2, 0], [2.95, 14.7 - KNEE, 3.0], flat(BREECHES, BREECHES_EDGE))
     shin = bone(f"{side}_shin", thigh, [x, KNEE, 0])
-    box(shin, [x, (0.9 + KNEE) / 2, 0], [3.4, KNEE - 0.9, 3.4], flat(BOOT, BOOT))
-    box(shin, [x, KNEE + 0.1, 0], [3.8, 1.9, 3.8], flat(BOOT_LIGHT, BOOT, BOOT_LIGHT))            # the turned top
-    box(shin, [x, 0.8, -0.55], [3.5, 1.6, 4.5], faces(flat(BOOT, BOOT), up=flat(BOOT_LIGHT)))      # the foot
-    box(shin, [x, 0.25, 0.4], [3.28, 0.64, 2.6], flat(SOLE))                                         # the heel
+    box(shin, [x, (4.4 + KNEE) / 2, 0.1], [3.15, KNEE - 4.4, 3.2], flat(BOOT, BOOT))
+    box(shin, [x, 2.7, 0], [2.7, 3.6, 2.8], flat(BOOT, BOOT))
+    box(shin, [x, KNEE + 0.1, 0], [3.45, 1.45, 3.55], flat(BOOT_LIGHT, BOOT, BOOT_LIGHT))            # the turned top
+    box(shin, [x, 0.8, -0.55], [3.05, 1.6, 4.15], faces(flat(BOOT, BOOT), up=flat(BOOT_LIGHT)))      # the foot
+    box(shin, [x, 0.25, 0.4], [2.9, 0.64, 2.6], flat(SOLE))                                         # the heel
 
 # ---- the trunk
 
@@ -171,7 +173,10 @@ chest = bone("chest", body, [0, 20.2, 0])
 # the waistcoat where the coat opens, the coat over the ribs and shoulders, the bust
 box(chest, [0, 21.3, 0], [6.0, 2.2, 3.3], faces(flat(COAT, COAT_EDGE), north=flat(WAISTCOAT, WAISTCOAT_EDGE)))
 box(chest, [0, 25.0, 0], [6.8, 5.2, 3.6], flat(COAT, COAT_EDGE))
-box(chest, [0, 24.3, -2.05], [5.4, 2.8, 0.7], flat(COAT, COAT_EDGE))
+box(chest, [0, 23.65, -1.94], [2.65, 3.3, 0.46], flat(WAISTCOAT, WAISTCOAT_EDGE))
+for s in (-1, 1):
+    box(chest, [2.05 * s, 24.3, -1.98], [1.95, 3.65, 0.62], flat(COAT, COAT_EDGE),
+        rotation=[0, 0, -6 * s])
 box(chest, [0, 27.9, 0], [7.6, 1.4, 3.8], flat(COAT, COAT_EDGE))
 # the lapels turned back from the collar, silver at their edge
 for s in (-1, 1):
@@ -193,7 +198,7 @@ box(chest, [0, 27.2, -2.05], [2.0, 2.4, 0.6], flat(LINEN, LINEN_EDGE))
 box(chest, [0, 25.6, -2.55], [1.6, 1.6, 0.5], flat(LINEN, LINEN_EDGE))
 box(chest, [0, 24.6, -2.65], [1.1, 0.9, 0.4], flat(LINEN_EDGE))
 neck = bone("neck", chest, [0, 28.6, 0])
-box(neck, [0, 28.9, 0], [2.4, 1.2, 2.4], flat(SKIN, SKIN_EDGE))
+box(neck, [0, 29.45, 0], [2.35, 2.4, 2.35], flat(SKIN, SKIN_EDGE))
 # the high collar standing behind and beside the neck
 box(chest, [0, 29.6, 1.55], [4.8, 3.2, 0.6], faces(trimmed(COAT, TRIM, rows=(0,)), north=flat(FACING)), rotation=[-12, 0, 0],
     pivot=[0, 28.4, 1.55])
@@ -206,11 +211,13 @@ for s in (-1, 1):
 skirt = trimmed(COAT, TRIM, COAT_EDGE)
 for side, s in (("right", -1), ("left", 1)):
     back = bone(f"coat_back_{side}", body, [1.7 * s, 20.2, 1.9], [-5, 0, 0])
-    cube(back, [0.05 * s, 7.6, 1.75], [3.75 * s, 20.6, 2.3], skirt)
+    cube(back, [0.05 * s, 14.1, 1.75], [3.75 * s, 20.6, 2.3], flat(COAT))
+    hem = bone(f"coat_hem_{side}", back, [1.9 * s, 14.2, 2.0], [-4, 0, -2 * s])
+    cube(hem, [0.24 * s, 7.6, 1.78], [3.69 * s, 14.3, 2.28], skirt)
     flank = bone(f"coat_side_{side}", body, [3.55 * s, 20.2, 0], [0, 0, -4 * s])
-    cube(flank, [3.35 * s, 8.2, -1.6], [3.85 * s, 20.6, 1.8], skirt)
+    cube(flank, [3.35 * s, 10.7, -1.6], [3.85 * s, 20.6, 1.8], skirt)
     front = bone(f"coat_front_{side}", body, [2.6 * s, 20.2, -1.9], [4, 0, -6 * s])
-    cube(front, [1.75 * s, 9.0, -2.35], [3.6 * s, 20.6, -1.85], faces(skirt, south=flat(FACING)))
+    cube(front, [1.95 * s, 12.4, -2.35], [3.6 * s, 20.6, -1.85], faces(skirt, south=flat(FACING)))
 
 # ---- the scabbard at her left hip
 scabbard = bone("scabbard", body, [4.2, 18.6, -0.8], [-62, 0, 6])
@@ -225,7 +232,7 @@ for side, s in (("right", -1), ("left", 1)):
     x = 4.3 * s
     upper = bone(f"{side}_arm", chest, [x, SHOULDER, 0])
     box(upper, [x, (ELBOW + SHOULDER) / 2, 0], [2.6, SHOULDER - ELBOW + 0.2, 2.6], flat(COAT, COAT_EDGE))
-    box(upper, [x + 0.15 * s, SHOULDER - 0.3, 0], [3.2, 1.9, 3.4], flat(COAT, COAT_EDGE))                # shoulder
+    box(upper, [x + 0.1 * s, SHOULDER - 0.35, 0], [2.9, 1.55, 3.1], flat(COAT, COAT_EDGE), rotation=[0, 0, -9 * s])                # shoulder
     lower = bone(f"{side}_forearm", upper, [x, ELBOW, 0])
     box(lower, [x, (WRIST + ELBOW) / 2 + 0.6, 0], [2.4, ELBOW - WRIST - 1.0, 2.4], flat(COAT, COAT_EDGE))
     box(lower, [x, WRIST + 0.95, 0], [3.3, 1.5, 3.3], trimmed(FACING, TRIM, rows=(0,)))                    # cuff
@@ -265,7 +272,7 @@ box(tenente, [GX, GY, -19.7], [0.3, 0.9, 1.0], flat(STEEL_EDGE))                
 
 # ---- the head: the face, her eyes under a frown, red hair tied back in a long tail
 
-HEAD_Y, HEAD = 29.4, 6.65
+HEAD_Y, HEAD = 30.55, 6.65
 FRONT = -HEAD / 2
 head = bone("head", neck, [0, HEAD_Y, 0])
 TOP = HEAD_Y + HEAD
@@ -354,6 +361,25 @@ box(prev, [0, y0 - 0.5, z0], [1.0, 1.2, 1.0], hair_lock(HAIR_DEEP))
 # ------------------------------------------------------------------ atlas, write out
 
 FACE_DIMS = {"north": (0, 1), "south": (0, 1), "east": (2, 1), "west": (2, 1), "up": (0, 2), "down": (0, 2)}
+
+
+# Keep the eyes, lashes, locks and their hinges in the same frame as the face.
+def scale_head(point):
+    return [round(point[0] * 1.08, 4), round(HEAD_Y + (point[1] - HEAD_Y) * 1.08, 4),
+            round(point[2] * 1.08, 4)]
+
+
+head_bones = {head}
+for b in bones:
+    if b.get("parent") in head_bones:
+        head_bones.add(b["name"])
+    if b["name"] in head_bones:
+        b["pivot"] = scale_head(b["pivot"])
+        for c in cubes[b["name"]]:
+            c["origin"] = scale_head(c["origin"])
+            c["size"] = [round(v * 1.08, 4) for v in c["size"]]
+            if "pivot" in c:
+                c["pivot"] = scale_head(c["pivot"])
 
 
 def write(out):

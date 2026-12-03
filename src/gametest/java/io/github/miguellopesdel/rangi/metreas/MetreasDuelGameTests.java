@@ -11,6 +11,75 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("metreasduel")
 @PrefixGameTestTemplate(false)
 public final class MetreasDuelGameTests {
+    @GameTest(template = "arena", batch = "metreas_retreat")
+    public static void retreatsPastABlockedShoulder(GameTestHelper h) {
+        var floor = h.absolutePos(new net.minecraft.core.BlockPos(4, 10, 4));
+        var level = h.getLevel();
+        var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+        for (int x = -4; x <= 4; x++) for (int z = -5; z <= 4; z++)
+            level.setBlockAndUpdate(floor.offset(x, -1, z), stone);
+        var guardian = h.spawn(ModEntities.METREAS.get(), 4, 10, 4);
+        var foe = h.spawn(EntityType.IRON_GOLEM, 4, 10, 7);
+        foe.setNoAi(true);
+        double distance = guardian.distanceTo(foe);
+        int side = (guardian.tickCount / MetreasNumbers.ORBIT_PERIOD + guardian.getId()) % 2 == 0 ? -1 : 1;
+        level.setBlockAndUpdate(floor.offset(side, 0, -1), stone);
+        for (int tick = 1; tick < 10; tick++) h.runAfterDelay(tick, () -> guardian.orbit(foe, true));
+        h.runAfterDelay(11, () -> {
+            double gained = guardian.distanceTo(foe) - distance;
+            guardian.discard();
+            foe.discard();
+            LogUtils.getLogger().info("Retreat gained {} blocks", gained);
+            h.assertTrue(gained > .5, "Lost separation at a blocked shoulder");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "arena", batch = "metreas_crater", timeoutTicks = 160)
+    public static void pursuesUpASideRamp(GameTestHelper h) {
+        var level = h.getLevel();
+        var base = h.absolutePos(new net.minecraft.core.BlockPos(8, 12, 8));
+        var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+        for (int x = -5; x <= 5; x++) for (int z = -5; z <= 5; z++) {
+            int height = Math.abs(x) >= 4 || Math.abs(z) >= 4 ? 3 : z == 0 && x > 0 ? x : 0;
+            for (int y = -1; y < height; y++) level.setBlockAndUpdate(base.offset(x, y, z), stone);
+        }
+        var guardian = h.spawn(ModEntities.METREAS.get(), 8, 12, 8);
+        var target = h.spawn(EntityType.IRON_GOLEM, 4, 15, 8);
+        target.setNoAi(true);
+        for (int tick = 1; tick <= 150; tick++) {
+            int elapsed = tick;
+            h.runAfterDelay(tick, () -> {
+                guardian.pursue(target, level.getGameTime());
+                if (elapsed % 40 == 0) LogUtils.getLogger().info("Crater pursuit {} at {}, start {}, path {}",
+                        elapsed, guardian.position(), base, guardian.getNavigation().getPath());
+                if (guardian.onGround() && guardian.getY() >= base.getY() + 2.9) {
+                    LogUtils.getLogger().info("Crater rim reached in {} ticks", elapsed);
+                    guardian.discard();
+                    target.discard();
+                    h.succeed();
+                }
+            });
+        }
+    }
+
+    @GameTest(template = "arena", batch = "metreas_crossing_lanes")
+    public static void readsBothShotsDuringTheStep(GameTestHelper h) {
+        var center = net.minecraft.world.phys.Vec3.ZERO;
+        var east = new net.minecraft.world.phys.Vec3(1, 0, 0);
+        var first = new Metreas.Trajectory(new net.minecraft.world.phys.Vec3(0, 0, -4), new net.minecraft.world.phys.Vec3(0, 0, 1));
+        var second = new Metreas.Trajectory(new net.minecraft.world.phys.Vec3(1, 0, -3), new net.minecraft.world.phys.Vec3(0, 0, 3));
+        h.assertTrue(first.clearance(center, center) == 0 && first.clearance(center, east) > 0, "First shot missed the stationary target");
+        h.assertTrue(second.clearance(center, east) == 0 && second.clearance(center, east.reverse()) > 0,
+                "Failed to detect the second shot crossing the dash");
+        var guardian = h.spawn(ModEntities.METREAS.get(), 2, 2, 2);
+        var npc = net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(h.getLevel());
+        var read = guardian.read(npc, 2, h.getLevel().getGameTime());
+        guardian.discard();
+        h.assertTrue(read.pack() && !read.duel(), "NPC entered both tactical modes");
+        h.succeed();
+    }
+
     @GameTest(template = "arena", batch = "metreas_crossfire", timeoutTicks = 2450)
     public static void defeatsThreeWithersInCrossfire(GameTestHelper h) {
         var guardian = h.spawn(ModEntities.METREAS.get(), 12, 2, 12);
@@ -144,6 +213,8 @@ public final class MetreasDuelGameTests {
             var mob = h.spawn(EntityType.ZOMBIE, 8 + (int) Math.round(4 * Math.cos(angle)), 2,
                     8 + (int) Math.round(4 * Math.sin(angle)));
             mob.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_HELMET));
+            h.assertTrue(h.getLevel().getEntity(mob.getUUID()) == mob,
+                    "Horde setup failed: the world rejected a zombie before combat");
             mob.setTarget(guardian);
             pack.add(mob);
         }

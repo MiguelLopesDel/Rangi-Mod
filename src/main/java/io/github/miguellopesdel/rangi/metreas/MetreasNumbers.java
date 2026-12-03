@@ -27,6 +27,7 @@ public final class MetreasNumbers {
     public static final int HORDE_SIZE = 3, REPEAT_LIMIT = 2, ECHO_DELAY = 12, MEASURE_ECHO_PERIOD = 3;
     public static final int RETREAT_WINDOW = 45, MOB_PERILOUS_COOLDOWN = 38;
     public static final double ORBIT_SPEED = .72, MOB_WINDUP = .65, HOSTILE_RANGE = 12;
+    public static final float MOB_BLADE_POWER = 3;
     public static final float PRESSURE_DAMAGE = 6;
     public static final int DETOUR_RADIUS = 7, DETOUR_HEIGHT = 3;
     public static final int FLANK_ACTIVE = 5, FLANK_RECOVER = 12, VAULT_ACTIVE = 9, VAULT_RECOVER = 20;

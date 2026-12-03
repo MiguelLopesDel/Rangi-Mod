@@ -15,7 +15,7 @@ import java.util.Map;
  */
 public final class MetreasFigure {
     /** Her height in the model's pixels, and so the scale that makes her a player's height. */
-    static final float SCALE = 1.95F / 36.6F;
+    static final float SCALE = 1.95F / 38.4F;
 
     /** What the pose depends on. Progress is 0 to 1 through the part; walk from the game's walk animation. */
     public record State(Move move, Part part, float progress, int cut, float walkPosition, float walkSpeed, float age,
@@ -63,7 +63,8 @@ public final class MetreasFigure {
                 p = ease(p);
             }
             default -> {
-                Pose rest = engaged ? guard : new Pose().arm("right", 4, -8, 5).forearm("right", -6)
+                Pose rest = engaged ? guard : new Pose().chest(-1, -5, 1).head(1, 4, -1).leg("left", -4).shin("left", 6)
+                        .leg("right", 2).arm("right", 4, -8, 5).forearm("right", -6)
                         .hand("right", 39).arm("left", 2, 0, -4).forearm("left", -5);
                 from = rest;
                 to = rest;
@@ -72,7 +73,9 @@ public final class MetreasFigure {
         Pose pose = Pose.lerp(from, to, p);
         pose.into(a);
         // walking: the legs swing, the left arm with them, the coat's skirts flare
-        float swing = (float) Math.cos(s.walkPosition() * 0.6662F) * 40 * Math.min(1, s.walkSpeed());
+        float stride = s.walkPosition() * .6662F;
+        float pace = Math.min(1, s.walkSpeed());
+        float swing = (float) Math.cos(stride) * 40 * pace;
         if (s.part() != Part.STAGGER) {
             add(a, "right_leg", swing, 0, 0);
             add(a, "left_leg", -swing, 0, 0);
@@ -81,12 +84,24 @@ public final class MetreasFigure {
             add(a, "left_arm", -swing * .5F, 0, 0);
         }
         if (s.part() == Part.NONE) {
-            float pace = Math.min(1, s.walkSpeed());
-            float settle = (float) Math.sin(s.age() * .043F) * (1 - pace);
-            add(a, "chest", 0, 2.8F * settle, swing * .055F + settle);
-            add(a, "head", -settle, -1.6F * settle, -swing * .035F);
-            add(a, "left_forearm", -2 * settle, 0, 0);
-            add(a, "right_arm", swing * .15F, 0, 0);
+            // Hips lead the step; shoulders and gaze counterturn to keep her balanced.
+            float step = (float) Math.cos(stride) * pace;
+            float passing = (float) Math.sin(stride) * pace;
+            float weight = (float) Math.sin(s.age() * .041F) * (1 - pace);
+            float lift = (float) Math.sin(s.age() * .081F - .6F) * (1 - pace);
+            add(a, "body", 1.6F * pace, 4 * step + 1.8F * weight, 2 * passing + 1.5F * weight);
+            add(a, "chest", -lift, -8 * step - 3 * weight, -3 * passing - 2 * weight);
+            add(a, "neck", -.8F * lift, 2 * step, passing + weight);
+            add(a, "left_leg", 0, 0, -1.5F * weight);
+            add(a, "right_leg", 0, 0, -1.5F * weight);
+            add(a, "left_forearm", -3 * lift - 5 * passing, 0, 0);
+            add(a, "right_arm", swing * (engaged ? .1F : .32F), 0, -weight);
+            add(a, "right_forearm", 2 * lift + 3 * passing, 0, 0);
+            add(a, "left_hand", 2 * lift - 3 * passing, 0, weight);
+            for (int link = 0; link < 3; link++) {
+                float follow = (float) Math.sin(stride - .45F * (link + 1)) * pace;
+                add(a, "hair_tail_" + link, 0, 2 * follow, follow);
+            }
         }
         float flare = Math.min(1, s.walkSpeed()) * 14 + (s.part() == Part.ACTIVE ? 10 : 0);
         add(a, "coat_back_right", -flare + swing * .2F, 0, 0);
@@ -97,6 +112,9 @@ public final class MetreasFigure {
         add(a, "coat_front_left", -swing * .3F, 0, 0);
         // A steady crosswind catches the loose hem and travels down the ponytail.
         float wind = (float) Math.sin(s.age() * .075F);
+        float trailing = (float) Math.cos(stride - .6F) * pace;
+        add(a, "coat_hem_left", -3 - 6 * trailing - 2 * wind, 0, -wind);
+        add(a, "coat_hem_right", -3 + 6 * trailing - 2 * wind, 0, wind);
         add(a, "coat_back_left", -3 - 2 * wind, 0, -2);
         add(a, "coat_back_right", -2 - wind, 0, 1);
         add(a, "forelock", -1.5F + wind, 0, 2 * wind);
@@ -155,7 +173,9 @@ public final class MetreasFigure {
 
     /** The blade gathers, then goes through all at once. */
     private static float snap(float p) {
-        return p < .15F ? p * 2 : Math.min(1, .3F + (p - .15F) * 2.5F);
+        // Most of the arc passes early, then the blade settles through the rest of the hit window.
+        float remaining = 1 - p;
+        return 1 - remaining * remaining * remaining;
     }
 
     private static float ease(float p) {
@@ -183,6 +203,14 @@ public final class MetreasFigure {
 
     static void apply(GeoModel model, State state, boolean engaged) {
         apply(model, angles(state, engaged));
+        if (state.part() == Part.NONE) {
+            float pace = Math.min(1, state.walkSpeed());
+            float stride = state.walkPosition() * .6662F;
+            float shift = (float) Math.sin(state.age() * .041F) * (1 - pace);
+            float passing = (float) Math.sin(stride);
+            model.offset(model.bone("body"), .28F * shift + .32F * passing * pace,
+                    -.35F * passing * passing * pace, 0);
+        }
         float time = state.age();
         float blink = MistressFigure.closing((time + 37) % 107);
         float gaze = .16F * (float) Math.tanh(4 * Math.sin(time * .054F));

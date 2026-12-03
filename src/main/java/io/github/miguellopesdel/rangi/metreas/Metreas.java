@@ -99,9 +99,11 @@ public final class Metreas extends PathfinderMob {
     private boolean secondPhase;
     /** The way she faced when the blade began to move (degrees), and what it has already struck this swing. */
     private float swingYaw, swingPitch;
+    private Vec3 thrustEnd = Vec3.ZERO;
     private Mob focus;
     private int assailants;
     private long counterstepAt, holdFootworkUntil;
+    private Vec3 volleyStep;
     private long evadeAt, waveAt, nextPathAt;
     private boolean wave, risingThrust;
     private Vec3 waveFront, waveAim;
@@ -111,7 +113,9 @@ public final class Metreas extends PathfinderMob {
     private int swingCount;
     private boolean echoFirst;
     private Move lastOpening;
-    private Vec3 pathSample;
+    private Vec3 pathSample, previousSample, sampledNode;
+    private int sampledFoe;
+    private long climbUntil, nextClimbSearch;
     /** Her way out of a ring of foes: the step pushed each tick, until when, and when she may look for one again. */
     private Vec3 escapeStep;
     private long escapeUntil, escapeAt, escapeFrom;
@@ -271,6 +275,9 @@ public final class Metreas extends PathfinderMob {
         }
         if (packCombat && now >= escapeAt && now % FORMATION_SCAN == 0 && (move == Move.NONE || part == Part.RECOVER)
                 && onGround() && escape(foe, now)) return;
+        if (packCombat && volleyStep != null && now < holdFootworkUntil && safeStep(volleyStep)) {
+            setDeltaMovement(volleyStep.x, getDeltaMovement().y, volleyStep.z);
+        } else volleyStep = null;
         if (packCombat && now >= counterstepAt && now % FORMATION_SCAN == 0 && formationStep(foe, now)) {
             counterstepAt = now + COUNTERSTEP_COOLDOWN;
             holdFootworkUntil = now + COUNTERSTEP_COMMIT;
@@ -299,8 +306,14 @@ public final class Metreas extends PathfinderMob {
             if (now >= partEnds) strike(move, foe);
         } else if (part == Part.ACTIVE) {
             if (move == Move.THRUST && !wave) {
-                Vec3 ahead = Vec3.directionFromRotation(risingThrust ? swingPitch : 0, swingYaw).scale(THRUST_RUSH);
-                if (now >= holdFootworkUntil && struck.isEmpty() && !horizontalCollision && safeStep(ahead.scale(DASH_LOOKAHEAD))) {
+                Vec3 direction = Vec3.directionFromRotation(risingThrust ? swingPitch : 0, swingYaw);
+                double remaining = Math.max(0, thrustEnd.subtract(position()).dot(direction));
+                Vec3 ahead = direction.scale(Math.min(remaining, THRUST_RUSH));
+                if (now >= holdFootworkUntil && !struck.isEmpty()) {
+                    Vec3 motion = getDeltaMovement();
+                    double excess = motion.dot(direction) - remaining;
+                    if (excess > 0) setDeltaMovement(motion.subtract(direction.scale(excess)));
+                } else if (now >= holdFootworkUntil && !horizontalCollision && safeStep(ahead.scale(DASH_LOOKAHEAD))) {
                     setDeltaMovement(ahead.x, risingThrust ? ahead.y : getDeltaMovement().y, ahead.z);
                 }
             }
@@ -326,7 +339,13 @@ public final class Metreas extends PathfinderMob {
         double gap = Ranges.gap(foe, position());
         face(foe);
         MetreasTactics.Read read = read(foe, gap, now);
-        MetreasTactics.Choice choice = MetreasTactics.choose(read, random::nextDouble);
+        MetreasTactics.Choice choice = read.pack() && assailants > 1 && now >= restUntil
+                && available(Move.COMBO) && canFinishWithCut(foe) && read.sees()
+                ? MetreasTactics.Choice.COMBO : MetreasTactics.choose(read, random::nextDouble);
+        if (choice == MetreasTactics.Choice.RISING_THRUST && read.pack()
+                && foe.getBoundingBox().minY - getEyeY() > SAFE_DROP) {
+            choice = read.waveReady() && read.sees() ? MetreasTactics.Choice.WAVE : MetreasTactics.Choice.ORBIT;
+        }
         risingThrust = false;
         wave = false;
         waveAim = null;
@@ -370,7 +389,7 @@ public final class Metreas extends PathfinderMob {
     }
 
     /** What she reads of the fight with this foe, for her choice. */
-    private MetreasTactics.Read read(LivingEntity foe, double gap, long now) {
+    MetreasTactics.Read read(LivingEntity foe, double gap, long now) {
         boolean marked = foe instanceof Player player && oath(player) >= OATH_MARKS;
         ItemStack held = foe.getUseItem().isEmpty() ? foe.getMainHandItem() : foe.getUseItem();
         // (one eating or drinking within her reach is punished at once)
@@ -381,7 +400,7 @@ public final class Metreas extends PathfinderMob {
         boolean perilousCall = crowd >= HORDE_SIZE || pack && foe.isBlocking()
                 || foe instanceof Player p && (p.isBlocking() || marked || honors != 0) && lastOpening == Move.COMBO;
         return new MetreasTactics.Read(gap, hasLineOfSight(foe), foe.getY() > getEyeY() + AIR_TARGET_HEIGHT, unreachable,
-                onGround(), horizontalCollision, foe instanceof Player, pack, honor, crowd, secondPhase, posture / POSTURE_MAX,
+                onGround(), horizontalCollision, challenger(foe), pack, honor, crowd, secondPhase, posture / POSTURE_MAX,
                 blessedAgainst(foe, now), now - lastBlows.getOrDefault(foe.getUUID(), Long.MIN_VALUE / 2), now < restUntil,
                 healing, marked, foe.getDeltaMovement().dot(foe.position().subtract(position())) > 0, foe.isBlocking(), ranged,
                 now >= perilousAt && perilousCall, now >= waveAt, now >= evadeAt, lastOpening, repeats,
@@ -395,16 +414,19 @@ public final class Metreas extends PathfinderMob {
         return move != lastOpening || repeats < REPEAT_LIMIT;
     }
 
-    private void orbit(LivingEntity foe, boolean retreat) {
+    void orbit(LivingEntity foe, boolean retreat) {
         Vec3 line = foe.position().subtract(position()).multiply(1, 0, 1).normalize();
         int side = (tickCount / ORBIT_PERIOD + getId()) % 2 == 0 ? 1 : -1;
-        Vec3 step = new Vec3(-line.z * side, 0, line.x * side);
-        if (retreat) step = step.subtract(line);
-        if (!safeStep(step)) {
-            step = step.scale(-1);
-            if (!safeStep(step)) return;
+        Vec3 lateral = new Vec3(-line.z * side, 0, line.x * side);
+        Vec3[] candidates = retreat
+                ? new Vec3[]{lateral.subtract(line), lateral.reverse().subtract(line), line.reverse(), lateral, lateral.reverse()}
+                : new Vec3[]{lateral, lateral.reverse()};
+        for (Vec3 step : candidates) {
+            if (safeStep(step)) {
+                getMoveControl().setWantedPosition(getX() + step.x, getY(), getZ() + step.z, ORBIT_SPEED);
+                return;
+            }
         }
-        getMoveControl().setWantedPosition(getX() + step.x, getY(), getZ() + step.z, ORBIT_SPEED);
     }
 
     private boolean challenger(LivingEntity entity) {
@@ -427,18 +449,36 @@ public final class Metreas extends PathfinderMob {
                 || entity instanceof NeutralMob neutral && neutral.isAngryAt(this);
     }
 
+    record Trajectory(Vec3 origin, Vec3 velocity) {
+        private double nearest(Vec3 offset, Vec3 relativeSpeed, double duration) {
+            double speed = relativeSpeed.lengthSqr();
+            double t = speed == 0 ? 0 : Mth.clamp(-offset.dot(relativeSpeed) / speed, 0, duration);
+            return offset.add(relativeSpeed.scale(t)).lengthSqr();
+        }
+
+        double clearance(Vec3 center, Vec3 step) {
+            Vec3 offset = origin.subtract(center);
+            Vec3 relative = velocity.subtract(step);
+            double moving = nearest(offset, relative, DASH_LOOKAHEAD);
+            double stopped = nearest(offset.add(relative.scale(DASH_LOOKAHEAD)), velocity, EVADE_LOOKAHEAD - DASH_LOOKAHEAD);
+            return Math.min(moving, stopped);
+        }
+    }
+
     /** Compare escape lanes against the whole incoming volley while the blade finishes its own motion. */
     private boolean formationStep(LivingEntity foe, long now) {
         Vec3 center = getBoundingBox().getCenter();
         var hazards = new java.util.ArrayList<Vec3>();
+        var volley = new java.util.ArrayList<Trajectory>();
         for (Projectile shot : level().getEntitiesOfClass(Projectile.class, getBoundingBox().inflate(FORMATION_RADIUS),
                 shot -> shot.getOwner() instanceof LivingEntity owner && hostile(owner) && !blessedAgainst(owner, now))) {
             Vec3 velocity = shot.getDeltaMovement();
-            if (velocity.lengthSqr() < .01) continue;
-            double time = center.subtract(shot.position()).dot(velocity) / velocity.lengthSqr();
-            if (time < 0 || time > EVADE_LOOKAHEAD) continue;
-            Vec3 impact = shot.position().add(velocity.scale(time));
-            if (impact.distanceToSqr(center) < BLAST_CLEARANCE * BLAST_CLEARANCE) hazards.add(impact);
+            if (shot instanceof net.minecraft.world.entity.projectile.AbstractHurtingProjectile propelled) {
+                // A newly launched shot may still have zero velocity at the first observation.
+                velocity = velocity.add(propelled.xPower, propelled.yPower, propelled.zPower);
+            }
+            if (velocity.lengthSqr() < 1e-6) continue;
+            volley.add(new Trajectory(shot.position(), velocity));
         }
         for (Mob mob : level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(CLOSE),
                 mob -> mob.getTarget() == this && hostile(mob) && (!blessedAgainst(mob, now) || crowd >= HORDE_SIZE))) {
@@ -452,9 +492,14 @@ public final class Metreas extends PathfinderMob {
                     hazards.add(future.add(0, getBbHeight() / 2, 0));
             }
         }
-        if (hazards.isEmpty()) return false;
+        double stationary = volley.stream().mapToDouble(shot -> shot.clearance(center, Vec3.ZERO)).min().orElse(Double.POSITIVE_INFINITY);
+        double continuing = volley.stream().mapToDouble(shot -> shot.clearance(center,
+                getDeltaMovement().multiply(1, 0, 1))).min().orElse(Double.POSITIVE_INFINITY);
+        if (hazards.isEmpty() && continuing >= BLAST_CLEARANCE * BLAST_CLEARANCE) return false;
         Vec3 best = null;
-        double score = Double.NEGATIVE_INFINITY;
+        double score = Math.min(stationary, continuing);
+        for (Vec3 danger : hazards) score = Math.min(score, danger.distanceToSqr(center));
+        score -= Math.abs(center.distanceTo(foe.position()) - CLOSE) * .25;
         for (int i = 0; i < 8; i++) {
             Vec3 step = Vec3.directionFromRotation(0, yBodyRot + i * 45).scale(COUNTERSTEP_SPEED);
             Vec3 travel = step.scale(DASH_LOOKAHEAD);
@@ -462,6 +507,7 @@ public final class Metreas extends PathfinderMob {
             Vec3 end = center.add(travel);
             double clearance = Double.POSITIVE_INFINITY;
             for (Vec3 danger : hazards) clearance = Math.min(clearance, danger.distanceToSqr(end));
+            for (Trajectory shot : volley) clearance = Math.min(clearance, shot.clearance(center, step));
             double value = clearance - Math.abs(end.distanceTo(foe.position()) - CLOSE) * .25;
             if (value > score) {
                 score = value;
@@ -470,6 +516,7 @@ public final class Metreas extends PathfinderMob {
         }
         if (best == null) return false;
         getNavigation().stop();
+        volleyStep = !volley.isEmpty() ? best : null;
         setDeltaMovement(best.x, getDeltaMovement().y, best.z);
         return true;
     }
@@ -524,16 +571,30 @@ public final class Metreas extends PathfinderMob {
                 net.minecraft.core.BlockPos.containing(floor.getLocation().subtract(0, .05, 0))).is(net.minecraft.tags.FluidTags.LAVA);
     }
 
-    private void pursue(LivingEntity foe, long now) {
+    void pursue(LivingEntity foe, long now) {
         if (now < nextPathAt) return;
         nextPathAt = now + PATH_INTERVAL;
-        boolean stalled = pathSample != null && now - sampledAt >= STUCK_WINDOW && now - sampledAt <= STUCK_WINDOW + PATH_INTERVAL
-                && pathSample.distanceToSqr(position()) < STUCK_PROGRESS * STUCK_PROGRESS;
-        if (pathSample == null || now - sampledAt >= STUCK_WINDOW || now < sampledAt) {
+        if (sampledFoe != foe.getId() || now - sampledAt > STUCK_WINDOW + PATH_INTERVAL) {
+            pathSample = previousSample = null;
+            climbUntil = nextClimbSearch = 0;
+            sampledFoe = foe.getId();
+        }
+        if (now < climbUntil && !getNavigation().isDone()) return;
+        boolean stalled = false;
+        if (pathSample == null || now - sampledAt >= STUCK_WINDOW) {
+            var route = getNavigation().getPath();
+            Vec3 node = route != null && !route.isDone() ? Vec3.atBottomCenterOf(route.getNextNodePos()) : foe.position();
+            boolean sameNode = sampledNode != null && sampledNode.distanceToSqr(node) < 1;
+            boolean revisiting = previousSample != null && previousSample.distanceToSqr(position()) < 1;
+            stalled = pathSample != null && (revisiting || position().distanceTo(pathSample) < STUCK_PROGRESS
+                    || sameNode && pathSample.distanceTo(node) - position().distanceTo(node) < STUCK_PROGRESS);
+            previousSample = pathSample;
             pathSample = position();
+            sampledNode = node;
             sampledAt = now;
         }
-        if (!stalled && hasLineOfSight(foe) && distanceTo(foe) < VAULT_DISTANCE) {
+
+        if (!stalled && Math.abs(foe.getY() - getY()) <= STEP_HEIGHT && hasLineOfSight(foe) && distanceTo(foe) < VAULT_DISTANCE) {
             Vec3 step = foe.position().subtract(position()).multiply(1, 0, 1).normalize();
             if (safeStep(step)) {
                 getNavigation().stop();
@@ -553,6 +614,10 @@ public final class Metreas extends PathfinderMob {
             partial = true;
         }
         unreachable = true;
+        if (foe.getY() > getY() + STEP_HEIGHT && now >= nextClimbSearch) {
+            nextClimbSearch = now + STUCK_WINDOW;
+            if (climbOut(now)) return;
+        }
         // (no way reaches the foe behind something: go where it can be seen, round the end of the wall, and fight
         // from there; a partial path would only lead into the wall)
         if (!hasLineOfSight(foe)) {
@@ -572,6 +637,38 @@ public final class Metreas extends PathfinderMob {
         }
         Vec3 detour = DefaultRandomPos.getPosTowards(this, DETOUR_RADIUS, DETOUR_HEIGHT, foe.position(), Math.PI / 2);
         if (detour != null) getNavigation().moveTo(detour.x, detour.y, detour.z, PURSUIT_SPEED);
+    }
+
+    /** Pick a reachable higher landing, including exits on the far side from the target. */
+    private boolean climbOut(long now) {
+        var landings = new java.util.HashSet<net.minecraft.core.BlockPos>();
+        var origin = blockPosition();
+        for (int r = 1; r <= DETOUR_RADIUS; r++) {
+            for (int i = 0; i < WINDOW_DIRECTIONS; i++) {
+                double angle = 2 * Math.PI * i / WINDOW_DIRECTIONS;
+                for (int y = DETOUR_HEIGHT; y > 0; y--) {
+                    var pos = origin.offset((int) Math.round(r * Math.cos(angle)), y, (int) Math.round(r * Math.sin(angle)));
+                    if (getNavigation().isStableDestination(pos) && level().getFluidState(pos).isEmpty()
+                            && level().noCollision(this, getBoundingBox().move(Vec3.atBottomCenterOf(pos).subtract(position())))) {
+                        landings.add(pos);
+                        break;
+                    }
+                }
+            }
+        }
+        if (landings.isEmpty()) return false;
+        for (int y = DETOUR_HEIGHT; y > 0; y--) {
+            int height = origin.getY() + y;
+            var tier = new java.util.HashSet<>(landings);
+            tier.removeIf(pos -> pos.getY() != height);
+            if (tier.isEmpty()) continue;
+            var route = getNavigation().createPath(tier, 0);
+            if (route != null && route.canReach() && getNavigation().moveTo(route, PURSUIT_SPEED)) {
+                climbUntil = now + WINDOW_HOLD;
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -645,7 +742,17 @@ public final class Metreas extends PathfinderMob {
 
     /** What one of her moves of this damage takes off this foe, echo included (creatures meet the echo too). */
     private float dealtBy(float damage, int cuts, LivingEntity e) {
-        return effective(damage, e) * cuts * (challenger(e) ? 1 : ECHO_FACTOR);
+        return effective(bladePower(damage, e), e) * cuts * (challenger(e) ? 1 : ECHO_FACTOR);
+    }
+
+    private float bladePower(float damage, LivingEntity victim) {
+        return duelist == null && victim instanceof Mob && hostile(victim) ? damage * MOB_BLADE_POWER : damage;
+    }
+
+    private boolean canFinishWithCut(LivingEntity foe) {
+        Vec3 origin = position().add(0, getBbHeight() * .6, 0);
+        return foe.getBoundingBox().distanceToSqr(origin) <= COMBO_REACH * COMBO_REACH
+                && foe.getHealth() + foe.getAbsorptionAmount() <= effective(bladePower(COMBO_DAMAGE, foe), foe);
     }
 
     /** How many of her cuts this foe needs before it falls. */
@@ -791,6 +898,11 @@ public final class Metreas extends PathfinderMob {
         // aside as she committed is missed)
         if (challenger(foe) && !wave && !risingThrust && (move == Move.THRUST || move == Move.VAULT)) swingYaw = getYRot();
         swingPitch = (float) -Math.toDegrees(Math.atan2(aim.y, aim.horizontalDistance()));
+        if (move == Move.THRUST && !wave) {
+            // Commit to the opening she saw, leaving the point of the blade ahead of her.
+            Vec3 direction = Vec3.directionFromRotation(risingThrust ? swingPitch : 0, swingYaw);
+            thrustEnd = position().add(direction.scale(Math.max(0, aim.dot(direction) - THRUST_REACH / 2)));
+        }
         if (wave) waveFront = origin;
         if (!wave && (move == Move.VAULT || move == Move.FLANK)) {
             double speed = Math.min(aim.horizontalDistance() * .32, VAULT_SPEED);
@@ -945,6 +1057,7 @@ public final class Metreas extends PathfinderMob {
         }
         // (the Oath, broken three times, is paid with this blow)
         boolean paid = e instanceof Player p && oath(p) >= OATH_MARKS;
+        damage = bladePower(damage, e);
         if (paid) damage *= OATH_MULTIPLIER;
         DamageSource source = move == Move.PERILOUS
                 ? new DamageSource(level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(ModDamageTypes.METREAS_PERILOUS), this)
@@ -1117,28 +1230,34 @@ public final class Metreas extends PathfinderMob {
             if (obstruction.getType() == HitResult.Type.MISS)
                 land(Move.FLANK, striker, from, Math.max(COMBO_DAMAGE, amount));
         }
-        // (any blow fills her posture, even one her armour turns aside; the one that finds her open strikes harder)
-        if (!wasOpen && amount >= HEAVY_IMPACT && by != null && by != this && hasLineOfSight(by)
-                && (by instanceof LivingEntity attacker ? npcOpponent(attacker) : !(by instanceof TraceableEntity thing && thing.getOwner() instanceof Player owner && challenger(owner)))) {
+        boolean guarded = !wasOpen && amount >= HEAVY_IMPACT && by != null && by != this && hasLineOfSight(by)
+                && (by instanceof LivingEntity attacker ? npcOpponent(attacker) : !(by instanceof TraceableEntity thing && thing.getOwner() instanceof Player owner && challenger(owner)));
+        if (guarded) {
             // Catch heavy blows on the blade. A broken guard takes the full follow-up.
             float absorbed = amount * HEAVY_GUARD;
             amount -= absorbed;
-            gainPosture(Math.min(amount * HIT_POSTURE, DEFLECT_POSTURE), by);
             braceUntil = level().getGameTime() + DEFLECT_WINDOW;
             playSound(SoundEvents.SHIELD_BLOCK, .8F, 1.25F);
-        } else if (!wasOpen && by != null) gainPosture(amount * HIT_POSTURE, by);
+        }
         // A blow another handler cancels and sends again from inside this one is the same blow: it already carries the
         // critical if one was due, and the break that blow itself just caused gives it none.
         boolean critical = wasOpen && !insideHurt;
         boolean outerInside = insideHurt;
         insideHurt = true;
+        float healthBefore = getHealth();
         boolean landed;
         try {
             landed = super.hurt(source, critical ? amount * CRITICAL : amount);
         } finally {
             insideHurt = outerInside;
         }
-        if (critical && landed) {
+        // Nested damage handlers can replace a cancelled hit. Charge its actual health loss once.
+        float lost = healthBefore - getHealth();
+        if (!outerInside && !wasOpen && by != null && by != this && lost > 0 && isAlive()) {
+            float pressure = lost * HIT_POSTURE;
+            gainPosture(guarded ? Math.min(pressure, DEFLECT_POSTURE) : pressure, by);
+        }
+        if (critical && (landed || lost > 0)) {
             playSound(SoundEvents.PLAYER_ATTACK_CRIT, 1.4F, .6F);
             recover();
         }
@@ -1239,6 +1358,9 @@ public final class Metreas extends PathfinderMob {
             crowd = 0;
             assailants = 0;
             Mob best = null;
+            Mob finisher = null;
+            boolean canRedirect = duelist == null && npcRival == null && available(Move.COMBO)
+                    && (move() == Move.NONE || part() == Part.RECOVER);
             java.util.List<Mob> foes = new java.util.ArrayList<>();
             for (Mob mob : level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(FOLLOW),
                     mob -> mob != this && mob.isAlive() && mob.canAttack(this) && (mob.getTarget() == this
@@ -1249,11 +1371,15 @@ public final class Metreas extends PathfinderMob {
                 assailants++;
                 if (Ranges.gap(mob, position()) <= PERILOUS_REACH) crowd++;
                 foes.add(mob);
+                if (canRedirect && canFinishWithCut(mob) && (finisher == null || mob == focus
+                        || finisher != focus && distanceToSqr(mob) < distanceToSqr(finisher))
+                        && getSensing().hasLineOfSight(mob)) finisher = mob;
                 if (best == null || priority(mob) > priority(best)) best = mob;
             }
             if (duelist == null && npcRival == null && assailants >= HORDE_SIZE - 1 && best != null) {
                 // (she keeps to the one she fights unless another is clearly worse: no turning at every blow taken)
-                if (focus == null || !focus.isAlive() || !canAttack(focus) || distanceTo(focus) > FOLLOW
+                if (finisher != null) focus = finisher;
+                else if (focus == null || !focus.isAlive() || !canAttack(focus) || distanceTo(focus) > FOLLOW
                         || priority(best) > priority(focus) * TARGET_STICKINESS) focus = best;
                 if (getTarget() != focus) setTarget(focus);
             } else {

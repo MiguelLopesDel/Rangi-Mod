@@ -22,6 +22,29 @@ public final class MetreasFigure {
                         float headYaw, float headPitch) {
     }
 
+    // Normalized fixation points. Returning to centre between glances gives the eyes time to rest.
+    private static final float[] LOOK_X = {0, .82F, .22F, -.68F, 0, -.34F, .56F};
+    private static final float[] LOOK_Y = {0, .15F, -.42F, .24F, 0, -.18F, .36F};
+    private static final int LOOK_INTERVAL = 43;
+
+    private static float fixation(float time, float[] points, float delay, float duration) {
+        int beat = (int) Math.floor(time / LOOK_INTERVAL);
+        float t = Math.max(0, Math.min(1, (time - beat * LOOK_INTERVAL - delay) / duration));
+        float from = points[Math.floorMod(beat - 1, points.length)];
+        float to = points[Math.floorMod(beat, points.length)];
+        return from + (to - from) * t * t * (3 - 2 * t);
+    }
+
+    private static float eyeClosure(float age) {
+        int beat = (int) Math.floor(age / LOOK_INTERVAL);
+        float phase = age - beat * LOOK_INTERVAL;
+        return switch (Math.floorMod(beat, 8)) {
+            case 1, 6 -> MistressFigure.closing(phase - 32);
+            case 3 -> Math.max(MistressFigure.closing(phase - 24), MistressFigure.closing(phase - 33));
+            default -> 0;
+        };
+    }
+
     private MetreasFigure() {
     }
 
@@ -75,13 +98,13 @@ public final class MetreasFigure {
         // walking: the legs swing, the left arm with them, the coat's skirts flare
         float stride = s.walkPosition() * .6662F;
         float pace = Math.min(1, s.walkSpeed());
-        float swing = (float) Math.cos(stride) * 40 * pace;
+        float swing = (float) Math.cos(stride) * (s.part() == Part.NONE ? 32 : 40) * pace;
         if (s.part() != Part.STAGGER) {
             add(a, "right_leg", swing, 0, 0);
             add(a, "left_leg", -swing, 0, 0);
             add(a, "right_shin", Math.max(0, -swing) * .6F, 0, 0);
             add(a, "left_shin", Math.max(0, swing) * .6F, 0, 0);
-            add(a, "left_arm", -swing * .5F, 0, 0);
+            add(a, "left_arm", (s.part() == Part.NONE ? .5F : -.5F) * swing, 0, 0);
         }
         if (s.part() == Part.NONE) {
             // Hips lead the step; shoulders and gaze counterturn to keep her balanced.
@@ -95,7 +118,7 @@ public final class MetreasFigure {
             add(a, "left_leg", 0, 0, -1.5F * weight);
             add(a, "right_leg", 0, 0, -1.5F * weight);
             add(a, "left_forearm", -3 * lift - 5 * passing, 0, 0);
-            add(a, "right_arm", swing * (engaged ? .1F : .32F), 0, -weight);
+            add(a, "right_arm", -swing * (engaged ? .1F : .32F), 0, -weight);
             add(a, "right_forearm", 2 * lift + 3 * passing, 0, 0);
             add(a, "left_hand", 2 * lift - 3 * passing, 0, weight);
             for (int link = 0; link < 3; link++) {
@@ -117,6 +140,18 @@ public final class MetreasFigure {
         add(a, "coat_hem_right", -3 + 6 * trailing - 2 * wind, 0, wind);
         add(a, "coat_back_left", -3 - 2 * wind, 0, -2);
         add(a, "coat_back_right", -2 - wind, 0, 1);
+        if (s.part() == Part.NONE) {
+            // Each half opens ahead of its thigh; the other half hangs under its own weight.
+            for (int sign : new int[]{-1, 1}) {
+                String half = sign < 0 ? "right" : "left";
+                float thigh = -sign * swing;
+                float back = Math.max(0, thigh);
+                float front = Math.max(0, -thigh);
+                a.put("coat_back_" + half, new float[]{12 + back + pace * 3 + wind, 0, -sign * 2});
+                a.put("coat_front_" + half, new float[]{-9 - front - pace * 2, 0, -sign * 2});
+                a.put("coat_side_" + half, new float[]{thigh * .34F, 0, -sign * (5 + pace * 4)});
+            }
+        }
         add(a, "forelock", -1.5F + wind, 0, 2 * wind);
         for (int link = 0; link < 3; link++) {
             float ripple = (float) Math.sin(s.age() * .075F - link * .65F);
@@ -124,6 +159,12 @@ public final class MetreasFigure {
         }
         // the head looks where she looks (not while broken)
         if (s.part() != Part.STAGGER) add(a, "head", s.headPitch(), s.headYaw(), 0);
+        if (!engaged && s.part() == Part.NONE) {
+            float still = 1 - Math.min(1, s.walkSpeed());
+            float yaw = fixation(s.age(), LOOK_X, 4, 9);
+            float pitch = fixation(s.age(), LOOK_Y, 4, 9);
+            add(a, "head", -2.5F * pitch * still, 5 * yaw * still, -yaw * still);
+        }
         // breathing
         add(a, "chest", (float) Math.sin(s.age() * 0.08F) * 1.2F, 0, 0);
         return a;
@@ -212,12 +253,15 @@ public final class MetreasFigure {
                     -.35F * passing * passing * pace, 0);
         }
         float time = state.age();
-        float blink = MistressFigure.closing((time + 37) % 107);
-        float gaze = .16F * (float) Math.tanh(4 * Math.sin(time * .054F));
+        float blink = eyeClosure(time);
+        float scan = engaged || state.part() != Part.NONE ? 0 : 1;
+        float gaze = .19F * scan * fixation(time, LOOK_X, 0, 2)
+                + .08F * Math.max(-1, Math.min(1, state.headYaw() / 50));
+        float gazeY = .14F * scan * fixation(time, LOOK_Y, 0, 2);
         for (String side : new String[]{"right", "left"}) {
             int eye = model.bone(side + "_eye");
             model.scale(eye, 1, 1 - .985F * blink, 1);
-            model.offset(eye, gaze * (1 - blink), 0, 0);
+            model.offset(eye, gaze * (1 - blink), gazeY * (1 - blink), 0);
             model.offset(model.bone(side + "_lash"), 0, -.95F * blink, 0);
         }
         boolean open = state.part() == Part.ACTIVE || state.part() == Part.STAGGER;

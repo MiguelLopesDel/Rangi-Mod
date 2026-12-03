@@ -214,13 +214,13 @@ for side, s in (("right", -1), ("left", 1)):
     cube(back, [0.05 * s, 14.1, 1.75], [3.75 * s, 20.6, 2.3], flat(COAT))
     hem = bone(f"coat_hem_{side}", back, [1.9 * s, 14.2, 2.0], [-4, 0, -2 * s])
     cube(hem, [0.24 * s, 7.6, 1.78], [3.69 * s, 14.3, 2.28], skirt)
-    flank = bone(f"coat_side_{side}", body, [3.55 * s, 20.2, 0], [0, 0, -4 * s])
-    cube(flank, [3.35 * s, 10.7, -1.6], [3.85 * s, 20.6, 1.8], skirt)
+    flank = bone(f"coat_side_{side}", body, [3.8 * s, 20.2, 0], [0, 0, -4 * s])
+    cube(flank, [3.6 * s, 10.7, -1.6], [4.1 * s, 20.6, 1.8], skirt)
     front = bone(f"coat_front_{side}", body, [2.6 * s, 20.2, -1.9], [4, 0, -6 * s])
     cube(front, [1.95 * s, 12.4, -2.35], [3.6 * s, 20.6, -1.85], faces(skirt, south=flat(FACING)))
 
 # ---- the scabbard at her left hip
-scabbard = bone("scabbard", body, [4.2, 18.6, -0.8], [-62, 0, 6])
+scabbard = bone("scabbard", body, [4.2, 18.6, -0.8], [-62, 0, -6])
 cube(scabbard, [3.8, 18.0, -2.6], [4.75, 19.3, 13.2], trimmed(LEATHER, TRIM, rows=(1,)))
 cube(scabbard, [3.7, 17.9, -3.1], [4.85, 19.4, -2.4], flat(TRIM))
 cube(scabbard, [3.85, 18.05, 12.6], [4.7, 19.25, 13.5], flat(TRIM))

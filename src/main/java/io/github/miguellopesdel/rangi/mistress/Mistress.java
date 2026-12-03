@@ -46,6 +46,27 @@ public final class Mistress extends SavedData {
     private MistressMode mode = MistressMode.DEFENSIVE;
     /** What she holds against whom (kept with her, not her body: she remembers across worlds' reloads and her returns). */
     final java.util.Map<UUID, Grudge> grudges = new java.util.HashMap<>();
+    /** Out in her lands, uncalled (see mistress.wild): her one body is then there, before the player she came to. */
+    private boolean wild;
+    private UUID wildFor;
+    /** The one she chose in her vale: from then on she never appears there, and only their call brings her. */
+    private UUID bondedTo;
+    /** What she makes of each player she has met in her lands (kept with her, like the grudges). */
+    public final java.util.Map<UUID, io.github.miguellopesdel.rangi.mistress.wild.Regard> regards = new java.util.HashMap<>();
+    /** What happened in her vale lately, whoever it was with (newest last), for her to know at every meeting. */
+    public final java.util.Deque<News> news = new java.util.ArrayDeque<>();
+    public static final int NEWS = 12;
+
+    public record News(long at, String what) {
+    }
+
+    /** Something happened in her vale she will remember for others too. */
+    public void hear(String what, long at) {
+        news.addLast(new News(at, what));
+        while (news.size() > NEWS) news.removeFirst();
+        setDirty();
+    }
+
     /** True only while this class itself takes her body out of the world. */
     private static boolean departing;
 
@@ -59,6 +80,21 @@ public final class Mistress extends SavedData {
         if (tag.hasUUID("Owner")) m.owner = tag.getUUID("Owner");
         m.called = tag.getBoolean("Called");
         m.mode = MistressMode.byId(tag.getInt("Mode"));
+        m.wild = tag.getBoolean("Wild");
+        if (tag.hasUUID("WildFor")) m.wildFor = tag.getUUID("WildFor");
+        if (tag.hasUUID("BondedTo")) m.bondedTo = tag.getUUID("BondedTo");
+        CompoundTag known = tag.getCompound("Regards");
+        for (String id : known.getAllKeys()) {
+            try {
+                m.regards.put(UUID.fromString(id), io.github.miguellopesdel.rangi.mistress.wild.Regard.load(known.getCompound(id)));
+            } catch (IllegalArgumentException ignored) {
+                // (not a player's id)
+            }
+        }
+        for (net.minecraft.nbt.Tag t : tag.getList("News", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+            CompoundTag n = (CompoundTag) t;
+            m.news.addLast(new News(n.getLong("At"), n.getString("What")));
+        }
         CompoundTag held = tag.getCompound("Grudges");
         for (String id : held.getAllKeys()) {
             try {
@@ -76,9 +112,23 @@ public final class Mistress extends SavedData {
         if (owner != null) tag.putUUID("Owner", owner);
         tag.putBoolean("Called", called);
         tag.putInt("Mode", mode.ordinal());
+        net.minecraft.nbt.ListTag told = new net.minecraft.nbt.ListTag();
+        for (News n : news) {
+            CompoundTag t = new CompoundTag();
+            t.putLong("At", n.at());
+            t.putString("What", n.what());
+            told.add(t);
+        }
+        tag.put("News", told);
         CompoundTag held = new CompoundTag();
         grudges.forEach((id, g) -> held.put(id.toString(), g.save()));
         tag.put("Grudges", held);
+        tag.putBoolean("Wild", wild);
+        if (wildFor != null) tag.putUUID("WildFor", wildFor);
+        if (bondedTo != null) tag.putUUID("BondedTo", bondedTo);
+        CompoundTag known = new CompoundTag();
+        regards.forEach((id, r) -> known.put(id.toString(), r.save()));
+        tag.put("Regards", known);
         return tag;
     }
 
@@ -122,6 +172,8 @@ public final class Mistress extends SavedData {
         }
         m.owner = player.getUUID();
         m.called = true;
+        m.wild = false;
+        m.wildFor = null;
         m.setDirty();
         depart(player.server, m);
         appear(player, m);
@@ -154,6 +206,95 @@ public final class Mistress extends SavedData {
     public static boolean mayLeave(Entity.RemovalReason reason) {
         return departing || reason == Entity.RemovalReason.UNLOADED_TO_CHUNK
                 || reason == Entity.RemovalReason.UNLOADED_WITH_PLAYER || reason == Entity.RemovalReason.CHANGED_DIMENSION;
+    }
+
+    /** Her body in the world while she is called, or null. */
+    public static ArmsMistress body(MinecraftServer server) {
+        Mistress m = get(server);
+        return m.called ? find(server, m.body) : null;
+    }
+
+    /** Whether someone has called her (and so she is theirs, and never out in her lands). */
+    public boolean owns() {
+        return called;
+    }
+
+    /** Whom she chose in her vale, or null. */
+    public UUID bondedTo() {
+        return bondedTo;
+    }
+
+    /** She chooses this player: she leaves her vale for good (the arms are granted by the caller). */
+    public static void bond(MinecraftServer server, UUID player) {
+        Mistress m = get(server);
+        m.bondedTo = player;
+        m.setDirty();
+        vanish(server);
+    }
+
+    /** Whether she is out in her lands, and before whom. */
+    public boolean wild() {
+        return wild;
+    }
+
+    public UUID wildFor() {
+        return wild ? wildFor : null;
+    }
+
+    /**
+     * A real person at a keyboard, not a body some mod puts in a player's shape (fake players, with no connection to
+     * anyone): only people meet her, court her or are blamed for a blow.
+     */
+    public static boolean person(net.minecraft.world.entity.player.Player p) {
+        return p instanceof net.minecraft.server.level.ServerPlayer sp && !(sp instanceof net.minecraftforge.common.util.FakePlayer)
+                && sp.connection != null && sp.connection.connection != null && sp.connection.connection.channel() != null;
+    }
+
+    /** Everything she holds about this player (her regard and her grudge) is gone, as if they had never met. */
+    public void forget(UUID player) {
+        regards.remove(player);
+        grudges.remove(player);
+        setDirty();
+    }
+
+    /** Her body out in her lands, or null (also when it lies in a chunk nobody keeps loaded). */
+    public static ArmsMistress wildBody(MinecraftServer server) {
+        Mistress m = get(server);
+        return m.wild ? find(server, m.body) : null;
+    }
+
+    /**
+     * She comes out in her lands before this player: her one body, ownerless. Never while someone has called her
+     * (after the bond she is only theirs). Returns her body, or null.
+     */
+    public static ArmsMistress manifest(ServerLevel level, double x, double y, double z, float yaw, UUID before) {
+        MinecraftServer server = level.getServer();
+        Mistress m = get(server);
+        if (m.called) return null;
+        depart(server, m);
+        ArmsMistress her = ModEntities.ARMS_MISTRESS.get().create(level);
+        if (her == null) return null;
+        her.moveTo(x, y, z, yaw, 0);
+        m.body = her.getUUID();
+        m.wild = true;
+        m.wildFor = before;
+        m.setDirty();
+        her.bind(null, m.mode);
+        level.addFreshEntity(her);
+        level.sendParticles(ParticleTypes.SQUID_INK, x, y + 1.2, z, 60, .4, 1, .4, .05);
+        level.playSound(null, x, y, z, SoundEvents.WARDEN_EMERGE, SoundSource.NEUTRAL, .7F, 1.6F);
+        return her;
+    }
+
+    /** She leaves her lands' encounter (if she is out): her body goes, wherever it is. */
+    public static void vanish(MinecraftServer server) {
+        Mistress m = get(server);
+        if (!m.wild) return;
+        depart(server, m);
+        m.wild = false;
+        m.wildFor = null;
+        m.body = null;
+        m.setDirty();
     }
 
     private static ArmsMistress find(MinecraftServer server, UUID id) {
@@ -226,11 +367,11 @@ public final class Mistress extends SavedData {
         if (server == null) return;
         Mistress m = get(server);
         ArmsMistress other = find(server, her.getUUID());
-        if (!m.called || !her.getUUID().equals(m.body) || (other != null && other != her)) {
+        if (!(m.called || m.wild) || !her.getUUID().equals(m.body) || (other != null && other != her)) {
             event.setCanceled(true);
             return;
         }
-        her.bind(m.owner, m.mode);
+        her.bind(m.called ? m.owner : null, m.mode);
         her.joining();
     }
 

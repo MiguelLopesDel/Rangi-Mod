@@ -84,12 +84,30 @@ public final class ClientMistress {
                         Entity t = mc.level.getEntity(id);
                         return t == null ? null : t.getPosition(partial).add(0, t.getBbHeight() * .55, 0);
                     }, cam);
+            // whoever she carries, flying, sits in a hand of hers at her right side
+            Entity rider = her.getFirstPassenger();
+            if (rider != null) carryRider(frame, her, rider, partial, clock, cam);
         }
         LUNGES.entrySet().removeIf(entry -> {
             entry.getValue().removeIf(l -> clock - l.start > REACH + HOLD + BACK);
             return entry.getValue().isEmpty() || mc.level.getEntity(entry.getKey()) == null;
         });
         ClientArms.draw(frame, pose, camera);
+    }
+
+    /** A great hand of hers out of her right tear, palm up under the one she carries, fingers round before them. */
+    private static void carryRider(ClientArms.Frame frame, ArmsMistress her, Entity rider, float partial, double clock, Vec3 cam) {
+        float yaw = Mth.rotLerp(partial, her.yBodyRotO, her.yBodyRot);
+        Vec3 feet = her.getPosition(partial);
+        Vec3 tear = ArmsMistressRenderer.rift(-1, her.tickCount + partial);
+        Vec3 root = on(feet, yaw, tear.x, tear.y, tear.z);
+        Vec3 wrist = rider.getPosition(partial).add(along(yaw, .15, -.25, -.35));
+        Vec3 c1 = root.add(along(yaw, -.45, -.25, -.3));
+        Vec3 c2 = wrist.add(along(yaw, -.2, -.55, -.2));
+        ClientArms.arm(frame, root, c1, c2, wrist, CARRY_GROW, clock, 4.1, 1, cam);
+        Vec3 fingers = along(yaw, 0, .25, 1).normalize();
+        Vec3 back = upright(new Vec3(0, -1, 0), fingers);
+        ClientArms.hand(frame, wrist, fingers, back, handed(-1), .3 * CARRY_GROW, .35 + .03 * Math.sin(clock * .05), .2, clock, 4.1, 1, root, cam);
     }
 
     private static Vec3 lerp(Vec3 a, Vec3 b, double k) {

@@ -31,6 +31,8 @@ import java.util.Map;
 public final class ClientLegion {
     /** The server's snapshots come this often (ms). */
     private static final long STEP_MS = 100;
+    /** A legion not heard of for this long (ms), its owner out of sight, is gone (the server tells each one every 100 ms). */
+    private static final long STALE_MS = 3000;
     /** How big the arms grow, as many times a resting arm. */
     private static final double GIANT = 26;
     /** Floats per arm in a snapshot. */
@@ -146,6 +148,9 @@ public final class ClientLegion {
         sync();
         var mc = Minecraft.getInstance();
         if (mc.level == null || (HOSTS.isEmpty() && !ClientArmLoot.active())) return;
+        // a legion whose owner this client no longer sees, and that has gone quiet, was never told gone: drop it
+        long quietSince = Util.getMillis() - STALE_MS;
+        HOSTS.entrySet().removeIf(e -> e.getValue().at < quietSince && mc.level.getEntity(e.getKey()) == null);
         Vec3 cam = camera.getPosition();
         double clock = mc.level.getGameTime() + partial;
         if(visibility==null) visibility=new ArmVisibility();

@@ -86,7 +86,12 @@ public final class Legion {
 
     /** Whether the legion hunts as it is bidden: creatures (ATTACK), or anyone at all, players too (HUNT_ALL). */
     static boolean hunting(Host host) {
-        return host.behavior == Behavior.ATTACK || host.behavior == Behavior.HUNT_ALL || host.behavior == Behavior.REARGUARD;
+        return host.behavior == Behavior.ATTACK || host.behavior == Behavior.HUNT_ALL || host.behavior == Behavior.REARGUARD || focusedHunt(host);
+    }
+
+    private static boolean focusedHunt(Host host) {
+        return host.behavior == Behavior.BEATDOWN && host.wielder instanceof MistressWielder mistress
+                && mistress.mistress().owner() == null;
     }
 
     /** Keeping their owner's back: how far about them they fight, and how near before them still counts. */
@@ -598,8 +603,9 @@ public final class Legion {
             host = HOSTS.get(w.id());
             host.risenToBeat = true;
         } else if (host.guardUntil > 0) return;
+        if (focusedHunt(host) && host.focus != foe.getId()) letGo(w.level(), host);
+        obey(w, host, Behavior.BEATDOWN);
         host.focus = foe.getId();
-        if (host.behavior != Behavior.BEATDOWN) obey(w, host, Behavior.BEATDOWN);
     }
 
     /** What its arms are beating down now, if anything. */
@@ -913,7 +919,10 @@ public final class Legion {
                 arm.lastTip = arm.tip;
                 switch (host.behavior) {
                     case ATTACK, HUNT_ALL, REARGUARD -> attack(level, w, host, arm, now);
-                    case BEATDOWN -> beat(level, w, host, arm, now);
+                    case BEATDOWN -> {
+                        if (huntingOn) attack(level, w, host, arm, now);
+                        else beat(level, w, host, arm, now);
+                    }
                     case GUARD -> guard(level, w, host, arm, now);
                     case BARRIER, CLOSED -> {
                         if (arm.shell) barrier(level, w, host, arm, now, world);
@@ -1148,7 +1157,7 @@ public final class Legion {
      * others on their own.
      */
     private static void command(ServerLevel level, ArmsWielder w, Host host, long now) {
-        Screen.command(level, w, host, now);
+        if (!focusedHunt(host)) Screen.command(level, w, host, now);
         // what keeps getting away is held on to, the more so the more it does (and forgiven, slowly)
         if (now % 300 == 0) {
             host.slips.replaceAll((id, n) -> n - 1);
@@ -1224,7 +1233,7 @@ public final class Legion {
         boolean harmed = ArmLoot.hurt(w, foe, damage) && (!foe.isAlive() || foe.getHealth() + foe.getAbsorptionAmount() < before);
         if (harmed) host.refused.remove(foe.getId());
         // (one they are relentless with is never let be: some take no harm a while between blows that do)
-        else if (!w.relentless(foe) && host.refused.merge(foe.getId(), 1, Integer::sum) >= REFUSALS) {
+        else if (!(focusedHunt(host) && host.focus == foe.getId()) && !w.relentless(foe) && host.refused.merge(foe.getId(), 1, Integer::sum) >= REFUSALS) {
             host.refused.remove(foe.getId());
             host.untouchable.put(foe.getId(), foe.level().getGameTime() + LEAVE);
         }
@@ -1281,9 +1290,19 @@ public final class Legion {
      * toughest first (those that would rather be about on their own to the fights with fewest).
      */
     private static void assign(ServerLevel level, ArmsWielder w, Host host, long now) {
+        if (focusedHunt(host)) {
+            if (level.getEntity(host.focus) instanceof LivingEntity foe && foe.isAlive() && !foe.isSpectator()
+                    && !w.spares(foe) && !untouchable(host, foe, now)
+                    && Ranges.gap(foe, w.body().position()) <= Ranges.CHASE)
+                assignTo(level, w, host, now, List.of(foe));
+            return;
+        }
         boolean rear = host.behavior == Behavior.REARGUARD;
         assignTo(level, w, host, now, level.getEntitiesOfClass(LivingEntity.class, w.body().getBoundingBox().inflate(rear && host.flung.isEmpty() ? rear(w) : Ranges.HUNT),
                 e -> isPrey(w, e, huntsPlayers(host)) && !untouchable(host, e, now) && (!rear || atTheirBack(w, e) || flung(host, e, now))
+                        // (hers, ownerless in her vale: only foes, never the beasts about)
+                        && (!(w instanceof MistressWielder m) || m.mistress().owner() != null
+                        || io.github.miguellopesdel.rangi.mistress.mind.Foes.hostile(e) || w.marked(e))
                         // (what stands shielded is left alone while what shields it stands: they go for that)
                         && !(ArmTargets.shielded(e) && !host.crystals.isEmpty())));
     }
@@ -1995,9 +2014,9 @@ public final class Legion {
     /** An arm on its own against one foe: seizes it, crushes it high up, then hurls it away or beats it into the ground. */
     private static void attack(ServerLevel level, ArmsWielder w, Host host, Arm arm, long now) {
         // keeping foes off their owner comes before hunting: the swelling ball, or going for one coming at them
-        if (Screen.arm(level, w, host, arm, now)) return;
+        if (!focusedHunt(host) && Screen.arm(level, w, host, arm, now)) return;
         // whatever shields a creature near: the arms with nothing else to do go for that first
-        if (arm.duty == Duty.NONE && arm.task == 0 && crystalArm(level, w, host, arm, now)) return;
+        if (!focusedHunt(host) && arm.duty == Duty.NONE && arm.task == 0 && crystalArm(level, w, host, arm, now)) return;
         if (arm.duty == Duty.HOLD || arm.duty == Duty.STRIKE || arm.duty == Duty.CATCH) {
             // a crew's arm: its fight moves it
             if (arm.duty == Duty.CATCH) {
@@ -2110,7 +2129,7 @@ public final class Legion {
         LivingEntity best = null;
         double bestD = range * range;
         for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, w.body().getBoundingBox().inflate(range), e -> isPrey(w, e, huntsPlayers(host)))) {
-            if (hostileOnly && !(e instanceof Enemy)) continue;
+            if (hostileOnly && !(e instanceof Enemy) && !w.marked(e)) continue;
             if (taken(host, e) || untouchable(host, e, level.getGameTime())) continue;
             // one just let go of (flung, batted, set down) is left alone a while: no hand snatches it straight back
             Long let = host.struck.get(e.getId());
@@ -2138,7 +2157,7 @@ public final class Legion {
     /** The same, other players too if `players` (never one the wielder spares, nor a player who is only watching or cannot be hurt). */
     static boolean isPrey(ArmsWielder w, LivingEntity e, boolean players) {
         if (!e.isAlive() || e instanceof ArmorStand || e.isInvulnerable() || w.spares(e)) return false;
-        if (e instanceof Player other) return players && !other.isSpectator() && !other.isCreative();
+        if (e instanceof Player other) return (players || w.marked(e)) && !other.isSpectator() && !other.isCreative();
         return true;
     }
 
@@ -2436,7 +2455,9 @@ public final class Legion {
                 level.sendParticles(ParticleTypes.LARGE_SMOKE, hit.x, hit.y, hit.z, 6, 0.2, 0.2, 0.2, 0.02);
                 level.playSound(null, BlockPos.containing(hit), SoundEvents.SHIELD_BLOCK, SoundSource.PLAYERS, 1.2F, 0.6F);
                 p.discard();
-            } else if (e instanceof LivingEntity) {
+            } else if (e instanceof LivingEntity living) {
+                // who the arms keep stays inside with them
+                if (w.spares(living)) continue;
                 if (d < KEEP) {
                     // back outside, at the edge, and on its way off
                     Vec3 edge = centre.add(out.scale(KEEP + 0.2)).subtract(0, e.getBbHeight() * 0.5, 0);
@@ -3182,6 +3203,14 @@ public final class Legion {
                 RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
                         LegionPacket.of(owner.getId(), host, (float) grown(host, now)));
             }
+        }
+    }
+
+    /** A viewer who stops seeing a legion's owner is told it is gone, or their copy would hang in the air for good. */
+    @SubscribeEvent
+    public static void untracking(PlayerEvent.StopTracking event) {
+        if (event.getEntity() instanceof ServerPlayer viewer && HOSTS.containsKey(event.getTarget().getUUID())) {
+            RangiNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), LegionPacket.gone(event.getTarget().getId()));
         }
     }
 

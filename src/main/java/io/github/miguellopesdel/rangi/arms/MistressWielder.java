@@ -19,11 +19,13 @@ public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
         return mistress;
     }
 
-    /** Her owner while they are about; herself otherwise. */
+    /** Her owner while they are about; else the one she keeps in her vale; herself otherwise. */
     @Override
     public LivingEntity guarded() {
         ServerPlayer owner = mistress.owner();
-        return owner != null ? owner : mistress;
+        if (owner != null) return owner;
+        ServerPlayer ward = mistress.ward();
+        return ward != null ? ward : mistress;
     }
 
     @Override
@@ -39,7 +41,12 @@ public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
     public boolean spares(LivingEntity target) {
         if (target == mistress || target instanceof ArmsMistress) return true;
         ServerPlayer owner = mistress.owner();
-        if (owner == null) return false;
+        if (owner == null) {
+            // in her vale, the one she chose to keep, and what is theirs, while she keeps them
+            ServerPlayer ward = mistress.ward();
+            return ward != null && mistress.bidden() != null && (target == ward
+                    || target instanceof OwnableEntity pet && ward.getUUID().equals(pet.getOwnerUUID()));
+        }
         if (target == owner || target instanceof OwnableEntity pet && owner.getUUID().equals(pet.getOwnerUUID())
                 || target.isPassengerOfSameVehicle(owner) || owner.hasPassenger(target) || mistress.leftToOwner(target)) return true;
         // (their team, and a creature her owner named themselves while it is no threat to them, unless they wronged
@@ -94,7 +101,10 @@ public record MistressWielder(ArmsMistress mistress) implements ArmsWielder {
     /** Whatever keeps trying to harm her (see ArmsMistress.assailant). */
     @Override
     public boolean marked(LivingEntity e) {
-        return mistress.assailant(e);
+        // in her vale, while she keeps someone, a being in a person's shape is a foe like any monster
+        return mistress.assailant(e) || mistress.owner() == null && mistress.bidden() != null
+                && (e instanceof net.minecraft.world.entity.player.Player p ? !io.github.miguellopesdel.rangi.mistress.Mistress.person(p)
+                : io.github.miguellopesdel.rangi.mistress.mind.Foes.hostile(e));
     }
 
     @Override

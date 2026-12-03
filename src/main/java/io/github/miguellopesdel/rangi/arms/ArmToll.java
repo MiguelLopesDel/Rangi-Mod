@@ -131,12 +131,17 @@ public final class ArmToll {
         return Math.max(0, lost);
     }
 
-    /** Whether this creature turned aside a blow credited to a player, so the arms' own blow is dealt it instead. */
+    /** Whether this creature turned aside an ordinary blow, so the arms' own blow is dealt it instead. */
     static boolean refusesCredit(LivingEntity victim) {
         return REFUSES_CREDIT.containsKey(victim);
     }
 
-    /** It turned aside a credited blow while it could have been harmed. */
+    /** It took an ordinary blow after all: its refusal was passing. */
+    static void forgiveCredit(LivingEntity victim) {
+        REFUSES_CREDIT.remove(victim);
+    }
+
+    /** It turned aside an ordinary blow while it could have been harmed. */
     static void refusedCredit(LivingEntity victim) {
         REFUSES_CREDIT.put(victim, Boolean.TRUE);
     }

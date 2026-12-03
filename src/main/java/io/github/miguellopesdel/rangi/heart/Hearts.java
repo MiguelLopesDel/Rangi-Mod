@@ -93,6 +93,12 @@ public final class Hearts {
             caster.displayClientMessage(Component.translatable("rangi.message.no_target").withStyle(ChatFormatting.GRAY), true);
             return;
         }
+        // She cannot die, so a heart in her would make its owner unkillable: only her companion may plant one
+        if (target instanceof io.github.miguellopesdel.rangi.mistress.ArmsMistress her && her.owner() != caster) {
+            caster.displayClientMessage(Component.translatable("rangi.message.heart_refused_amaya", target.getDisplayName())
+                    .withStyle(ChatFormatting.GRAY), true);
+            return;
+        }
         // Players need to be below 15% health; creatures attacking you below 25%
         float ratio = target.getHealth() / Math.max(target.getMaxHealth(), 1.0E-4F);
         float limit = target instanceof Player ? PLAYER_HEALTH_LIMIT : isAttacking(target, caster) ? ATTACKER_HEALTH_LIMIT : 1.01F;

@@ -102,6 +102,9 @@ public final class MistressFigure {
     }
 
     /** Poses the model for this frame (from its rest pose: standing, calm, at time 0). */
+    /** The face she chose to show (an ArmsMistress FACE_ kind), set by the renderer before each pose (previews: none). */
+    static int face = ArmsMistress.FACE_NONE;
+
     static void pose(Rig rig, State state) {
         GeoModel m = rig.model;
         m.reset();
@@ -239,6 +242,11 @@ public final class MistressFigure {
         // (her eyes covered, never a smile: the level line)
         int mouth = cover > .05F ? level : sleep > .5F ? calm : snow == ArmsMistress.SNOW_HURL ? level : playing ? sly
                 : strike > .3F || yawn > .3F ? opened : scorn > .1F ? level : state.fury() >= .65F ? sly : state.fury() >= .15F ? level : calm;
+        // a face she chose to show while speaking wins, but never a smile behind covered eyes
+        if (face == ArmsMistress.FACE_SMILE && cover <= .05F) mouth = calm;
+        else if (face == ArmsMistress.FACE_SMIRK && cover <= .05F) mouth = sly;
+        else if (face == ArmsMistress.FACE_STERN) mouth = level;
+        else if (face == ArmsMistress.FACE_OPEN) mouth = opened;
         if (mouth < 0) mouth = calm;
         for (int bone : new int[]{calm, level, sly, opened}) m.show(bone, bone == mouth);
 

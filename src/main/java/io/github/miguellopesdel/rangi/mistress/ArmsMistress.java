@@ -71,6 +71,10 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
     public static final int PICK = 30, FLOWER = 50;
     private static final EntityDataAccessor<Boolean> POINTING = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<net.minecraft.core.BlockPos> POINT_AT = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BLOCK_POS);
+    /** The face she chose to show as she speaks (a FACE_ kind; FACE_NONE: her mouth follows her state). */
+    private static final EntityDataAccessor<Byte> FACE = SynchedEntityData.defineId(ArmsMistress.class, EntityDataSerializers.BYTE);
+    public static final int FACE_NONE = 0, FACE_SMILE = 1, FACE_SMIRK = 2, FACE_STERN = 3, FACE_OPEN = 4;
+    private int faceUntil;
     /**
      * Not at it; gathering snow with a hand of shadow; packing it into a ball; holding it ready; throwing it at her
      * owner; hurling it at a foe; gathering it stooped, with her own hands; walking to the snow.
@@ -90,6 +94,8 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
     private LivingEntity quarry;
     /** Her arms: the very legion a player's are, wielded by her. */
     private final MistressWielder wielder = new MistressWielder(this);
+    /** Out in her vale, ownerless: the one she set out to kill there, whom her arms beat down (see mistress.wild). */
+    private UUID wildPrey;
     /** How long nothing has called for her legion (ticks); after a while, it sinks. */
     private int quiet;
     private static final int QUIET = 100;
@@ -188,6 +194,7 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
         entityData.define(CHORE_AT, net.minecraft.core.BlockPos.ZERO);
         entityData.define(POINTING, false);
         entityData.define(POINT_AT, net.minecraft.core.BlockPos.ZERO);
+        entityData.define(FACE, (byte) FACE_NONE);
     }
 
     void bind(UUID owner, MistressMode mode) {
@@ -364,6 +371,295 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
         return net.minecraft.util.Mth.lerp(partial, furyO, fury);
     }
 
+    /** Server, out in her vale: her arms go after this one to kill them (null: no one). */
+    public void huntDown(LivingEntity prey) {
+        wildPrey = prey == null ? null : prey.getUUID();
+    }
+
+    // ------------------------------------------------------------------ her arms at her own bidding, in her vale
+
+    /** Ownerless, in her vale: the one she chose to keep (see MistressWielder.guarded), or null. */
+    private UUID ward;
+    /** What her arms were bidden to do there, until when (tick), and the foe they beat down (with more to come: sweeping). */
+    private Legion.Behavior bidden;
+    private UUID biddenFoe;
+    private boolean sweeping;
+
+    /** Server: the one she keeps in her vale (null when none). */
+    public ServerPlayer ward() {
+        if (ward == null || !(level() instanceof ServerLevel server)) return null;
+        return server.getPlayerByUUID(ward) instanceof ServerPlayer p && p.isAlive() ? p : null;
+    }
+
+    /**
+     * Server, ownerless: her arms do this until she lets them go (see unbid), keeping {@code keep} (who they never strike), on
+     * {@code foe} when they beat one down (sweeping: one after another, every foe about the one she keeps).
+     */
+    public void bid(Legion.Behavior behavior, ServerPlayer keep, LivingEntity foe, boolean sweep) {
+        ward = keep == null ? null : keep.getUUID();
+        bidden = behavior;
+        biddenFoe = foe == null ? null : foe.getUUID();
+        sweeping = sweep;
+    }
+
+    /** Server: her arms go back (whatever they were bidden in her vale). */
+    public void unbid() {
+        bidden = null;
+        biddenFoe = null;
+        sweeping = false;
+        if (owner == null && wildPrey == null && Legion.risen(wielder)) Legion.dismiss(wielder);
+    }
+
+    /** Server: what her arms are bidden to do in her vale now, or null. */
+    public Legion.Behavior bidden() {
+        return bidden;
+    }
+
+    /** Ownerless: keep doing what she bade her arms do; false when there is nothing (more) to do. */
+    private boolean obeyBidding() {
+        if (bidden == null) return false;
+        if (bidden == Legion.Behavior.ATTACK && tickCount % 40 == 0) {
+            LivingEntity next = nextFoe();
+            if (next == null) {
+                io.github.miguellopesdel.rangi.mistress.wild.AmayaWild.armsDone(this, "Your legion's war is over: no foe is left about the one you keep.");
+                bidden = null;
+                return false;
+            }
+            if (!next.isAlive()) {
+                // only things beyond dying are left (spirits): her arms go to tear them apart, one after another
+                bidden = Legion.Behavior.BEATDOWN;
+                biddenFoe = next.getUUID();
+                sweeping = true;
+            }
+        }
+        if (bidden != Legion.Behavior.BEATDOWN) {
+            Legion.wield(wielder, bidden);
+            if (bidden == Legion.Behavior.CLOSED || bidden == Legion.Behavior.BARRIER) holdInDome();
+            return true;
+        }
+        LivingEntity foe = biddenFoe == null ? null : ((ServerLevel) level()).getEntity(biddenFoe) instanceof LivingEntity e
+                && io.github.miguellopesdel.rangi.mistress.mind.Foes.present(e) ? e : null;
+        if (foe == null && sweeping) foe = nextFoe();
+        if (foe == null) {
+            io.github.miguellopesdel.rangi.mistress.wild.AmayaWild.armsDone(this, sweeping
+                    ? "Your arms cleared every foe about the one you keep." : "Your arms brought down what you set them on.");
+            bidden = null;
+            return false;
+        }
+        biddenFoe = foe.getUUID();
+        if (!foe.isAlive()) {
+            rend(foe);
+            return true;
+        }
+        if (Legion.focusOf(wielder) != foe.getId()) Legion.focus(wielder, foe, MistressWielder.ARMS);
+        Legion.muster(wielder, MistressWielder.ARMS);
+        chase(foe);
+        return true;
+    }
+
+    /** How far her arms reach a foe from where she stands; beyond it she goes after it, and far beyond, she is there at once. */
+    private static final double STRIKE_NEAR = 18, STRIKE_FAR = 64;
+
+    /** She goes after the foe her arms beat down: walking, or (far off, or unreachable) there in a breath. */
+    private void chase(LivingEntity foe) {
+        if (foe.level() != level()) return;
+        double gap = io.github.miguellopesdel.rangi.arms.Ranges.gap(foe, position());
+        if (gap <= STRIKE_NEAR) {
+            getNavigation().stop();
+            return;
+        }
+        if (gap > STRIKE_FAR || tickCount % 40 == 0 && !getNavigation().isInProgress() && !getNavigation().moveTo(foe, 1.4)) {
+            Vec3 toward = position().subtract(foe.position()).multiply(1, 0, 1);
+            Vec3 dir = toward.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : toward.normalize();
+            double reach = foe.getBbWidth() / 2 + 8;
+            int x = net.minecraft.util.Mth.floor(foe.getX() + dir.x * reach), z = net.minecraft.util.Mth.floor(foe.getZ() + dir.z * reach);
+            int y = level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+            getNavigation().stop();
+            teleportTo(x + .5, y, z + .5);
+            ((ServerLevel) level()).sendParticles(net.minecraft.core.particles.ParticleTypes.SQUID_INK, getX(), getY() + 1.2, getZ(), 30, .4, .8, .4, .03);
+        } else if (!getNavigation().isInProgress()) {
+            getNavigation().moveTo(foe, 1.4);
+        }
+    }
+
+    /** Where she and the one she keeps stood last tick, while a dome of hers stands. */
+    private Vec3 domeSelf, domeWard;
+
+    /**
+     * While her dome stands, neither she nor the one she keeps is thrown out of it: a sudden great shove (more than a
+     * run's step in one tick) is undone. Walking out of it is their own choice and is let be.
+     */
+    private void holdInDome() {
+        Vec3 here = position();
+        if (domeSelf != null && here.distanceToSqr(domeSelf) > THROWN * THROWN && !getNavigation().isInProgress()) {
+            teleportTo(domeSelf.x, domeSelf.y, domeSelf.z);
+            setDeltaMovement(Vec3.ZERO);
+            here = domeSelf;
+        }
+        domeSelf = here;
+        ServerPlayer kept = ward();
+        if (kept == null || kept.level() != level()) {
+            domeWard = null;
+            return;
+        }
+        double keep = bidden == Legion.Behavior.CLOSED ? io.github.miguellopesdel.rangi.arms.DomeHands.SHUT : io.github.miguellopesdel.rangi.arms.DomeHands.RADIUS;
+        Vec3 at = kept.position();
+        boolean wasInside = domeWard != null && domeWard.distanceTo(here) < keep;
+        if (wasInside && at.distanceToSqr(domeWard) > THROWN * THROWN && at.distanceTo(here) >= keep - .5) {
+            // thrown out: set back where they stood, inside
+            kept.teleportTo(domeWard.x, domeWard.y, domeWard.z);
+            kept.setDeltaMovement(Vec3.ZERO);
+            kept.hurtMarked = true;
+            at = domeWard;
+        }
+        domeWard = at;
+    }
+
+    /** More than this in one tick (blocks) is a throw, not a step. */
+    private static final double THROWN = 1.2;
+
+    // ------------------------------------------------------------------ flight
+
+    /** Where she flies to (null: she is not flying), whether she stays aloft there, and until when she may take. */
+    private Vec3 flyTo;
+    private boolean hover;
+    private int flyUntil;
+    /** How fast she flies (blocks a tick), how high above the ground she goes on her way, and the longest a flight takes. */
+    private static final double FLY_SPEED = .9, CRUISE = 10;
+    private static final int FLIGHT = 900;
+
+    /**
+     * Server: borne on her own hands she flies there (staying aloft when {@code stay}), taking {@code carried} along
+     * in another hand when they are near enough to take. Whether she took them.
+     */
+    public boolean fly(Vec3 to, boolean stay, ServerPlayer carried) {
+        flyTo = to;
+        hover = stay;
+        flyUntil = tickCount + FLIGHT;
+        getNavigation().stop();
+        setNoGravity(true);
+        noPhysics = true;
+        boolean took = false;
+        if (carried != null && carried.level() == level() && !carried.isPassenger() && carried.distanceTo(this) < 8) {
+            took = carried.startRiding(this, true);
+        }
+        return took || carried != null && carried.getVehicle() == this;
+    }
+
+    /** Server: she comes down where she is (on the ground under her) and sets down whoever she carries. */
+    public void land() {
+        int x = net.minecraft.util.Mth.floor(getX()), z = net.minecraft.util.Mth.floor(getZ());
+        flyTo = new Vec3(getX(), level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), getZ());
+        hover = false;
+        flyUntil = tickCount + FLIGHT;
+    }
+
+    /** Server: whether she is in flight (or aloft). */
+    public boolean flying() {
+        return flyTo != null;
+    }
+
+    private void flight() {
+        getNavigation().stop();
+        Vec3 here = position();
+        double ground = groundAt(here.x, here.z), there = groundAt(flyTo.x, flyTo.z);
+        double flat = Math.hypot(flyTo.x - here.x, flyTo.z - here.z);
+        // up over the ground on the way, then straight down at the end
+        Vec3 aim = flat > 2 ? new Vec3(flyTo.x, Math.max(Math.max(ground, there) + CRUISE, flyTo.y), flyTo.z) : flyTo;
+        Vec3 way = aim.subtract(here);
+        if (flat > 2 && here.y < Math.max(ground, there) + CRUISE - 1) way = new Vec3(way.x * .3, Math.max(way.y, 1), way.z * .3);
+        double gap = way.length();
+        if (gap < .2 && flat <= 2 || tickCount > flyUntil) {
+            if (tickCount > flyUntil) setPos(flyTo.x, flyTo.y, flyTo.z);
+            setDeltaMovement(Vec3.ZERO);
+            if (hover && tickCount <= flyUntil) {
+                // aloft where she meant to be: she stays there, still
+                flyUntil = Integer.MAX_VALUE;
+                return;
+            }
+            flyTo = null;
+            setNoGravity(false);
+            noPhysics = false;
+            boolean carried = !getPassengers().isEmpty();
+            ejectPassengers();
+            io.github.miguellopesdel.rangi.mistress.wild.AmayaWild.armsDone(this,
+                    "You flew down and landed" + (carried ? ", and set the player down beside you." : "."));
+            return;
+        }
+        Vec3 step = gap <= FLY_SPEED ? way : way.scale(FLY_SPEED / gap);
+        setPos(here.x + step.x, here.y + step.y, here.z + step.z);
+        setDeltaMovement(step);
+        hasImpulse = true;
+        if (step.horizontalDistanceSqr() > 1.0E-4) {
+            float yaw = (float) (Math.toDegrees(Math.atan2(step.z, step.x)) - 90);
+            setYRot(yaw);
+            setYBodyRot(yaw);
+            setYHeadRot(yaw);
+        }
+    }
+
+    private double groundAt(double x, double z) {
+        return level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                net.minecraft.util.Mth.floor(x), net.minecraft.util.Mth.floor(z));
+    }
+
+    /** Whoever she carries hangs in a hand of hers at her right side, a little ahead and below her shoulder. */
+    @Override
+    protected void positionRider(net.minecraft.world.entity.Entity passenger, net.minecraft.world.entity.Entity.MoveFunction move) {
+        if (!hasPassenger(passenger)) return;
+        double yaw = Math.toRadians(yBodyRot), x = -1.15, z = .35;
+        move.accept(passenger, getX() + x * Math.cos(yaw) - z * Math.sin(yaw), getY() + .15, getZ() + x * Math.sin(yaw) + z * Math.cos(yaw));
+    }
+
+    /** How long her arms must hold a thing beyond dying to tear it apart (ticks), and how long they have held this one. */
+    private static final int REND = 60;
+    private int rending;
+    private UUID rendingWhat;
+
+    /**
+     * A thing that acts on with no life left (a titan's spirit, gathering souls to rise again): no blow harms it, but
+     * her arms can hold it and tear it apart, and it is gone. She goes to it, and after a moment's hold it is ended.
+     */
+    private void rend(LivingEntity thing) {
+        chase(thing);
+        if (!thing.getUUID().equals(rendingWhat)) {
+            rendingWhat = thing.getUUID();
+            rending = 0;
+        }
+        if (Legion.risen(wielder)) Legion.dismiss(wielder);
+        if (io.github.miguellopesdel.rangi.arms.Ranges.gap(thing, position()) > STRIKE_NEAR) return;
+        ServerLevel server = (ServerLevel) level();
+        Vec3 at = thing.getBoundingBox().getCenter();
+        server.sendParticles(net.minecraft.core.particles.ParticleTypes.SQUID_INK, at.x, at.y, at.z, 12, thing.getBbWidth() / 3, thing.getBbHeight() / 3, thing.getBbWidth() / 3, .05);
+        getLookControl().setLookAt(at.x, at.y, at.z, 40, 40);
+        if (++rending < REND) return;
+        server.sendParticles(net.minecraft.core.particles.ParticleTypes.SOUL, at.x, at.y, at.z, 80, thing.getBbWidth() / 2, thing.getBbHeight() / 2, thing.getBbWidth() / 2, .1);
+        server.playSound(null, thing.blockPosition(), net.minecraft.sounds.SoundEvents.WARDEN_SONIC_BOOM, net.minecraft.sounds.SoundSource.HOSTILE, 2.5F, .6F);
+        String name = thing.getDisplayName().getString();
+        thing.remove(Entity.RemovalReason.KILLED);
+        rendingWhat = null;
+        biddenFoe = null;
+        io.github.miguellopesdel.rangi.mistress.wild.AmayaWild.armsDone(this, "Your arms tore " + name + " (a spirit beyond dying) apart; it is gone and will not rise again.");
+    }
+
+    /** The nearest hostile creature about the one she keeps (or about her), for a sweep. */
+    private LivingEntity nextFoe() {
+        LivingEntity about = ward() != null ? ward() : this;
+        LivingEntity best = null;
+        for (LivingEntity m : level().getEntitiesOfClass(LivingEntity.class, about.getBoundingBox().inflate(24),
+                m -> io.github.miguellopesdel.rangi.mistress.mind.Foes.present(m) && m != this && !wielder.spares(m)
+                        && (!m.isAlive() || io.github.miguellopesdel.rangi.mistress.mind.Foes.hostile(m)
+                        || m instanceof net.minecraft.world.entity.Mob mob && mob.getTarget() == about
+                        || m instanceof Player p && !Mistress.person(p) && !p.isSpectator()))) {
+            if (best == null || about.distanceToSqr(m) < about.distanceToSqr(best)) best = m;
+        }
+        return best;
+    }
+
+    private static String name(Legion.Behavior b) {
+        return b.name().toLowerCase(java.util.Locale.ROOT);
+    }
+
     /** Server: her owner, while they are alive in her world (null otherwise). */
     public ServerPlayer owner() {
         if (owner == null || !(level() instanceof ServerLevel server)) return null;
@@ -392,8 +688,15 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
         if (!level().isClientSide && source.getEntity() instanceof LivingEntity attacker && !attacker.getUUID().equals(owner)) {
             provoker = attacker;
             provokedAt = tickCount;
-            if (!(attacker instanceof Player)) assaulted(attacker);
+            if (!(attacker instanceof Player striker0) || !Mistress.person(striker0)) assaulted(attacker);
             wronged(attacker, amount);
+            // out in her vale, a player's blow also counts against them there
+            // (only a person's own blow: their fist or their shot; not a blast or a power that merely names them, nor a
+            // body in a player's shape)
+            if (attacker instanceof Player striker && Mistress.person(striker) && !source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION)
+                    && (source.getDirectEntity() == striker || source.getDirectEntity() instanceof net.minecraft.world.entity.projectile.Projectile))
+                io.github.miguellopesdel.rangi.mistress.wild.AmayaWild.struck(this, striker);
+            io.github.miguellopesdel.rangi.mistress.wild.AmayaWild.assailed(this, attacker);
             RangiNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> this), new io.github.miguellopesdel.rangi.network.MistressScornPacket(getId(), attacker.getId()));
         }
         return false;
@@ -510,6 +813,12 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
         return false;
     }
 
+    /** No blast moves her (nor hurts her): she stays where she stands. */
+    @Override
+    public boolean ignoreExplosion() {
+        return true;
+    }
+
     @Override
     public boolean causeFallDamage(float distance, float multiplier, DamageSource source) {
         return false;
@@ -520,6 +829,11 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
         // whatever wrote the game's health down, it is hers again
         if (super.getHealth() != Vigor.current()) super.setHealth(Vigor.current());
         super.tick();
+        if (!level().isClientSide) {
+            // what she was told to show for a moment wears off (her owner's goals clear their own; out in her vale nothing else does)
+            if (entityData.get(FACE) != FACE_NONE && tickCount >= faceUntil) entityData.set(FACE, (byte) FACE_NONE);
+            if (owner == null && entityData.get(POINTING) && tickCount >= pointUntil) entityData.set(POINTING, false);
+        }
         if (level().isClientSide) {
             furyO = fury;
             MistressMode mode = mode();
@@ -531,9 +845,10 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
             haloO = halo;
             halo += (.9F + 3.5F * fury) * (1 - .75F * sleep);
             // borne along on a hand when she must go fast (her owner running, say)
-            double moved = Math.hypot(getX() - xo, getZ() - zo);
+            double moved = Math.sqrt((getX() - xo) * (getX() - xo) + (getY() - yo) * (getY() - yo) + (getZ() - zo) * (getZ() - zo));
             carryO = carry;
-            boolean borne = moved > .2 || holding(Showing.CARRIED);
+            // (and aloft: flying, she sits on a hand of hers)
+            boolean borne = moved > .2 || isNoGravity() || holding(Showing.CARRIED);
             carry = net.minecraft.util.Mth.approach(carry, borne ? 1 : 0, borne ? .1F : .04F);
             // asleep while her owner sleeps near her; eyes narrowed in a strong light; sheltered from the rain
             net.minecraft.world.entity.Entity sleeper = level().getEntity(ownerId());
@@ -559,10 +874,19 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
             pointO = point;
             point = net.minecraft.util.Mth.approach(point, entityData.get(POINTING) ? 1 : 0, entityData.get(POINTING) ? .15F : .06F);
         } else {
+            if (flyTo != null) flight();
             LivingEntity master = owner();
             entityData.set(OWNER, master == null ? -1 : master.getId());
-            // (with no owner about, nothing calls for her arms)
-            if (master == null && Legion.risen(wielder)) Legion.dismiss(wielder);
+            // (with no owner about, nothing calls for her arms: but one she set out to kill in her vale)
+            LivingEntity prey = master == null && wildPrey != null
+                    && ((ServerLevel) level()).getEntity(wildPrey) instanceof LivingEntity p && p.isAlive() ? p : null;
+            if (prey != null) {
+                // all her arms on them, as on one who wronged her owner (see avenge)
+                if (Legion.focusOf(wielder) != prey.getId()) Legion.focus(wielder, prey, MistressWielder.ARMS);
+                Legion.muster(wielder, MistressWielder.ARMS);
+            } else if (master == null && obeyBidding()) {
+                // (bidden by her, in her vale: see bid)
+            } else if (master == null && Legion.risen(wielder)) Legion.dismiss(wielder);
             Legion.tickFor(wielder);
         }
     }
@@ -967,7 +1291,7 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
      * lesson is hit lightly and never brought low.
      */
     public float temper(LivingEntity victim, float damage) {
-        if (!(victim instanceof Player) || mode() == MistressMode.AGGRESSIVE) return damage * STRENGTH;
+        if (!(victim instanceof Player) || mode() == MistressMode.AGGRESSIVE || victim.getUUID().equals(wildPrey)) return damage * STRENGTH;
         Grudge g = grudges().get(victim.getUUID());
         if (g != null && g.enemy(true)) return damage * STRENGTH;
         return Math.min(Math.min(damage, 2), Math.max(0, victim.getHealth() + victim.getAbsorptionAmount() - SPARED_LIFE));
@@ -1061,6 +1385,49 @@ public final class ArmsMistress extends PathfinderMob implements io.github.migue
         entityData.set(POINTING, true);
         pointUntil = tickCount + POINT;
         return true;
+    }
+
+    /** Server: she shows this face (a FACE_ kind) for so many ticks. */
+    public void face(int kind, int ticks) {
+        entityData.set(FACE, (byte) kind);
+        faceUntil = tickCount + ticks;
+    }
+
+    /** The face she chose to show (FACE_NONE: none). */
+    public int face() {
+        return entityData.get(FACE);
+    }
+
+    /** Server, ownerless: she sits down where she is, or stands up. */
+    public void seat(boolean sat) {
+        entityData.set(SITTING, sat);
+        entityData.set(LEANING, false);
+    }
+
+    /** Server: she points at this place for so many ticks (turned to it by whoever drives her). */
+    public void pointTo(Vec3 at, int ticks) {
+        entityData.set(POINT_AT, net.minecraft.core.BlockPos.containing(at));
+        entityData.set(POINTING, true);
+        pointUntil = tickCount + ticks;
+    }
+
+    private Vec3 glanceAt;
+    private int glanceUntil;
+
+    /** Server: she turns her head to something for so many ticks (whoever drives her body honours it). */
+    public void glance(Vec3 at, int ticks) {
+        glanceAt = at;
+        glanceUntil = tickCount + ticks;
+    }
+
+    /** Server: what she is turned to look at, or null. */
+    public Vec3 glancing() {
+        return glanceAt != null && tickCount < glanceUntil ? glanceAt : null;
+    }
+
+    /** Server: where she points, or null when she does not. */
+    public Vec3 pointed() {
+        return entityData.get(POINTING) ? Vec3.atCenterOf(entityData.get(POINT_AT)) : null;
     }
 
     /** Server: she answers what befalls her owner (a REACT_ kind); a bow not more than once every ten seconds. */

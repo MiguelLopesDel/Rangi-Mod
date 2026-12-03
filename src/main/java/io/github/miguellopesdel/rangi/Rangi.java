@@ -44,6 +44,8 @@ public final class Rangi {
         modBus.addListener(Rangi::creativeTabs);
         io.github.miguellopesdel.rangi.registry.ModMenus.MENUS.register(modBus);
         modBus.addListener(this::commonSetup);
+        context.registerConfig(net.minecraftforge.fml.config.ModConfig.Type.COMMON,
+                io.github.miguellopesdel.rangi.mistress.mind.MindConfig.SPEC, "rangi-amaya.toml");
         MinecraftForge.EVENT_BUS.addListener(RangiCommand::register);
     }
 

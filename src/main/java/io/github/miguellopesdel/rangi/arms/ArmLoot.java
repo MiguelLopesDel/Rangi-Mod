@@ -3,6 +3,7 @@ package io.github.miguellopesdel.rangi.arms;
 import io.github.miguellopesdel.rangi.Rangi;
 import io.github.miguellopesdel.rangi.network.ArmLootPacket;
 import io.github.miguellopesdel.rangi.network.RangiNetwork;
+import io.github.miguellopesdel.rangi.mistress.ArmsMistress;
 import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -37,7 +38,14 @@ public final class ArmLoot {
     private static final Map<LivingEntity, Claim> CLAIMS = new WeakHashMap<>();
     private static final Map<UUID, Batch> BATCHES = new HashMap<>();
     private static final ThreadLocal<UUID> ATTACKER = new ThreadLocal<>();
+    private record ArmHit(ArmsWielder wielder, LivingEntity victim) { }
+    private static final ThreadLocal<ArmHit> ARM_HIT = new ThreadLocal<>();
     private static long ticks;
+
+    public static boolean struckBy(ArmsMistress mistress, LivingEntity victim) {
+        ArmHit hit = ARM_HIT.get();
+        return hit != null && hit.victim() == victim && hit.wielder().body() == mistress;
+    }
 
     private static final class Batch {
         final ServerLevel level;
@@ -89,6 +97,8 @@ public final class ArmLoot {
         Claim previous = owner == null ? null : CLAIMS.put(victim, new Claim(owner, ticks + CLAIM_TICKS));
         UUID outer = ATTACKER.get();
         if (owner != null) ATTACKER.set(owner);
+        ArmHit previousHit = ARM_HIT.get();
+        ARM_HIT.set(new ArmHit(wielder, victim));
         boolean accepted = false;
         try {
             // (what turns ordinary blows aside, by its kind, is reached by the arms' blow that nothing turns aside)
@@ -97,12 +107,19 @@ public final class ArmLoot {
                 ArmTargets.credit(wielder, victim);
                 source = ArmTargets.blow(wielder.level());
                 accepted = victim.hurt(source, damage);
+                // (marked only for an ordinary blow it once turned aside, it may turn the arms' own aside for good and
+                // take ordinary ones after all: then the ordinary blow, and the mark forgotten)
+                if (!accepted && victim.isAlive() && !ArmTargets.breaksThrough(victim)) {
+                    source = wielder.attack();
+                    accepted = victim.hurt(source, damage);
+                    if (accepted) ArmToll.forgiveCredit(victim);
+                }
             } else {
                 source = wielder.attack();
                 // (open to harm now: the game's own short window after a blow is not a refusal)
                 boolean open = victim.invulnerableTime <= 10;
                 accepted = victim.hurt(source, damage);
-                if (!accepted && open && victim.isAlive() && source.getDirectEntity() instanceof net.minecraft.world.entity.player.Player)
+                if (!accepted && open && victim.isAlive())
                     ArmToll.refusedCredit(victim);
             }
             ArmToll.record(victim, ArmToll.learn(victim, damage, before, accepted), now);
@@ -115,6 +132,7 @@ public final class ArmLoot {
             return accepted;
         }
         finally {
+            if (previousHit == null) ARM_HIT.remove(); else ARM_HIT.set(previousHit);
             if (outer == null) ATTACKER.remove(); else ATTACKER.set(outer);
             if (owner != null && !accepted && victim.isAlive()) {
                 if (previous == null) CLAIMS.remove(victim); else CLAIMS.put(victim, previous);

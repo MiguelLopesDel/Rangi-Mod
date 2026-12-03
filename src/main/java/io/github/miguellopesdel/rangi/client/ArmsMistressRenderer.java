@@ -75,6 +75,7 @@ public final class ArmsMistressRenderer extends EntityRenderer<ArmsMistress> {
         if (rig != null) {
             float head = Mth.rotLerp(partial, mistress.yHeadRotO, mistress.yHeadRot);
             float body = Mth.rotLerp(partial, mistress.yBodyRotO, mistress.yBodyRot);
+            MistressFigure.face = mistress.face();
             MistressFigure.pose(rig, new MistressFigure.State(mistress.tickCount + partial, mistress.fury(partial),
                     Mth.clamp(Mth.wrapDegrees(body - head), -50, 50), mistress.getXRot(), mistress.walkAnimation.position(partial),
                     mistress.walkAnimation.speed(partial), mistress.sit(partial),
